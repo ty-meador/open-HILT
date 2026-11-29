@@ -179,13 +179,14 @@ class TestTreeShape:
         names = [case.get("name") for case in _cases(root)]
 
         assert result.state is State.FAIL
-        assert names == ["bring-up"]
+        assert names == ["bring-up", "never"]
+        assert _by_name(root, "never").find("skipped") is not None
         failed = _by_name(root, "bring-up")
         failure = failed.find("failure")
         assert failure is not None
         assert json.loads(failure.text or "")["fail_message"] == "device missing"
         assert root.get("failures") == "1"
-        assert root.get("skipped") == "0"
+        assert root.get("skipped") == "1"
 
 
 class TestArtifactPointers:

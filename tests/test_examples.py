@@ -876,7 +876,13 @@ class TestNetworkedDeviceExample:
         assert isinstance(result.failure, TestFailure)
         assert "SSH connect failed" in result.failure.fail_message
         assert transport.commands == ()
-        assert result.summary_tree.children == ()
+        gateway_up, device = result.summary_tree.children[0].children
+        assert (gateway_up.name, gateway_up.state) == ("gateway-up", None)
+        assert (device.name, device.state) == ("networked device", None)
+        assert [(claim.name, claim.state) for claim in device.children[0].children] == [
+            ("reachability", None),
+            ("firmware-version", None),
+        ]
 
 
 class TestHardwareDeviceLifecycleExample:

@@ -49,7 +49,7 @@ class TestLifecycleOrder:
             ("cleanup", {"serial": "SN-0042", "station": "west"}),
         ]
 
-    async def test_configure_failure_skips_suite_but_still_cleans_up(self) -> None:
+    async def test_configure_failure_records_pending_claim_and_still_cleans_up(self) -> None:
         calls: list[str] = []
         readiness = TestFailure("device did not reach a testable state")
 
@@ -59,7 +59,6 @@ class TestLifecycleOrder:
                 raise readiness
 
             def build_suite(self) -> TestComponent:
-                calls.append("build_suite")
                 return self.test("claim", self._claim)
 
             async def _claim(self, utils: TestUtils) -> Verdict:
@@ -74,8 +73,44 @@ class TestLifecycleOrder:
         assert outcome.state is State.FAIL
         assert outcome.failure is readiness
         assert calls == ["configure", "cleanup"]
+        (claim,) = outcome.summary_tree.children
+        assert (claim.name, claim.state, claim.failure, claim.log_path) == (
+            "claim",
+            None,
+            None,
+            None,
+        )
 
-    async def test_plain_configure_error_is_a_contract_violation_failure(self) -> None:
+    async def test_failed_setup_cannot_borrow_a_childs_earlier_verdict(self) -> None:
+        class Probe(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.test("voltage", self._voltage)
+
+            async def _voltage(self, utils: TestUtils) -> Verdict:
+                return PASS
+
+        probe = Probe(name="probe")
+        assert (await probe.run()).state is State.PASS
+
+        class Rack(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                raise TestFailure("fixture unavailable")
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence("checks", [probe])
+
+        result = await Rack(name="rack").run()
+        (checks,) = result.summary_tree.children
+        (device,) = checks.children
+        (claim,) = device.children
+        assert result.state is State.FAIL
+        assert [node.state for node in (checks, device, claim)] == [None, None, None]
+        assert all(node.log_path is None for node in (checks, device, claim))
+
+    @pytest.mark.parametrize("error_type", [ValueError, TestFailure])
+    async def test_plain_configure_error_survives_an_invalid_declaration(
+        self, error_type: type[Exception], caplog: pytest.LogCaptureFixture
+    ) -> None:
         calls: list[str] = []
 
         class Suite(TestComponent):
@@ -83,7 +118,7 @@ class TestLifecycleOrder:
                 raise ValueError("malformed readiness probe")
 
             def build_suite(self) -> TestComponent:
-                raise AssertionError("configure failure must skip the suite")
+                raise error_type("invalid claim table")
 
             async def cleanup(self, utils: TestUtils) -> None:
                 calls.append("cleanup")
@@ -93,6 +128,10 @@ class TestLifecycleOrder:
         assert outcome.state is State.FAIL
         assert isinstance(outcome.failure, ContractViolation)
         assert isinstance(outcome.failure.cause, ValueError)
+        assert str(outcome.failure.cause) == "malformed readiness probe"
+        assert outcome.summary_tree.children == ()
+        assert "invalid claim table" in caplog.text
+        assert ("in build_suite" in caplog.text) is (error_type is ValueError)
         assert calls == ["cleanup"]
 
 

@@ -621,7 +621,7 @@ class ChildBoundary:
             outcome = self._classify_thrown(slot, policy, violation)
             # After the classification, so that the traceback follows whichever of the
             # two lines reported the exception.
-            self._log_traceback(error)
+            self.log_traceback(error)
             return self._record(outcome)
         else:
             self._raise_if_cancellation_pending(slot)
@@ -746,12 +746,12 @@ class ChildBoundary:
         hook: HookName = "before_each" if slot is Slot.BEFORE_EACH else "after_each"
         failure = ExternalIntegrationFailure(hook, cause)
         self._logger.error("%s", failure.fail_message)
-        self._log_traceback(cause)
+        self.log_traceback(cause)
         self._run_abort.fire(failure)
         self._record(Outcome(slot, self._node, State.ABORTED, failure=failure))
         return failure
 
-    def _log_traceback(self, error: BaseException) -> None:
+    def log_traceback(self, error: BaseException) -> None:
         """Log where ``error`` was raised, under the line that reported it (issue #167).
 
         The banner names the exception's type and message, which tell the author that

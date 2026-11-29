@@ -97,7 +97,11 @@ class TestMissingKeyIsAContractViolation:
                 return {"rail": utils.ctx["rail"]}
 
             def build_suite(self) -> TestComponent:
-                raise AssertionError("configure failure must skip the suite")
+                return self.test("rail", self._rail)
+
+            async def _rail(self, utils: TestUtils) -> Verdict:
+                calls.append("rail")
+                return PASS
 
             async def cleanup(self, utils: TestUtils) -> None:
                 calls.append("cleanup")
