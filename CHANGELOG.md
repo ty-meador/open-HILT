@@ -14,6 +14,9 @@ leave a fresh Unreleased section above it. Use the
 
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
+- A configure timeout or integration halt records unexecuted children as pending.
+  Each verdict and log link belongs to the position that ran. A broken declaration
+  is logged beside the original cause (#172).
 
 ## [1.1.0] - 2026-11-22
 

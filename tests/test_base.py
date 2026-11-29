@@ -81,9 +81,9 @@ class TestTestComponentImmutability:
     def test_framework_has_an_explicit_internal_escape_hatch(self) -> None:
         test = TestComponent(name="evidence")
 
-        object.__setattr__(test, "_has_run", True)
+        object.__setattr__(test, "_name", "settled")
 
-        assert test._has_run is True  # pyright: ignore[reportPrivateUsage]
+        assert test.name == "settled"
 
 
 class TestTestComponentMain:

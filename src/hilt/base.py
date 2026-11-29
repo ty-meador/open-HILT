@@ -86,7 +86,6 @@ _SEALED_METHODS = frozenset(
         "_run_sequence",
         "_node_type",
         "_pending_summary_tree",
-        "_pending_children",
         "_to_result",
         "_finish_result",
         "_aborted_result",
@@ -318,7 +317,7 @@ def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     run before it offers to execute any of it, so a suite that no longer matches the
     evidence is refused instead of running the wrong node under a familiar name.
     """
-    return suite._pending_summary_tree(declaration_only=True)  # pyright: ignore[reportPrivateUsage]
+    return suite._pending_summary_tree()  # pyright: ignore[reportPrivateUsage]
 
 
 def _function(member: object) -> object:
@@ -388,10 +387,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         "_evidence_declared",
         "_fn",
         "_frozen",
-        "_has_run",
         "_inherits_name",
         "_log_path",
         "_name",
+        "_run_position",
         "_summary_tree",
         "_surveys",
         "_time_budget",
@@ -432,7 +431,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             abort_after: Positive finite seconds before this subtree renders Aborted.
         """
         self._frozen = False
-        self._has_run = False
+        # Each root gets a fresh marker. A child's position pairs its parent's marker
+        # with the declared index, so a reused object cannot lend evidence to another row.
+        self._run_position: object | None = None
         self._name = name
         # True only for a composition built without a name, which is a root by contract.
         self._inherits_name = False
@@ -967,6 +968,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         utils: TestUtils,
         run_abort: RunAbort,
         *,
+        position: tuple[object, int] | None = None,
         isolate_context: bool = True,
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
@@ -979,12 +981,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         beneath it, a tuple names the one child path that executes while its siblings
         stay pending (see ``run``).
         """
-        if self._has_run:
+        if self._run_position is not None:
             raise ContractViolation(
                 self.name,
                 "a TestComponent instance may run only once; construct a new instance for each run",
             )
-        object.__setattr__(self, "_has_run", True)
+        object.__setattr__(self, "_run_position", object() if position is None else position)
 
         children = self._children
         fn = self._fn
@@ -1013,6 +1015,33 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         )
         after_each_started = False
         summary_children: tuple[SummaryTreeNode, ...] = ()
+        suite: TestComponent[Any] | None = None
+
+        def log_declaration_error(node: str, error: Exception) -> None:
+            utils.logger.error(
+                "Could not declare pending children of %s: %s: %s",
+                node,
+                type(error).__name__,
+                error,
+            )
+            if not isinstance(error, TestFailure):
+                boundary.log_traceback(error)
+
+        def interrupted_children() -> tuple[SummaryTreeNode, ...]:
+            if summary_children:
+                return summary_children
+            composed = (suite,) if suite is not None else children
+            if composed is None:
+                return self._pending_summary_tree(log_declaration_error).children
+            # Only the execution at this exact position can supply its sealed result.
+            return tuple(
+                child._summary_tree
+                if child._run_position == (self._run_position, index)
+                and child._summary_tree is not None
+                else child._pending_summary_tree(log_declaration_error)
+                for index, child in enumerate(composed)
+            )
+
         settled_outcome: Outcome | None = None
         settled_result: RunResult | None = None
         if len(utils.logger.scope) == 1:
@@ -1062,6 +1091,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             audit_signal=node_audit_signal,
                             time_budget_clocks=active_clocks,
                             subtree=subtree,
+                            on_declaration_error=log_declaration_error,
                         )
                     return await self._run_parallel(
                         utils,
@@ -1080,7 +1110,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     run_composite,
                 )
                 if timeout is not None:
-                    summary_children = self._pending_children()
+                    summary_children = interrupted_children()
                     result = self._to_result(
                         self._deadline_outcome(
                             timeout,
@@ -1160,7 +1190,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 return await self._finish_result(result, utils)
 
             ran_test = False
-            suite: TestComponent[Any] | None = None
             try:
                 # The test budget begins at configure, after the pre-configure
                 # survey has read the bench.
@@ -1210,6 +1239,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         suite_result = await suite._run_lifecycle(
                             utils,
                             run_abort,
+                            position=(self._run_position, 0),
                             audit_signal=node_audit_signal,
                             time_budget_clocks=active_clocks,
                             subtree=suite_subtree,
@@ -1217,7 +1247,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         audit_outcome = None
                     ran_test = True
                     if audit_outcome is not None:
-                        summary_children = (suite._pending_summary_tree(),)
+                        summary_children = interrupted_children()
                         return audit_outcome
                     if suite_result is None:
                         raise FrameworkContractViolation(
@@ -1243,9 +1273,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 )
                 if timeout is not None:
                     if suite is not None:
-                        summary_children = (suite._pending_summary_tree(),)
-                    else:
-                        summary_children = self._pending_children()
+                        summary_children = interrupted_children()
                     slot = (
                         boundary.outcome.slot
                         if boundary.outcome is not None and boundary.outcome.timeout == timeout
@@ -1283,19 +1311,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                                 # the parent closes at this same point of its own
                                 # lifecycle (#115).
                                 await runtime.disconnect_opened()
-            if outcome.slot is Slot.CONFIGURE and outcome.timeout is None:
-                # Readiness already settled. A broken table of contents must not
-                # delay teardown or replace that failure on the technician's record.
-                try:
-                    summary_children = declared_tree(self).children
-                except Exception as error:
-                    utils.logger.error(
-                        "Could not declare pending children after configure: %s: %s",
-                        type(error).__name__,
-                        error,
-                    )
-                    if not isinstance(error, TestFailure):
-                        boundary.log_traceback(error)
+            if suite is None:
+                # Read a failed or timed-out setup's declaration only after teardown.
+                summary_children = interrupted_children()
             result = self._to_result(outcome, utils, children=summary_children)
             settled_result = result
             after_each_started = True
@@ -1307,7 +1325,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     boundary,
                     utils,
                     run_abort,
-                    children=summary_children or self._pending_children(),
+                    children=interrupted_children,
                     after_each_started=after_each_started,
                 )
             )
@@ -1328,7 +1346,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     boundary,
                     utils,
                     run_abort,
-                    children=summary_children or self._pending_children(),
+                    children=interrupted_children(),
                 )
             elif node_audit_signal is not None and node_audit_signal.reason is not None:
                 # An audit cancels only its subtree, but each started node still owes
@@ -1345,7 +1363,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 result = self._to_result(
                     Outcome(slot, self.name, State.FAIL, failure=node_audit_signal.reason),
                     utils,
-                    children=summary_children or self._pending_children(),
+                    children=interrupted_children(),
                 )
                 # This is a new lifecycle call, not suite code suppressing the
                 # delivered cancellation. Give its boundary a fresh task so a real
@@ -1383,7 +1401,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         if boundary.outcome is not None and boundary.outcome.timeout == timeout
                         else Slot.TEST_METHOD
                     )
-                    summary_children = summary_children or self._pending_children()
+                    summary_children = interrupted_children()
                     result = self._to_result(
                         self._deadline_outcome(
                             timeout,
@@ -1629,12 +1647,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         utils: TestUtils,
         run_abort: RunAbort,
         *,
-        children: tuple[SummaryTreeNode, ...],
+        children: Callable[[], tuple[SummaryTreeNode, ...]],
         after_each_started: bool,
     ) -> RunResult:
         """Hard-close this node and pay the completion it already owes the integrator."""
         await node_runtime(utils).cancel_in_flight()
-        result = self._aborted_result(boundary, utils, run_abort, children=children)
+        result = self._aborted_result(boundary, utils, run_abort, children=children())
         if not after_each_started:
             result = await self._run_after_each(boundary, utils, run_abort, result)
         return await self._finish_result(result, utils)
@@ -1692,6 +1710,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         child._run_lifecycle(
                             utils,
                             run_abort,
+                            position=(self._run_position, position),
                             audit_signal=audit_signal,
                             time_budget_clocks=time_budget_clocks,
                             subtree=child_subtree,
@@ -1760,6 +1779,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
         subtree: tuple[int, ...] | None = None,
+        on_declaration_error: Callable[[str, Exception], None] | None = None,
     ) -> RunResult:
         """Run dependent children in order and stop at the first non-pass verdict.
 
@@ -1778,6 +1798,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             outcome = await child._run_lifecycle(
                 utils,
                 run_abort,
+                position=(self._run_position, index),
                 audit_signal=audit_signal,
                 time_budget_clocks=time_budget_clocks,
                 subtree=child_subtree,
@@ -1792,7 +1813,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     value=tuple(outcomes),
                     timeout=outcome.timeout,
                 )
-                pending = tuple(child._pending_summary_tree() for child in children[index + 1 :])
+                pending = tuple(
+                    child._pending_summary_tree(on_declaration_error=on_declaration_error)
+                    for child in children[index + 1 :]
+                )
                 return self._to_result(
                     aggregate, utils, children=(*trees, outcome.summary_tree, *pending)
                 )
@@ -1825,27 +1849,29 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return NodeType.SUITE
 
     @final
-    def _pending_summary_tree(self, *, declaration_only: bool = False) -> SummaryTreeNode:
-        """Describe the tree, retaining sealed results when settling a partial run.
+    def _pending_summary_tree(
+        self, on_declaration_error: Callable[[str, Exception], None] | None = None
+    ) -> SummaryTreeNode:
+        """Describe shape only, even when the author supplies an already-run component.
 
-        A declaration marks every node pending. Even a component supplied by the
-        author with an earlier result provides only its shape to this record.
+        A malformed declaration is fatal to a preview. During settlement the caller
+        logs which node could not name its children, preserving the verdict and siblings.
         """
-        if not declaration_only and self._summary_tree is not None:
-            return self._summary_tree
         children = self._children
         if children is not None:
             child_trees = tuple(
-                child._pending_summary_tree(declaration_only=declaration_only) for child in children
+                child._pending_summary_tree(on_declaration_error) for child in children
             )
         elif self._fn is not None:
             child_trees = ()
         else:
-            # build_suite is a pure table of contents by contract. Inspecting it here
-            # preserves the entire declared tree without touching lifecycle methods.
-            child_trees = (
-                self.build_suite()._pending_summary_tree(declaration_only=declaration_only),
-            )
+            try:
+                child_trees = (self.build_suite()._pending_summary_tree(on_declaration_error),)
+            except Exception as error:
+                if on_declaration_error is None:
+                    raise
+                on_declaration_error(self.name, error)
+                child_trees = ()
         return SummaryTreeNode(
             name=self.name,
             type=self._node_type(),
@@ -1853,11 +1879,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             children=child_trees,
             evidence_declared=self._evidence_declared,
         )
-
-    @final
-    def _pending_children(self) -> tuple[SummaryTreeNode, ...]:
-        """Describe descendants that had no chance to produce terminal evidence."""
-        return self._pending_summary_tree().children
 
     @final
     def _to_result(
@@ -2093,6 +2114,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             suite._run_lifecycle(
                 utils,
                 run_abort,
+                position=(self._run_position, 0),
                 audit_signal=audit_signal,
                 time_budget_clocks=time_budget_clocks,
                 subtree=subtree,

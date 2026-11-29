@@ -24,6 +24,7 @@ class _NonTerminalChild:
         _utils: TestUtils,
         _run_abort: RunAbort,
         *,
+        position: tuple[object, int] | None = None,
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
         subtree: tuple[int, ...] | None = None,
