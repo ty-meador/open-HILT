@@ -198,9 +198,9 @@ class TestWaitForContract:
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
         assert parameter.default is inspect.Parameter.empty
 
-    async def test_configure_timeout_fails_without_building_the_suite(self) -> None:
+    async def test_configure_timeout_leaves_its_declared_claim_pending(self) -> None:
         looking_for = "UUT boot flag present"
-        built: list[str] = []
+        calls: list[str] = []
 
         class Suite(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
@@ -212,16 +212,18 @@ class TestWaitForContract:
                 return {}
 
             def build_suite(self) -> TestComponent:
-                built.append("built")
                 return self.test("unreachable", self._unreachable)
 
             async def _unreachable(self, utils: TestUtils) -> Verdict:
+                calls.append("unreachable")
                 return PASS
 
         outcome = await Suite(name="configure gate").run()
 
         self._assert_timeout_failure(outcome, looking_for)
-        assert built == []
+        assert calls == []
+        (claim,) = outcome.summary_tree.children
+        assert (claim.name, claim.state) == ("unreachable", None)
 
     async def test_test_method_timeout_is_a_failure_artifact(self) -> None:
         looking_for = "stress test log present on UUT"
