@@ -152,7 +152,7 @@ class TestLifecycleOrder:
         class Rack(TestComponent):
             def build_suite(self) -> TestComponent:
                 return self.sequence(
-                    "checks", [first, self.test("wait", self._wait), last], fail_after=0.2
+                    "checks", [first, self.test("wait", self._wait), first, last], fail_after=0.2
                 )
 
             async def _wait(self, utils: TestUtils) -> Verdict:
@@ -163,16 +163,18 @@ class TestLifecycleOrder:
         assert result.state is State.FAIL
         assert result.timeout is not None
         (checks,) = result.summary_tree.children
-        completed, interrupted, pending = checks.children
+        completed, interrupted, repeated, previous_run = checks.children
         assert completed.state is State.PASS
         assert completed.log_path is not None
         assert completed.children[0].evidence == {"volts": 3.3}
         assert interrupted.state is State.FAIL
         assert interrupted.timeout == result.timeout
-        assert pending.state is None
-        assert pending.log_path is None
-        assert pending.children[0].state is None
-        assert pending.children[0].evidence is None
+        assert (completed.name, repeated.name, previous_run.name) == ("first", "first", "last")
+        for pending in (repeated, previous_run):
+            assert pending.state is None
+            assert pending.log_path is None
+            assert pending.children[0].state is None
+            assert pending.children[0].evidence is None
 
     @pytest.mark.parametrize("error_type", [ValueError, TestFailure])
     async def test_plain_configure_error_survives_an_invalid_declaration(
