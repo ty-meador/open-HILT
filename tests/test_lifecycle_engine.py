@@ -6,6 +6,8 @@ import pytest
 
 from hilt import (
     PASS,
+    AfterEachContext,
+    BeforeEachContext,
     ContractViolation,
     ExternalIntegrationFailure,
     TestComponent,
@@ -13,6 +15,7 @@ from hilt import (
     TestUtils,
     Verdict,
 )
+from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.lifecycle import State
 
 
@@ -81,7 +84,10 @@ class TestLifecycleOrder:
             None,
         )
 
-    async def test_failed_setup_cannot_borrow_a_childs_earlier_verdict(self) -> None:
+    @pytest.mark.parametrize("stop", ["failure", "timeout", "before_each"])
+    async def test_interrupted_setup_cannot_borrow_a_childs_earlier_verdict(
+        self, stop: str
+    ) -> None:
         class Probe(TestComponent):
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._voltage)
@@ -94,18 +100,81 @@ class TestLifecycleOrder:
 
         class Rack(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
+                if stop == "timeout":
+                    await asyncio.Event().wait()
                 raise TestFailure("fixture unavailable")
 
             def build_suite(self) -> TestComponent:
                 return self.sequence("checks", [probe])
 
-        result = await Rack(name="rack").run()
+        cause = RuntimeError("station offline")
+        completed: list[AfterEachContext] = []
+
+        async def before_each(ctx: BeforeEachContext) -> None:
+            if stop == "before_each":
+                raise cause
+
+        async def after_each(ctx: AfterEachContext) -> None:
+            completed.append(ctx)
+
+        result = await Rack(name="rack").run(
+            before_each=before_each,
+            after_each=after_each,
+            fail_after=0.03 if stop == "timeout" else None,
+        )
+        assert len(completed) == 1
+        assert completed[0].result.summary_tree == result.summary_tree
+        if stop == "before_each":
+            assert result.state is State.ABORTED
+            assert isinstance(result.failure, ExternalIntegrationFailure)
+            assert result.failure.cause is cause
+        else:
+            assert result.state is State.FAIL
+        assert (result.timeout is not None) is (stop == "timeout")
         (checks,) = result.summary_tree.children
         (device,) = checks.children
         (claim,) = device.children
-        assert result.state is State.FAIL
         assert [node.state for node in (checks, device, claim)] == [None, None, None]
         assert all(node.log_path is None for node in (checks, device, claim))
+
+    async def test_partial_sequence_timeout_keeps_only_this_runs_probe_readings(self) -> None:
+        class Probe(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.test("voltage", self._read)
+
+            async def _read(self, utils: TestUtils) -> Verdict:
+                return PASS({"volts": 3.3})
+
+        first = Probe(name="first")
+        last = Probe(name="last")
+        assert (await last.run()).state is State.PASS
+
+        class Rack(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.sequence(
+                    "checks", [first, self.test("wait", self._wait), first, last], fail_after=0.2
+                )
+
+            async def _wait(self, utils: TestUtils) -> Verdict:
+                await asyncio.Event().wait()
+                return PASS
+
+        result = await Rack(name="rack").run()
+        assert result.state is State.FAIL
+        assert result.timeout is not None
+        (checks,) = result.summary_tree.children
+        completed, interrupted, repeated, previous_run = checks.children
+        assert completed.state is State.PASS
+        assert completed.log_path is not None
+        assert completed.children[0].evidence == {"volts": 3.3}
+        assert interrupted.state is State.FAIL
+        assert interrupted.timeout == result.timeout
+        assert (completed.name, repeated.name, previous_run.name) == ("first", "first", "last")
+        for pending in (repeated, previous_run):
+            assert pending.state is None
+            assert pending.log_path is None
+            assert pending.children[0].state is None
+            assert pending.children[0].evidence is None
 
     @pytest.mark.parametrize("error_type", [ValueError, TestFailure])
     async def test_plain_configure_error_survives_an_invalid_declaration(
@@ -133,6 +202,88 @@ class TestLifecycleOrder:
         assert "invalid claim table" in caplog.text
         assert ("in build_suite" in caplog.text) is (error_type is ValueError)
         assert calls == ["cleanup"]
+
+    @pytest.mark.parametrize("stop", ["timeout", "before_each"])
+    async def test_invalid_declaration_preserves_the_timeout_or_halt(
+        self, stop: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        calls: list[str] = []
+
+        class Rack(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                await asyncio.Event().wait()
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                calls.append("declare")
+                raise ValueError("invalid claim table")
+
+            async def cleanup(self, utils: TestUtils) -> None:
+                calls.append("cleanup")
+
+        async def before_each(ctx: BeforeEachContext) -> None:
+            if stop == "before_each":
+                raise RuntimeError("station offline")
+
+        async def after_each(ctx: AfterEachContext) -> None:
+            calls.append("after_each")
+
+        result = await Rack(name="rack").run(
+            fail_after=0.03, before_each=before_each, after_each=after_each
+        )
+        if stop == "timeout":
+            assert result.state is State.FAIL
+            assert result.timeout is not None
+            assert calls == ["cleanup", "declare", "after_each"]
+        else:
+            assert result.state is State.ABORTED
+            assert isinstance(result.failure, ExternalIntegrationFailure)
+            assert result.failure.hook == "before_each"
+            assert calls == ["declare", "after_each"]
+        assert result.summary_tree.children == ()
+        assert "invalid claim table" in caplog.text
+        assert "in build_suite" in caplog.text
+
+    async def test_halt_preserves_settled_evidence_beside_a_broken_pending_declaration(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        class Broken(TestComponent):
+            def build_suite(self) -> TestComponent:
+                raise ValueError("unreadable fixture declaration")
+
+        class Rack(TestComponent):
+            def build_suite(self) -> TestComponent:
+                voltage = self.test("voltage", self._voltage)
+                return self.sequence(
+                    "checks",
+                    [voltage, self.sequence("second sample", [voltage]), Broken(name="fixture")],
+                )
+
+            async def _voltage(self, utils: TestUtils) -> Verdict:
+                return PASS({"volts": 3.3})
+
+        async def before_each(ctx: BeforeEachContext) -> None:
+            if ctx.name == "second sample":
+                raise RuntimeError("station offline")
+
+        rack = Rack(name="rack")
+        result = await rack.run(before_each=before_each, allow_unpaired_hooks=True)
+        assert isinstance(result.failure, ExternalIntegrationFailure)
+        assert "unreadable fixture declaration" in caplog.text
+        assert rack.log_path is not None
+        saved = await SavedRunReader().read(rack.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        assert [(row.record["name"], row.state) for row in saved.tree.rows] == [
+            ("rack", "Aborted"),
+            ("checks", "Aborted"),
+            ("voltage", "Pass"),
+            ("second sample", "Aborted"),
+            ("voltage", None),
+            ("fixture", None),
+        ]
+        assert saved.tree.rows[2].record["evidence"] == {"volts": 3.3}
+        assert saved.tree.rows[4].record["evidence"] is None
+        assert saved.tree.rows[5].record["log_path"] is None
 
 
 class TestCleanupGuarantee:
