@@ -199,7 +199,10 @@ class TestReadsAndConfigureDeclarationsAreAdmitted:
                 raise TestFailure("bench down", "up", "down")
 
             def build_suite(self) -> TestComponent:
-                raise AssertionError("configure failure must skip the suite")
+                return self.test("power", self._power)
+
+            async def _power(self, utils: TestUtils) -> Verdict:
+                raise AssertionError("the shell never came up")
 
             async def cleanup(self, utils: TestUtils) -> None:
                 try:

@@ -318,7 +318,7 @@ def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     run before it offers to execute any of it, so a suite that no longer matches the
     evidence is refused instead of running the wrong node under a familiar name.
     """
-    return suite._pending_summary_tree()  # pyright: ignore[reportPrivateUsage]
+    return suite._pending_summary_tree(declaration_only=True)  # pyright: ignore[reportPrivateUsage]
 
 
 def _function(member: object) -> object:
@@ -1283,6 +1283,19 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                                 # the parent closes at this same point of its own
                                 # lifecycle (#115).
                                 await runtime.disconnect_opened()
+            if outcome.slot is Slot.CONFIGURE and outcome.timeout is None:
+                # Readiness already settled. A broken table of contents must not
+                # delay teardown or replace that failure on the technician's record.
+                try:
+                    summary_children = declared_tree(self).children
+                except Exception as error:
+                    utils.logger.error(
+                        "Could not declare pending children after configure: %s: %s",
+                        type(error).__name__,
+                        error,
+                    )
+                    if not isinstance(error, TestFailure):
+                        boundary.log_traceback(error)
             result = self._to_result(outcome, utils, children=summary_children)
             settled_result = result
             after_each_started = True
@@ -1812,19 +1825,27 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return NodeType.SUITE
 
     @final
-    def _pending_summary_tree(self) -> SummaryTreeNode:
-        """Return sealed evidence, or describe a declared node that did not execute."""
-        if self._summary_tree is not None:
+    def _pending_summary_tree(self, *, declaration_only: bool = False) -> SummaryTreeNode:
+        """Describe the tree, retaining sealed results when settling a partial run.
+
+        A declaration marks every node pending. Even a component supplied by the
+        author with an earlier result provides only its shape to this record.
+        """
+        if not declaration_only and self._summary_tree is not None:
             return self._summary_tree
         children = self._children
         if children is not None:
-            child_trees = tuple(child._pending_summary_tree() for child in children)
+            child_trees = tuple(
+                child._pending_summary_tree(declaration_only=declaration_only) for child in children
+            )
         elif self._fn is not None:
             child_trees = ()
         else:
             # build_suite is a pure table of contents by contract. Inspecting it here
             # preserves the entire declared tree without touching lifecycle methods.
-            child_trees = (self.build_suite()._pending_summary_tree(),)
+            child_trees = (
+                self.build_suite()._pending_summary_tree(declaration_only=declaration_only),
+            )
         return SummaryTreeNode(
             name=self.name,
             type=self._node_type(),

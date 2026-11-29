@@ -17,9 +17,10 @@ from tests.inspector_rack import (
     record_parked_run,
 )
 
-from hilt import PASS, TestComponent, TestUtils, Verdict
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.base import declared_tree
 from hilt.inspector_rerun import RerunSession, first_mismatch, subtree_indices, subtree_of
+from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.inspector_timeline import TimelineRecord
 from hilt.run_data import JsonObject
 
@@ -57,6 +58,51 @@ async def _mixed_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Rer
 
 
 class TestPreparing:
+    async def test_a_pending_claim_can_be_retried_after_bench_recovery(
+        self, tmp_path: Path
+    ) -> None:
+        ready = False
+        calls: list[str] = []
+
+        class Fixture(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                if not ready:
+                    raise TestFailure("fixture unavailable")
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence(
+                    "ports", [self.test(port, self._read, port) for port in ("left", "right")]
+                )
+
+            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+                calls.append(port)
+                return PASS
+
+        def fixture() -> TestComponent:
+            return Fixture(name="fixture")
+
+        unit = fixture()
+        await unit.run()
+        assert calls == []
+        assert unit.log_path is not None
+        saved = await SavedRunReader().read(unit.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        assert [(row.record["name"], row.state) for row in saved.tree.rows] == [
+            ("fixture", "Fail"),
+            ("ports", None),
+            ("left", None),
+            ("right", None),
+        ]
+        ready = True
+        session = RerunSession(saved, fixture, scratch_parent=tmp_path)
+        await session.prepare()
+        assert session.available
+        await session.run(3)
+        assert session.diagnostic is None
+        assert calls == ["right"]
+        assert _state(session, 3) == "Pass"
+
     async def test_a_matching_suite_is_available_and_nothing_has_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

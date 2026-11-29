@@ -20,6 +20,9 @@ static analysis.
 **Framework obligation:** Execute configure → build_suite → cleanup in order, guaranteed.
 - If `configure()` raises a `TestFailure`: cleanup runs, test methods never run, the test lands in `Fail`. The verdict means "the device did not reach a testable state" — whether the underlying cause is hardware or infrastructure is **not knowable from code** and is the human triager's call.
 - If `configure()` raises anything else: wrapped as a `ContractViolation` ("CONTRACT VIOLATION IN <name>: ... escaped the node", recorded as Fail with `bug: true`) — configure must signal verdicts via `TestFailure`.
+- On either configure failure the summary tree names each declared descendant with
+  pending state. No descendant lifecycle runs. If the declaration itself raises,
+  the timeline records that error and the failed node retains its configure failure.
 - If a test method raises a plain exception: wrapped as a `ContractViolation` the same way — a developer contract violation, not a hardware failure.
 - An exception that is not a verdict is logged with its traceback (issue #167). The banner names the exception's type and message; the traceback follows it in the same node's log at `error`, one entry per line, and names the file and line that raised. It starts at the author's code: the framework's frames between the child boundary and the author's function are left out, unless every frame is the framework's. A chained exception keeps its chain. The same holds where the exception is swallowed, under the `cleanup failed (verdict unaffected)` or `survey failed (verdict unaffected)` line, and under the halt line of a `before_each` / `after_each` hook that threw. A `TestFailure` is a verdict and has no traceback. `result.json` does not carry the traceback; its `failure.cause` holds the type and message as before.
 - A cancellation already delivered to suite code outranks any return value or different

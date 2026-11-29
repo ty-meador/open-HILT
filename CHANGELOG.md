@@ -10,7 +10,10 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- A failed `configure()` records the declared children as pending. A technician can
+  reopen the saved run and retry a named claim after the fixture recovers (#170).
 
 ## [1.1.0] - 2026-11-22
 
