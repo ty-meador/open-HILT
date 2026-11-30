@@ -487,6 +487,37 @@ class TestRecordContainment:
         assert errors[2].endswith(", in _login")
         assert errors[-1] == f"RuntimeError: socket for {REDACTED} vanished"
 
+    async def test_setup_masks_a_registered_session_even_when_configure_never_returns(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        class Suite(TestComponent):
+            redact_ctx = ("sid",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                ctx = utils.ctx
+                assert isinstance(ctx, RunContext)
+                ctx.setdefault("sid", _SID)
+                utils.logger.info("checking session %s", _SID)
+                raise TestFailure(f"setup refused session {_SID}")
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, utils: TestUtils) -> Verdict:
+                raise AssertionError("a failed setup must leave login pending")
+
+        with caplog.at_level(logging.INFO, logger="hilt"):
+            suite = Suite(name="pihole")
+            result = await suite.run(env={"PHYSICAL_LOCATION": "bench-173"})
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert str(result.failure) == f"setup refused session {REDACTED}"
+        assert result.summary_tree.children[0].state is None
+        assert suite.log_path is not None
+        assert f"checking session {REDACTED}" in suite.log_path.read_text()
+        assert _SID.encode() not in _evidence(result, tmp_path / "artifacts", caplog)
+
     @pytest.mark.parametrize("write", ["setdefault", "ior"])
     async def test_a_secret_inserted_by_setdefault_or_ior_is_masked_run_wide(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture, write: str
