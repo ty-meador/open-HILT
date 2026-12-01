@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import weakref
+from annotationlib import Format, ForwardRef
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from types import MethodType
@@ -333,7 +334,9 @@ def _returns_verdict(member: object) -> bool:
     function = _function(member)
     if not inspect.isfunction(function):
         return False
-    annotation = inspect.signature(function).return_annotation
+    annotation = inspect.signature(function, annotation_format=Format.FORWARDREF).return_annotation
+    if isinstance(annotation, ForwardRef):
+        annotation = annotation.__forward_arg__
     return (
         annotation is Verdict
         or getattr(annotation, "__name__", None) == "Verdict"

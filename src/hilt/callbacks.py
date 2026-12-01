@@ -2,6 +2,7 @@
 
 import functools
 import inspect
+from annotationlib import Format
 from collections.abc import Callable
 from typing import Any
 
@@ -92,7 +93,7 @@ def validate_callback(
     """Require the 2.0.0 call to bind and the 1.x call with identical author inputs to fail."""
     location = f"{registration} callback {_callback_name(fn)}"
     keywords = kwargs or {}
-    signature = inspect.signature(fn)
+    signature = inspect.signature(fn, annotation_format=Format.STRING)
     try:
         current = signature.bind(_CONTEXT, _SERVICES, *args, **keywords)
     except TypeError as error:

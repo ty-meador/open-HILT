@@ -2,15 +2,38 @@
 
 import functools
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 import pytest
 
-from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import PASS, TestComponent, TestFailure
 from hilt.errors import CallbackSignatureError
 from hilt.lifecycle import State
 
+if TYPE_CHECKING:
+    from hilt import TestUtils, Verdict
+
 
 class TestCallbackMigration:
+    async def test_claim_runs_with_type_only_imports(self) -> None:
+        class Fixture(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.test("route", self._route)
+
+            async def _route(self, ctx: object, utils: TestUtils) -> Verdict:
+                if utils.exec_route == "local":
+                    return PASS
+                raise TestFailure("expected the fixture to run locally")
+
+        assert (await Fixture(name="station").run()).state is State.PASS
+
+    def test_type_only_verdict_still_identifies_a_synchronous_claim(self) -> None:
+        with pytest.raises(TypeError, match=r"Fixture\._route must be defined with async def"):
+
+            class Fixture(TestComponent):  # pyright: ignore[reportUnusedClass]
+                def _route(self, ctx: object, utils: TestUtils) -> Verdict:
+                    return PASS
+
     def test_unconfirmed_fixture_cannot_pass_when_a_framework_argument_is_added(self) -> None:
         class Fixture(TestComponent):
             def build_suite(self) -> TestComponent:
