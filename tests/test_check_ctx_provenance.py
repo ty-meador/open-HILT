@@ -43,6 +43,16 @@ class TestCtxProvenanceFiresOnReads:
         assert '"absent" is read here but configure() does not provide it' in violations[0].message
         assert "read it with .get() if it is optional" in violations[0].message
 
+    def test_explicit_context_and_legacy_parameterized_claim_point_at_the_missing_key(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def _explicit(self, data, services: TestUtils[RailCtx]) -> Verdict:
+                    return data["missing"]
+                async def _legacy(self, services: TestUtils, rail: str) -> Verdict:
+                    return services.ctx["missing"]
+        """
+        assert [(v.line, v.column) for v in _check(source)] == [(4, 16), (6, 16)]
+
     def test_class_without_configure_provides_nothing(self) -> None:
         source = """
             class Suite(TestComponent):

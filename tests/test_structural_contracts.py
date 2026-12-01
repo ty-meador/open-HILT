@@ -260,9 +260,35 @@ class TestHookRegistrationShape:
 
         with pytest.raises(ContractViolation, match="during construction"):
             suite.use_survey(suite._survey)  # pyright: ignore[reportPrivateUsage]
+        with pytest.raises(ContractViolation, match="during construction"):
+            suite.use_audit(interval=1, fn=suite._survey)  # pyright: ignore[reportPrivateUsage]
 
 
 class TestExplicitContextSignatures:
+    def test_static_cleanup_cannot_replace_an_authored_instance_method(self) -> None:
+        async def cleanup(ctx: object, utils: object) -> None:
+            pass
+
+        with pytest.raises(TypeError, match=r"Station.cleanup.*cleanup\(self, ctx, utils\)"):
+            type(
+                "Station",
+                (TestComponent,),
+                {"build_suite": _suite, "cleanup": staticmethod(cleanup)},
+            )
+
+    def test_inherited_cleanup_is_checked_with_its_actual_receiver_binding(self) -> None:
+        class Mixin:
+            @staticmethod
+            async def cleanup(utils: object, confirmed: bool = False) -> None:
+                pass
+
+        with pytest.raises(CallbackSignatureError) as refused:
+            type("Station", (Mixin, TestComponent), {"build_suite": _suite})
+        assert "cleanup at class definition" in refused.value.detail
+        assert "Mixin.cleanup" in refused.value.detail
+        assert "`confirmed` would receive the services object" in refused.value.detail
+        assert "def cleanup(ctx, utils, *, confirmed=False)" in refused.value.detail
+
     def test_old_cleanup_is_refused_at_class_definition(self) -> None:
         with pytest.raises(
             CallbackSignatureError, match=r"cleanup at class definition.*Legacy.cleanup.*Add ctx"
