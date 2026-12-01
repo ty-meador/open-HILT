@@ -1,6 +1,6 @@
 """Composition factories and the serial semantics they expose to authored suites."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import cast
 
 import pytest
@@ -57,11 +57,11 @@ class TestCompositionFactories:
                     ],
                 )
 
-            async def _first_claim(self, utils: object) -> Verdict:
+            async def _first_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append(("first", self))
                 return PASS
 
-            async def _second_claim(self, utils: object) -> Verdict:
+            async def _second_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append(("second", self))
                 return PASS
 
@@ -97,7 +97,9 @@ class TestCompositionFactories:
                     ],
                 )
 
-            async def _cpu_stress(self, utils: object, *, cpu: int) -> Verdict:
+            async def _cpu_stress(
+                self, ctx: Mapping[str, object], utils: object, *, cpu: int
+            ) -> Verdict:
                 stressed.append(cpu)
                 return PASS
 
@@ -122,7 +124,9 @@ class TestCompositionFactories:
                     ],
                 )
 
-            async def _rail(self, utils: object, rail: str, limit: float) -> Verdict:
+            async def _rail(
+                self, ctx: Mapping[str, object], utils: object, rail: str, limit: float
+            ) -> Verdict:
                 seen.append((rail, limit))
                 return PASS
 
@@ -134,7 +138,7 @@ class TestCompositionFactories:
     def test_arguments_that_do_not_fit_the_method_fail_at_composition(self) -> None:
         suite = TestComponent(name="rack")
 
-        async def probe(_utils: object, *, cpu: int) -> Verdict:
+        async def probe(ctx: Mapping[str, object], _utils: object, *, cpu: int) -> Verdict:
             del cpu
             return PASS
 
@@ -150,7 +154,9 @@ class TestCompositionFactories:
     def test_budgets_are_the_leaf_s_and_never_reach_the_method(self) -> None:
         suite = TestComponent(name="rack")
 
-        async def clashes(_utils: object, *, fail_after: float) -> Verdict:
+        async def clashes(
+            ctx: Mapping[str, object], _utils: object, *, fail_after: float
+        ) -> Verdict:
             del fail_after
             return PASS
 
@@ -162,7 +168,7 @@ class TestCompositionFactories:
     def test_test_rejects_a_function_that_is_not_a_coroutine_function(self) -> None:
         suite = TestComponent(name="rack")
 
-        def plain(_utils: object) -> Verdict:
+        def plain(ctx: Mapping[str, object], _utils: object) -> Verdict:
             return PASS
 
         with pytest.raises(TypeError, match="must be defined with async def"):
@@ -173,7 +179,7 @@ class TestCompositionFactories:
     def test_composed_nodes_own_a_timeline_unless_rolled_up(self) -> None:
         suite = TestComponent(name="rack")
 
-        async def claim(_utils: object) -> Verdict:
+        async def claim(ctx: Mapping[str, object], _utils: object) -> Verdict:
             return PASS
 
         child = suite.test("claim", claim)
@@ -186,7 +192,7 @@ class TestCompositionFactories:
         assert rolled.discrete_log_file is False
 
     async def test_internal_nodes_report_direct_build_as_framework_bugs(self) -> None:
-        async def passes(_utils: object) -> Verdict:
+        async def passes(ctx: Mapping[str, object], _utils: object) -> Verdict:
             return PASS
 
         suite = TestComponent(name="rack")
@@ -254,15 +260,15 @@ class TestSequenceExecution:
                     ],
                 )
 
-            async def _first_claim(self, utils: object) -> Verdict:
+            async def _first_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append("first")
                 return PASS
 
-            async def _failing_claim(self, utils: object) -> Verdict:
+            async def _failing_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append("failing")
                 raise TestFailure("dependent precondition failed")
 
-            async def _unreachable_claim(self, utils: object) -> Verdict:
+            async def _unreachable_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append("unreachable")
                 return PASS
 
@@ -286,11 +292,11 @@ class TestSequenceExecution:
                     ],
                 )
 
-            async def _first_claim(self, utils: object) -> Verdict:
+            async def _first_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append("first")
                 return PASS
 
-            async def _second_claim(self, utils: object) -> Verdict:
+            async def _second_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 calls.append("second")
                 return PASS
 
@@ -314,7 +320,7 @@ class _Board(TestComponent):
             ]
         )
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         return PASS
 
 

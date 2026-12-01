@@ -69,7 +69,7 @@ class HelloWorld(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("say hello", self._say_hello)
 
-    async def _say_hello(self, utils: TestUtils) -> Verdict:
+    async def _say_hello(self, ctx: object, utils: TestUtils) -> Verdict:
         if self._greeting:  # the claim, stated as a condition
             utils.logger.info(self._greeting)  # lands in this node's timeline
             return PASS  # the only way to pass

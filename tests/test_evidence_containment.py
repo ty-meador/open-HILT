@@ -5,7 +5,7 @@
 before/after snapshot of the checkout's ``artifacts/`` fails the test that leaks.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from hilt import PASS, Artifact, TestComponent, TestUtils, Verdict
@@ -20,7 +20,7 @@ class SurveyingSuite(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("snapshot", self._snapshot)
 
-    async def _snapshot(self, utils: TestUtils) -> Verdict:
+    async def _snapshot(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         await utils.capture_artifact(Artifact(name="snapshot", type="survey", data={"ok": True}))
         return PASS
 

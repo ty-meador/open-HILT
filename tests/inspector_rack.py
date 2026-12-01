@@ -11,6 +11,7 @@ carrying the device name, so a comparison of the pair has a real difference to s
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ class _Device(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("voltage", self._voltage)
 
-    async def _voltage(self, utils: TestUtils) -> Verdict:
+    async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         for value in [None, self.name]:
             await utils.capture_artifact(Artifact(name="reading", type="survey", data=value))
         if self.name:
@@ -103,7 +104,7 @@ class _Mixed(TestComponent):
             ],
         )
 
-    async def _power(self, utils: TestUtils) -> Verdict:
+    async def _power(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         await utils.capture_artifact(Artifact(name="rail", type="survey", data={"v": 12.1}))
         utils.logger.info("rail settled")
         utils.logger.error("ripple above expectation")
@@ -111,14 +112,14 @@ class _Mixed(TestComponent):
             return PASS
         raise AssertionError("the mixed run never leaves the test host")
 
-    async def _volts(self, utils: TestUtils) -> Verdict:
+    async def _volts(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         raise TestFailure("rail outside tolerance", "12.0 V", "12.1 V")
 
-    async def _slow(self, utils: TestUtils) -> Verdict:
+    async def _slow(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         await asyncio.sleep(10)
         return PASS
 
-    async def _later(self, utils: TestUtils) -> Verdict:
+    async def _later(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         return PASS
 
 
@@ -172,7 +173,7 @@ class _Parked(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("wait", self._wait)
 
-    async def _wait(self, utils: TestUtils) -> Verdict:
+    async def _wait(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         event = PARK["event"]
         if event is None:
             return PASS
@@ -216,16 +217,16 @@ class _Drive(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.sequence([self.test("present", self._present), self.test("spins", self._spins)])
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         utils.logger.info("%s released", self.name)
 
-    async def _present(self, utils: TestUtils) -> Verdict:
+    async def _present(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         utils.logger.info("%s answers", self.name)
         if utils.exec_route == "local":
             return PASS
         raise AssertionError("the bay run never leaves the test host")
 
-    async def _spins(self, utils: TestUtils) -> Verdict:
+    async def _spins(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if self._spins_up:
             return PASS
         raise TestFailure("platters still", "7200 rpm", "0 rpm")
@@ -237,7 +238,7 @@ class _Fan(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.sequence("checks", [self.test("turns", self._turns)])
 
-    async def _turns(self, utils: TestUtils) -> Verdict:
+    async def _turns(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if utils.exec_route == "local":
             return PASS
         raise AssertionError("the bay run never leaves the test host")

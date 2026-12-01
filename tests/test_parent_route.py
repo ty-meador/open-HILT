@@ -10,6 +10,8 @@ after every child has finished with it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import pytest
 from tests.mock_connector import ConnectorInstaller
 
@@ -49,7 +51,7 @@ class TestChildrenInheritTheParentsRoute:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("probe")
                 return PASS
 
@@ -78,7 +80,7 @@ class TestChildrenInheritTheParentsRoute:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec(f"probe {self.name}")
                 return PASS
 
@@ -110,7 +112,7 @@ class TestChildrenInheritTheParentsRoute:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("deep probe")
                 return PASS
 
@@ -154,7 +156,7 @@ class TestAChildMayStepOffTheRoute:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("routed probe")
                 return PASS
 
@@ -167,7 +169,7 @@ class TestAChildMayStepOffTheRoute:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("local probe")
                 return PASS
 
@@ -212,11 +214,11 @@ class TestTheParentTearsTheHopDownLast:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("probe")
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 order.append("child-cleanup")
                 assert target.connected
@@ -232,7 +234,7 @@ class TestTheParentTearsTheHopDownLast:
             def build_suite(self) -> TestComponent:
                 return Child(name="child")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 order.append("gateway-cleanup")
                 # The child's own tunnel closed at the child's boundary; the hop it
@@ -264,7 +266,7 @@ class TestTheParentTearsTheHopDownLast:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 raise TestFailure("first device is bad")
 
@@ -272,7 +274,7 @@ class TestTheParentTearsTheHopDownLast:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 hop_alive_at_second_child.append(hop.connected)
                 await utils.exec("second probe")
                 return PASS
@@ -316,7 +318,7 @@ class TestAGatewayThatNeverComesUp:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 

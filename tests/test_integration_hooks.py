@@ -1,6 +1,7 @@
 """Root-owned integration hooks dispatched around every node in the test tree."""
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -35,12 +36,12 @@ class HookedSuite(TestComponent):
             ],
         )
 
-    async def _identity(self, utils: TestUtils) -> Verdict:
+    async def _identity(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if utils.logger.scope[-1] == "identity":
             return PASS
         raise AssertionError("identity case received the wrong scope")
 
-    async def _health(self, utils: TestUtils) -> Verdict:
+    async def _health(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if utils.logger.scope[-1] == "health":
             return PASS
         raise AssertionError("health case received the wrong scope")
@@ -58,10 +59,10 @@ class ParallelHookedSuite(TestComponent):
             ],
         )
 
-    async def _identity(self, utils: TestUtils) -> Verdict:
+    async def _identity(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         return PASS
 
-    async def _health(self, utils: TestUtils) -> Verdict:
+    async def _health(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         return PASS
 
 
@@ -398,12 +399,12 @@ class TestFailurePropagation:
                     ],
                 )
 
-            async def _slow(self, utils: TestUtils) -> Verdict:
+            async def _slow(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 slow_started.set()
                 await never_release.wait()
                 return PASS
 
-            async def _halt(self, utils: TestUtils) -> Verdict:
+            async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -447,7 +448,7 @@ class TestFailurePropagation:
                     ],
                 )
 
-            async def _parked(self, utils: TestUtils) -> Verdict:
+            async def _parked(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 parked_started.set()
                 try:
                     await asyncio.Event().wait()
@@ -456,7 +457,7 @@ class TestFailurePropagation:
                     return PASS
                 raise AssertionError("parked test resumed without cancellation")
 
-            async def _halt(self, utils: TestUtils) -> Verdict:
+            async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -506,11 +507,11 @@ class TestAbortTeardown:
                     ],
                 )
 
-            async def _flash(self, utils: TestUtils) -> Verdict:
+            async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("flash")
                 return PASS
 
-            async def _halt(self, utils: TestUtils) -> Verdict:
+            async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -551,14 +552,14 @@ class TestAbortTeardown:
                     ],
                 )
 
-            async def _flash(self, utils: TestUtils) -> Verdict:
+            async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 seen["flash"] = await utils.exec("flash")
                 return PASS
 
-            async def _halt(self, utils: TestUtils) -> Verdict:
+            async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 seen["cleanup"] = await utils.exec("id")
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -609,11 +610,11 @@ class TestAbortTeardown:
                     ],
                 )
 
-            async def _flash(self, utils: TestUtils) -> Verdict:
+            async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("flash")
                 return PASS
 
-            async def _halt(self, utils: TestUtils) -> Verdict:
+            async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         async def before_each(ctx: BeforeEachContext) -> None:

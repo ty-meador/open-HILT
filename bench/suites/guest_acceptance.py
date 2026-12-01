@@ -17,7 +17,7 @@ Run it: ``make bench-suite-guest``, or set the four variables and
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from hilt import PASS, Phase, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -157,22 +157,24 @@ class DebianGuest(TestComponent):
         )
 
     @evidence("kernel_running", "machine")
-    async def _kernel_identity(self, utils: TestUtils) -> Verdict:
+    async def _kernel_identity(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """The running kernel is the one configure recorded and is a 6.x series kernel."""
         result = await utils.exec("uname -rm")
         parts = result.stdout.split()
         kernel = parts[0] if parts else ""
         machine = parts[1] if len(parts) > 1 else ""
-        if result.exit_code == 0 and kernel == utils.ctx["kernel"] and kernel.startswith("6."):
+        if result.exit_code == 0 and kernel == ctx["kernel"] and kernel.startswith("6."):
             return PASS({"kernel_running": kernel, "machine": machine})
         raise TestFailure(
             "kernel identity mismatch",
-            f"6.x kernel {utils.ctx['kernel']}",
+            f"6.x kernel {ctx['kernel']}",
             f"exit {result.exit_code}: {result.stdout.strip() or result.stderr.strip()}",
         )
 
     @evidence("unit", "state")
-    async def _unit_active(self, utils: TestUtils, *, unit: str) -> Verdict:
+    async def _unit_active(
+        self, ctx: Mapping[str, object], utils: TestUtils, *, unit: str
+    ) -> Verdict:
         """One systemd unit reports ``active``."""
         result = await utils.exec(f"systemctl is-active {unit}")
         state = result.stdout.strip() or result.stderr.strip()
@@ -181,12 +183,12 @@ class DebianGuest(TestComponent):
         raise TestFailure(f"unit {unit} is not active", "active", state or "(no answer)")
 
     @evidence("root_used_pct")
-    async def _root_filesystem(self, utils: TestUtils) -> Verdict:
+    async def _root_filesystem(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """Root filesystem use is under the ceiling."""
         result = await utils.exec("df --output=pcent / | tail -n 1")
         used = _number(result.stdout.rstrip().rstrip("%"))
         reading = utils.measure(
-            "root_used_pct", used, unit="%", limits=(None, utils.ctx["root_used_limit_pct"])
+            "root_used_pct", used, unit="%", limits=(None, ctx["root_used_limit_pct"])
         )
         if reading.value is None:
             raise TestFailure("df gave no percentage", "N%", result.stdout.strip())
@@ -197,7 +199,7 @@ class DebianGuest(TestComponent):
         )
 
     @evidence("mem_available_mb")
-    async def _memory(self, utils: TestUtils) -> Verdict:
+    async def _memory(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """``MemAvailable`` is above the floor."""
         result = await utils.exec("awk '/MemAvailable/ {print $2}' /proc/meminfo")
         available_kb = _number(result.stdout)
@@ -205,7 +207,7 @@ class DebianGuest(TestComponent):
             "mem_available_mb",
             None if available_kb is None else round(available_kb / 1024.0, 1),
             unit="MB",
-            limits=(utils.ctx["mem_available_floor_mb"], None),
+            limits=(ctx["mem_available_floor_mb"], None),
         )
         if reading.value is None:
             raise TestFailure("no MemAvailable reading", "kB", result.stdout.strip())
@@ -214,7 +216,7 @@ class DebianGuest(TestComponent):
         raise TestFailure("memory below floor", f">= {reading.limits}", f"{reading.value} MB")
 
     @evidence("entropy_bits")
-    async def _entropy(self, utils: TestUtils) -> Verdict:
+    async def _entropy(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """The entropy pool is seeded."""
         result = await utils.exec("cat /proc/sys/kernel/random/entropy_avail")
         bits = _number(result.stdout)
@@ -222,7 +224,7 @@ class DebianGuest(TestComponent):
             "entropy_bits",
             None if bits is None else int(bits),
             unit="bit",
-            limits=(utils.ctx["entropy_floor_bits"], None),
+            limits=(ctx["entropy_floor_bits"], None),
         )
         if reading.value is None:
             raise TestFailure("no entropy reading", "bits", result.stdout.strip())
@@ -233,12 +235,12 @@ class DebianGuest(TestComponent):
         )
 
     @evidence("clock_skew_s")
-    async def _clock(self, utils: TestUtils) -> Verdict:
+    async def _clock(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """The guest clock agrees with the bench clock to within the limit."""
         bench_now = time.time()
         result = await utils.exec("date +%s.%N")
         guest_now = _number(result.stdout)
-        limit: float = utils.ctx["clock_skew_limit_s"]
+        limit: float = ctx["clock_skew_limit_s"]
         reading = utils.measure(
             "clock_skew_s",
             None if guest_now is None else round(guest_now - bench_now, 3),
@@ -251,14 +253,16 @@ class DebianGuest(TestComponent):
             return PASS({"clock_skew_s": reading.value})
         raise TestFailure("guest clock skewed", f"within {limit} s", f"{reading.value} s")
 
-    async def _journal_tail(self, utils: TestUtils) -> dict[str, str] | None:
+    async def _journal_tail(
+        self, ctx: Mapping[str, object], utils: TestUtils
+    ) -> dict[str, str] | None:
         """The last journal lines at each boundary, for the Floor Technician."""
         if utils.exec_route == "local":
             return None
         result = await utils.exec("sudo -n journalctl -n 20 --no-pager -o short-iso")
         return {"journal": result.stdout.strip() or result.stderr.strip() or "(empty)"}
 
-    async def _load_audit(self, utils: TestUtils) -> dict[str, float]:
+    async def _load_audit(self, ctx: Mapping[str, Any], utils: TestUtils) -> dict[str, float]:
         """Sample the 1-minute load; above the limit the suite fails, mid-claim."""
         result = await utils.exec("cut -d' ' -f1 /proc/loadavg")
         try:
@@ -266,7 +270,7 @@ class DebianGuest(TestComponent):
         except ValueError:
             utils.logger.warning("no load reading: %r", result.stdout.strip())
             return {}
-        limit: float = utils.ctx["load_limit"]
+        limit: float = ctx["load_limit"]
         if load > limit:
             raise TestFailure("guest overloaded during claims", f"<= {limit}", f"{load:g}")
         return {"load_1m": load}

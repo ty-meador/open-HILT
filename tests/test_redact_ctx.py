@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ from hilt import (
 from hilt.lifecycle import ChildBoundary, Slot, State
 from hilt.redaction import REDACTED, Redactions, compile_redact_ctx, key_is_redacted
 from hilt.run_data import snapshot_run_data
-from hilt.utils import RunContext, ScopedLogger
+from hilt.utils import RunContext, ScopedLogger, node_runtime
 
 _SID = "hilt-154-sid-7c1e9a42b0d8"
 _TOKEN = "hilt-154-token-f00dcafe9911"
@@ -129,28 +130,28 @@ def _suite(seen: _Seen, *, fail: bool) -> TestComponent:
                 ],
             )
 
-        async def _blocklist(self, utils: TestUtils) -> Verdict:
-            seen.values.append(utils.ctx["sid"])
-            utils.logger.info("session %s carries %s", utils.ctx["sid"], utils.ctx["api_token"])
-            utils.logger.debug("posture", extra={"session": utils.ctx["sid"]})
+        async def _blocklist(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+            seen.values.append(ctx["sid"])
+            utils.logger.info("session %s carries %s", ctx["sid"], ctx["api_token"])
+            utils.logger.debug("posture", extra={"session": ctx["sid"]})
             await utils.capture_artifact(
-                Artifact(name="posture", type="survey", data={"session": utils.ctx["sid"]})
+                Artifact(name="posture", type="survey", data={"session": ctx["sid"]})
             )
-            return PASS({"note": f"sid {utils.ctx['sid']} ok"})
+            return PASS({"note": f"sid {ctx['sid']} ok"})
 
-        async def _login(self, utils: TestUtils) -> Verdict:
+        async def _login(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
             if fail:
                 raise TestFailure(
-                    f"FTL refused session {utils.ctx['sid']}",
+                    f"FTL refused session {ctx['sid']}",
                     "200",
-                    utils.ctx["sid"],
-                    evidence={"token_seen": utils.ctx["api_token"]},
+                    ctx["sid"],
+                    evidence={"token_seen": ctx["api_token"]},
                 )
             return PASS
 
-        async def cleanup(self, utils: TestUtils) -> None:
-            seen.values.append(utils.ctx.get("sid"))
-            utils.logger.info("ending session %s", utils.ctx.get("sid"))
+        async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+            seen.values.append(ctx.get("sid"))
+            utils.logger.info("ending session %s", ctx.get("sid"))
 
     return Suite(name="pihole")
 
@@ -177,7 +178,7 @@ class TestDeclaration:
                 def build_suite(self) -> TestComponent:
                     return self.test("t", self._t)
 
-                async def _t(self, utils: TestUtils) -> Verdict:
+                async def _t(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                     return PASS
 
     def test_a_non_string_entry_is_refused(self) -> None:
@@ -211,7 +212,7 @@ class TestDeclaration:
             def build_suite(self) -> TestComponent:
                 return self.test("t", self._t)
 
-            async def _t(self, utils: TestUtils) -> Verdict:
+            async def _t(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         class Child(Parent):
@@ -464,8 +465,8 @@ class TestRecordContainment:
             def build_suite(self) -> TestComponent:
                 return self.sequence([self.test("login", self._login)])
 
-            async def _login(self, utils: TestUtils) -> Verdict:
-                raise RuntimeError(f"socket for {utils.ctx['sid']} vanished")
+            async def _login(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                raise RuntimeError(f"socket for {ctx['sid']} vanished")
 
         with caplog.at_level(logging.DEBUG, logger="hilt"):
             result = await Suite(name="pihole").run(env={"PHYSICAL_LOCATION": "bench-167"})
@@ -487,34 +488,51 @@ class TestRecordContainment:
         assert errors[2].endswith(", in _login")
         assert errors[-1] == f"RuntimeError: socket for {REDACTED} vanished"
 
-    @pytest.mark.parametrize("write", ["setdefault", "ior"])
-    async def test_a_secret_inserted_by_setdefault_or_ior_is_masked_run_wide(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, write: str
+    async def test_setup_masks_a_registered_session_even_when_configure_never_returns(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # ``dict.setdefault`` and ``dict.__ior__`` insert at C level without passing
-        # through ``__setitem__``; each override must register on its own, or the ctx
-        # view says REDACTED while the secret sits in the timeline and the failure.
         class Suite(TestComponent):
             redact_ctx = ("sid",)
 
             async def configure(self, utils: TestUtils) -> dict[str, Any]:
-                # ``|=`` on the property would rebind it; the write goes to the mapping.
-                ctx = utils.ctx
-                assert isinstance(ctx, RunContext)
-                if write == "setdefault":
-                    ctx.setdefault("sid", _SID)
-                else:
-                    ctx |= {"sid": _SID}
-                return {}
+                utils.register_secret(_SID)
+                utils.logger.info("checking session %s", _SID)
+                raise TestFailure(f"setup refused session {_SID}")
 
             def build_suite(self) -> TestComponent:
                 return self.test("login", self._login)
 
-            async def _login(self, utils: TestUtils) -> Verdict:
-                utils.logger.info("session %s", utils.ctx["sid"])
-                raise TestFailure(
-                    f"FTL refused session {utils.ctx['sid']}", "200", utils.ctx["sid"]
-                )
+            async def _login(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                raise AssertionError("a failed setup must leave login pending")
+
+        with caplog.at_level(logging.INFO, logger="hilt"):
+            suite = Suite(name="pihole")
+            result = await suite.run(env={"PHYSICAL_LOCATION": "bench-173"})
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert str(result.failure) == f"setup refused session {REDACTED}"
+        assert "sid" not in result.run_data
+        assert result.summary_tree.children[0].state is None
+        assert suite.log_path is not None
+        assert f"checking session {REDACTED}" in suite.log_path.read_text()
+        assert _SID.encode() not in _evidence(result, tmp_path / "artifacts", caplog)
+
+    async def test_returned_secret_masks_claims_without_early_registration(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        class Suite(TestComponent):
+            redact_ctx = ("sid",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"sid": _SID}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                utils.logger.info("session %s", ctx["sid"])
+                raise TestFailure(f"FTL refused session {ctx['sid']}", "200", ctx["sid"])
 
         with caplog.at_level(logging.DEBUG, logger="hilt"):
             result = await Suite(name="pihole").run(env={"PHYSICAL_LOCATION": "bench-154"})
@@ -542,8 +560,8 @@ class TestRecordContainment:
             def build_suite(self) -> TestComponent:
                 return self.test("leaf", self._leaf)
 
-            async def _leaf(self, utils: TestUtils) -> Verdict:
-                utils.logger.info("child holds %s", utils.ctx["child_secret"])
+            async def _leaf(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                utils.logger.info("child holds %s", ctx["child_secret"])
                 return PASS
 
         class Parent(TestComponent):
@@ -557,10 +575,10 @@ class TestRecordContainment:
                     "steps", [Child(name="child"), self.test("after", self._after)]
                 )
 
-            async def _after(self, utils: TestUtils) -> Verdict:
+            async def _after(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
                 # The child's secret is not in this ctx, but it is in the record's
                 # registry: a secret is secret wherever it appears.
-                utils.logger.info("parent saw %s and %s", utils.ctx["parent_secret"], _TOKEN)
+                utils.logger.info("parent saw %s and %s", ctx["parent_secret"], _TOKEN)
                 return PASS
 
         with caplog.at_level(logging.DEBUG, logger="hilt"):
@@ -571,3 +589,15 @@ class TestRecordContainment:
         assert _SID.encode() not in haystack
         assert _TOKEN.encode() not in haystack
         assert result.run_data["parent_secret"] == REDACTED
+
+
+class TestEarlyRegistration:
+    def test_registration_accepts_only_text_and_never_echoes_a_refused_value(self) -> None:
+        with pytest.raises(TypeError, match=r"^register_secret requires a string$"):
+            TestUtils().register_secret(12345)  # pyright: ignore[reportArgumentType]
+
+    def test_registration_publishes_no_context_key(self) -> None:
+        utils = TestUtils()
+        utils.register_secret(_SID)
+        assert node_runtime(utils).ctx == {}
+        assert node_runtime(utils).redactions.mask(_SID) == REDACTED

@@ -29,6 +29,7 @@ A station run puts `JUMP_HOST`, `JUMP_USER`, `TARGET_HOST`, and `TARGET_USER` in
 front of `hilt run examples/ssh_tunneling.py`.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
@@ -140,10 +141,10 @@ class TunneledDevice(TestComponent):
         """Build one leaf that reads the DUT kernel through the tunneled handle."""
         return self.test("kernel-version", self._check_kernel)
 
-    async def _check_kernel(self, utils: TestUtils) -> Verdict:
+    async def _check_kernel(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         # Explicit handle, explicit destination. A reader can tell from this line
         # alone that the command runs on the DUT and that `utils.exec` would not.
-        result = await utils.ctx["target"].exec("uname -r")
+        result = await ctx["target"].exec("uname -r")
         kernel = result.stdout.strip()
         if kernel:
             utils.logger.info("kernel: %s", kernel)

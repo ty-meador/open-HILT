@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -305,7 +306,7 @@ class TestInspectorTree:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._voltage)
 
-            async def _voltage(self, utils: TestUtils) -> Verdict:
+            async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if self.name != "dut-35":
                     return PASS({"volts": 3.3})
                 raise TestFailure("rail low", evidence={"volts": 0})

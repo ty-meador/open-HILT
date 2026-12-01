@@ -49,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from hilt import PASS, Phase, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -194,7 +195,7 @@ class PiHoleServer(TestComponent):
             ],
         )
 
-    async def _survey(self, utils: TestUtils) -> dict[str, str] | None:
+    async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> dict[str, str] | None:
         """Tail the pi-hole logs an FT reads when a claim fails.
 
         The phase schedule says when the survey fires; the route check says whether
@@ -221,7 +222,7 @@ class PiHoleServer(TestComponent):
 
     # Remember, if this function doesn't return PASS({uptime: <value>}) it's a contract violation!
     @evidence("uptime")
-    async def _sanity_check(self, utils: TestUtils) -> Verdict:
+    async def _sanity_check(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """Prove the hop executes at all before asking anything of the service.
 
         The reading is the `uptime` line itself. Carrying it on the verdict means the
@@ -257,7 +258,7 @@ class PiHoleServer(TestComponent):
     # Remember, if this function doesn't return PASS({ftl_state: <value>})
     # it's a contract violation!
     @evidence("ftl_state")
-    async def _pihole_is_running(self, utils: TestUtils) -> Verdict:
+    async def _pihole_is_running(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """Claim the FTL resolver service is active.
 
         `systemctl status` exits non-zero for an inactive unit, but the exit code is
@@ -282,7 +283,7 @@ class PiHoleServer(TestComponent):
     # Remember, if this function doesn't return PASS({kernel_critical_lines: <value>})
     # it's a contract violation!
     @evidence("kernel_critical_lines")
-    async def _dmesg_clean(self, utils: TestUtils) -> Verdict:
+    async def _dmesg_clean(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """Claim the kernel has logged nothing at emerg, alert, or crit.
 
         This is the claim where "no output" is ambiguous. A clean log prints nothing;
@@ -312,7 +313,7 @@ class PiHoleServer(TestComponent):
     # Remember, if this function doesn't return PASS({status_lines: <value>})
     # it's a contract violation!
     @evidence("status_lines")
-    async def _status_check(self, utils: TestUtils) -> Verdict:
+    async def _status_check(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """Claim every line of `pihole status` carries a check mark.
 
         Pi-hole prints one line per sub-check and marks each with `[✓]` or `[✗]`.

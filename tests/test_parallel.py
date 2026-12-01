@@ -1,6 +1,7 @@
 """Structured concurrency and verdict aggregation for internal parallel nodes."""
 
 import asyncio
+from collections.abc import Mapping
 from typing import cast
 
 from hilt import (
@@ -32,11 +33,11 @@ class TestGroupStructuredConcurrency:
                     ],
                 )
 
-            async def _failing_claim(self, utils: object) -> Verdict:
+            async def _failing_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 await healthy_started.wait()
                 raise TestFailure("firmware revision mismatch")
 
-            async def _healthy_claim(self, utils: object) -> Verdict:
+            async def _healthy_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 healthy_started.set()
                 await asyncio.sleep(0)
                 healthy_completed.set()
@@ -60,7 +61,7 @@ class TestGroupStructuredConcurrency:
                     ],
                 )
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         outcome = await Suite(name="rack").main(TestUtils())
@@ -80,10 +81,10 @@ class TestGroupStructuredConcurrency:
                     ],
                 )
 
-            async def _missing_verdict(self, utils: object) -> Verdict:
+            async def _missing_verdict(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return cast("Verdict", None)
 
-            async def _healthy_claim(self, utils: object) -> Verdict:
+            async def _healthy_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 await asyncio.sleep(0)
                 sibling_completed.set()
                 return PASS
@@ -121,7 +122,9 @@ class TestGroupStructuredConcurrency:
                     ],
                 )
 
-            async def _long_running_claim(self, utils: object) -> Verdict:
+            async def _long_running_claim(
+                self, ctx: Mapping[str, object], utils: object
+            ) -> Verdict:
                 sibling_started.set()
                 try:
                     await asyncio.Event().wait()
@@ -129,10 +132,10 @@ class TestGroupStructuredConcurrency:
                     sibling_cancelled.set()
                 return PASS
 
-            async def _integration_halt(self, utils: object) -> Verdict:
+            async def _integration_halt(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
-            async def _later_claim(self, utils: object) -> Verdict:
+            async def _later_claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 later_sequence_node_ran.set()
                 return PASS
 

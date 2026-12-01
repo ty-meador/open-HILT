@@ -40,6 +40,7 @@ behind its hop).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, cast
 
 from hilt import (
@@ -117,15 +118,15 @@ class DutDevice(TestComponent):
             ],
         )
 
-    async def _reachability(self, utils: TestUtils) -> Verdict:
+    async def _reachability(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         # `arp.ping` is a verdict-returning helper: it pings the resolved address
         # through the current route and returns PASS or raises TestFailure itself.
         # The cast tells pyright what `configure` put under the key.
-        arp = cast(ArpResolver, utils.ctx["arp"])
-        return await arp.ping(utils)
+        arp = cast(ArpResolver, ctx["arp"])
+        return await arp.ping(ctx, utils)
 
-    async def _firmware_version_check(self, utils: TestUtils) -> Verdict:
-        ip = str(utils.ctx["ip"])
+    async def _firmware_version_check(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        ip = str(ctx["ip"])
         # `curl -sf`: silent, and a non-2xx status is an empty stdout rather than an
         # HTML error page that might happen to contain the version string.
         result = await utils.exec(f"curl -sf http://{ip}/api/version")
@@ -220,7 +221,7 @@ class Gateway(TestComponent):
             ],
         )
 
-    async def _gateway_up(self, utils: TestUtils) -> Verdict:
+    async def _gateway_up(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         # `true` is the cheapest command that proves exec reaches the peer. The exit
         # code is the reading here because `true` has no output to judge.
         result = await utils.exec("true")

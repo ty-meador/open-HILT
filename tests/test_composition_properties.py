@@ -145,7 +145,7 @@ class _Execution:
         """Build a fresh framework tree from the independent declaration."""
         if tree.kind == "test":
 
-            async def claim(utils: TestUtils) -> Verdict:
+            async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 self.calls.append(path)
                 if tree.verdict == "pass" or (
                     tree.verdict == "hook" and self.hook_phase == "after"
@@ -222,8 +222,7 @@ class _LocalContextSuite(TestComponent):
         self.contexts = contexts
 
     async def configure(self, utils: TestUtils) -> dict[str, object]:
-        assert utils.ctx == {}
-        self.contexts[self.path] = utils.ctx
+        assert not hasattr(utils, "ctx")
         return {"owner": "/".join(self.path), "visited": []}
 
     def build_suite(self) -> TestComponent:
@@ -236,18 +235,20 @@ class _LocalContextSuite(TestComponent):
         factory = self.sequence if self.tree.kind == "sequence" else self.parallel
         return factory("children", children, discrete_log_file=False)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
-        assert utils.ctx is self.contexts[self.path]
-        assert utils.ctx["owner"] == "/".join(self.path)
-        utils.ctx["visited"].append("claim")
-        if utils.ctx["visited"] == ["claim"]:
+    async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        self.contexts[self.path] = ctx
+        assert ctx["owner"] == "/".join(self.path)
+        ctx["visited"].append("claim")
+        if ctx["visited"] == ["claim"]:
             return PASS
         raise TestFailure("generated claim executed more than once")
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
         # Cleanup exceptions are swallowed by contract; inspect these values outside
         # the lifecycle so a failed assertion cannot be mistaken for a passing test.
-        self.cleanup_owners[self.path] = str(utils.ctx["owner"])
+        self.contexts.setdefault(self.path, ctx)
+        assert ctx is self.contexts[self.path]
+        self.cleanup_owners[self.path] = str(ctx["owner"])
 
 
 class TestCompositionProperties:

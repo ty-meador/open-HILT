@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -75,7 +76,9 @@ class TestPreparing:
                     "ports", [self.test(port, self._read, port) for port in ("left", "right")]
                 )
 
-            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+            async def _read(
+                self, ctx: Mapping[str, object], utils: TestUtils, port: str
+            ) -> Verdict:
                 calls.append(port)
                 return PASS
 
@@ -164,7 +167,7 @@ class TestPreparing:
             def build_suite(self) -> TestComponent:
                 return self.sequence("steps", [self.test("power", self._power)])
 
-            async def _power(self, utils: TestUtils) -> Verdict:
+            async def _power(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         message = first_mismatch(saved.tree.rows, declared_tree(_Shorter(name="rack")))

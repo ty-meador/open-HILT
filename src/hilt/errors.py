@@ -374,6 +374,10 @@ class ContractViolation(TestFailure):
         return payload
 
 
+class CallbackSignatureError(ContractViolation):
+    """A callback cannot be dispatched unambiguously with context and services."""
+
+
 _FRAMEWORK_ESCALATION = (
     "report it to the framework maintainers with the full log and reproduction steps"
 )
@@ -417,7 +421,7 @@ class FrameworkContractViolation(ContractViolation):
 
 @final
 class ContextInsufficient(ContractViolation):
-    """A ``[]`` read of ``utils.ctx`` asked for a key ``configure()`` never provided.
+    """A ``[]`` read of ``ctx`` asked for a key ``configure()`` never provided.
 
     The contract is that ``configure()`` returns every key a test method, hook, or
     ``cleanup()`` reads by subscript. A missing key is therefore the author's bug, not
@@ -464,7 +468,7 @@ class ContextInsufficient(ContractViolation):
 
 @final
 class ContextImmutable(ContractViolation):
-    """A write to ``utils.ctx`` after ``configure()`` returned.
+    """A write to ``ctx`` after ``configure()`` returned.
 
     Ctx is what ``configure()`` provides and nothing more: it is read-only for the
     rest of the lifecycle. A reading belongs on the verdict, ``PASS({...})`` or

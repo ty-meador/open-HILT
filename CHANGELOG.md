@@ -10,6 +10,14 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+### Changed
+
+- In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
+  Setup still takes only `utils`. Read instance data through the context argument
+  and call `utils.register_secret(value)` to mask a credential before setup returns
+  (#173). Registration refuses a callback when both call shapes bind and names
+  the parameter that would receive the services object. See the migration table in [API stability](docs/api-stability.md).
+
 ### Fixed
 
 - A failed `configure()` records the declared children as pending. A technician can

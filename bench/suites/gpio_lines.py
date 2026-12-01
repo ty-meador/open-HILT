@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -100,9 +100,9 @@ class GpioHeader(TestComponent):
         )
 
     @evidence("line", "low", "high")
-    async def _input_follows(self, utils: TestUtils) -> Verdict:
+    async def _input_follows(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """An input reads the level driven onto it from the far side."""
-        node, lines = utils.ctx["node"], Path(utils.ctx["lines"])
+        node, lines = ctx["node"], Path(ctx["lines"])
         offset = self._input_line
 
         def read_both() -> tuple[Value, Value]:
@@ -124,9 +124,9 @@ class GpioHeader(TestComponent):
         )
 
     @evidence("line", "high", "low")
-    async def _output_reaches(self, utils: TestUtils) -> Verdict:
+    async def _output_reaches(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """What an output sets is what the far side witnesses."""
-        node, lines = utils.ctx["node"], Path(utils.ctx["lines"])
+        node, lines = ctx["node"], Path(ctx["lines"])
         offset = self._output_line
 
         def drive_both() -> tuple[str, str]:
@@ -150,11 +150,11 @@ class GpioHeader(TestComponent):
         )
 
     @evidence("line", "events", "edge_latency_us")
-    async def _edge_events(self, utils: TestUtils) -> Verdict:
+    async def _edge_events(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """A rising then a falling edge arrive as events, inside the latency limit."""
-        node, lines = utils.ctx["node"], Path(utils.ctx["lines"])
+        node, lines = ctx["node"], Path(ctx["lines"])
         offset = self._edge_line
-        wait_s: float = utils.ctx["edge_wait_s"]
+        wait_s: float = ctx["edge_wait_s"]
 
         def toggle_and_watch() -> tuple[list[str], float]:
             _set_pull(lines, offset, up=False)
@@ -179,7 +179,7 @@ class GpioHeader(TestComponent):
             "edge_latency_us",
             round(worst_us, 1),
             unit="us",
-            limits=(0.0, utils.ctx["edge_latency_limit_us"]),
+            limits=(0.0, ctx["edge_latency_limit_us"]),
         )
         if seen == ["RISING_EDGE", "FALLING_EDGE"] and reading.in_limits:
             return PASS({"line": offset, "events": seen, "edge_latency_us": reading.value})

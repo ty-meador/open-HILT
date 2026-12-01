@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 import asyncssh
 import pytest
@@ -92,7 +92,7 @@ class _OneClaim(TestComponent):
             abort_after=self._claim_abort_after,
         )
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if self._claim_override is not None:
             await self._claim_override(utils)
         await asyncio.Event().wait()
@@ -133,7 +133,7 @@ class TestTimeBudgetValidation:
     ) -> None:
         root = TestComponent(name="root")
 
-        async def claim(utils: TestUtils) -> Verdict:
+        async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
             del utils
             return PASS
 
@@ -167,7 +167,7 @@ class TestTimeBudgetValidation:
     def test_exactly_one_name_is_accepted_at_every_composition_factory(self) -> None:
         root = TestComponent(name="root")
 
-        async def claim(utils: TestUtils) -> Verdict:
+        async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
             del utils
             return PASS
 
@@ -311,12 +311,12 @@ class TestTimeBudgetStatesAndEvidence:
                     ],
                 )
 
-            async def _parked(self, utils: TestUtils) -> Verdict:
+            async def _parked(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 await asyncio.Event().wait()
                 return PASS
 
-            async def _sibling(self, utils: TestUtils) -> Verdict:
+            async def _sibling(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 await asyncio.sleep(_BUDGET * 2)
                 sibling_finished.set()
@@ -396,7 +396,7 @@ class TestTimeBudgetWindowsAndComposition:
                     [self.test("one", self._park), self.test("two", self._park)],
                 )
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 nonlocal started
                 del utils
                 started += 1
@@ -451,11 +451,11 @@ class TestTimeBudgetWindowsAndComposition:
             def build_suite(self) -> TestComponent:
                 return self.test("unreached", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 await asyncio.sleep(_BUDGET * 2)
                 cleaned.set()
@@ -475,11 +475,11 @@ class TestTimeBudgetWindowsAndComposition:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 await asyncio.sleep(_BUDGET * 2)
 
@@ -517,11 +517,11 @@ class TestTimeBudgetWindowsAndComposition:
                     fail_after=0.05,
                 )
 
-            async def _pass(self, utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 try:
                     await asyncio.Event().wait()
@@ -556,11 +556,11 @@ class TestTimeBudgetWindowsAndComposition:
             def build_suite(self) -> TestComponent:
                 return self.test("passes", self._pass)
 
-            async def _pass(self, utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 cleanup_started.set()
                 await asyncio.sleep(0.3)
@@ -573,7 +573,7 @@ class TestTimeBudgetWindowsAndComposition:
                     fail_after=0.05,
                 )
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 try:
                     await asyncio.Event().wait()
@@ -609,11 +609,11 @@ class TestTimeBudgetWindowsAndComposition:
                 )
                 return self.sequence("root sequence", [group, sequence])
 
-            async def _pass(self, utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 await asyncio.Event().wait()
                 return PASS
@@ -652,7 +652,7 @@ class TestTimeBudgetWindowsAndComposition:
                     fail_after=_BUDGET * 2,
                 )
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 await asyncio.Event().wait()
                 return PASS
@@ -685,7 +685,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("parked", self._park)
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("park")
                 return PASS
 
@@ -719,7 +719,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("parked", self._park)
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("park")
                 return PASS
 
@@ -748,7 +748,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("unreached", self._pass)
 
-            async def _pass(self, utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
@@ -762,7 +762,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return Child(name="child")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 assert not transport.connected
                 cleaned.set()
@@ -796,7 +796,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("unreached", self._pass)
 
-            async def _pass(self, utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 return PASS
 
@@ -810,7 +810,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return Consumer(name="consumer")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 del utils
                 cleanup_topology.append((target.connected, hop.connected))
 
@@ -850,7 +850,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("parked", self._park)
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("park")
                 return PASS
 
@@ -899,7 +899,7 @@ class TestTimeBudgetResourceCancellation:
             def build_suite(self) -> TestComponent:
                 return self.test("parked", self._park)
 
-            async def _park(self, utils: TestUtils) -> Verdict:
+            async def _park(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("sleep 30")
                 return PASS
 

@@ -7,12 +7,24 @@ declaring a key optional and behave as on any ``dict``.
 """
 
 import json
+from collections.abc import Mapping
+from typing import Any
 
 import pytest
 
-from hilt import PASS, ContractViolation, State, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import (
+    PASS,
+    ContractViolation,
+    Phase,
+    State,
+    TestComponent,
+    TestFailure,
+    TestUtils,
+    Verdict,
+)
 from hilt.errors import ContextImmutable, ContextInsufficient
 from hilt.results import SummaryTreeNode
+from hilt.utils import RunContext, node_runtime
 
 
 def _leaf(tree: SummaryTreeNode, index: int = 0) -> SummaryTreeNode:
@@ -30,12 +42,12 @@ class TestMissingKeyIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                if utils.ctx["absent"]:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                if ctx["absent"]:
                     return PASS
                 raise TestFailure("rail down", "up", "down")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 cleaned.append("cleanup")
 
         result = await Suite(name="psu").run()
@@ -60,8 +72,8 @@ class TestMissingKeyIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                seen = (utils.ctx.get("absent"), "absent" in utils.ctx)
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                seen = (ctx.get("absent"), "absent" in ctx)
                 if seen == (None, False):
                     return PASS
                 raise TestFailure("optional reads changed", "(None, False)", repr(seen))
@@ -75,9 +87,9 @@ class TestMissingKeyIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
                 try:
-                    value = utils.ctx["absent"]
+                    value = ctx["absent"]
                 except KeyError:
                     value = "defaulted"
                 if value:
@@ -89,42 +101,16 @@ class TestMissingKeyIsAContractViolation:
         assert result.state is State.FAIL
         assert isinstance(_leaf(result.summary_tree).failure, ContextInsufficient)
 
-    async def test_configure_reading_an_unprovided_key_is_its_own_bug(self) -> None:
-        calls: list[str] = []
-
-        class Suite(TestComponent):
-            async def configure(self, utils: TestUtils) -> dict[str, object]:
-                return {"rail": utils.ctx["rail"]}
-
-            def build_suite(self) -> TestComponent:
-                return self.test("rail", self._rail)
-
-            async def _rail(self, utils: TestUtils) -> Verdict:
-                calls.append("rail")
-                return PASS
-
-            async def cleanup(self, utils: TestUtils) -> None:
-                calls.append("cleanup")
-
-        result = await Suite(name="psu").main(TestUtils())
-
-        assert result.state is State.FAIL
-        assert isinstance(result.failure, ContextInsufficient)
-        assert result.failure.node == "psu"
-        assert result.failure.key == "rail"
-        assert result.failure.fail_message == (
-            "CONTRACT VIOLATION IN psu: context insufficient: configure() did not provide "
-            "'rail'; return 'rail' from configure()"
-        )
-        assert calls == ["cleanup"]
+    def test_configure_utilities_expose_no_context(self) -> None:
+        assert not hasattr(TestUtils(), "ctx")
 
     async def test_composed_child_reads_its_own_context_not_the_parents(self) -> None:
         class Child(TestComponent):
             def build_suite(self) -> TestComponent:
                 return self.test("child claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                if utils.ctx["shared"]:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                if ctx["shared"]:
                     return PASS
                 raise TestFailure("no", "shared", "none")
 
@@ -151,11 +137,11 @@ class TestMissingKeyIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
-                utils.ctx["shell"]
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+                ctx["shell"]
 
         with caplog.at_level("ERROR", logger="hilt"):
             result = await Suite(name="psu").run()
@@ -178,10 +164,10 @@ class TestTheContextIsStillADict:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                seen["is_dict"] = dict in type(utils.ctx).__mro__
-                seen["json"] = json.dumps(utils.ctx, sort_keys=True)
-                seen["copy"] = dict(utils.ctx)
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                seen["is_dict"] = dict in type(ctx).__mro__
+                seen["json"] = json.dumps(ctx, sort_keys=True)
+                seen["copy"] = dict(ctx)
                 return PASS({"reading": 12.1})
 
         result = await Suite(name="psu").run()
@@ -199,10 +185,10 @@ class TestTheContextIsStillADict:
 
         utils = TestUtils(ctx=seed)
 
-        assert utils.ctx == {"station": "west"}
-        assert utils.ctx is not seed
+        assert node_runtime(utils).ctx == {"station": "west"}
+        assert node_runtime(utils).ctx is not seed
         with pytest.raises(ContractViolation, match="did not provide 'absent'"):
-            utils.ctx["absent"]
+            node_runtime(utils).ctx["absent"]
 
 
 class TestTheContextIsReadOnlyAfterConfigure:
@@ -220,11 +206,11 @@ class TestTheContextIsReadOnlyAfterConfigure:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                utils.ctx["reading"] = 12.1  # pyright: ignore[reportIndexIssue]
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                ctx["reading"] = 12.1  # pyright: ignore[reportIndexIssue]
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 cleaned.append("cleanup")
 
         result = await Suite(name="psu").run()
@@ -253,13 +239,13 @@ class TestTheContextIsReadOnlyAfterConfigure:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                if not utils.ctx:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                if not ctx:
                     return PASS
-                raise TestFailure("unexpected context", "{}", repr(dict(utils.ctx)))
+                raise TestFailure("unexpected context", "{}", repr(dict(ctx)))
 
-            async def cleanup(self, utils: TestUtils) -> None:
-                utils.ctx["restored"] = True  # pyright: ignore[reportIndexIssue]
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+                ctx["restored"] = True  # pyright: ignore[reportIndexIssue]
 
         with caplog.at_level("ERROR", logger="hilt"):
             result = await Suite(name="psu").run()
@@ -281,12 +267,12 @@ class TestTheContextIsReadOnlyAfterConfigure:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
                 try:
-                    utils.ctx["restored"] = True  # pyright: ignore[reportIndexIssue]
+                    ctx["restored"] = True  # pyright: ignore[reportIndexIssue]
                 except ContextImmutable as violation:
                     seen["key"] = violation.key
 
@@ -296,8 +282,6 @@ class TestTheContextIsReadOnlyAfterConfigure:
         assert seen == {"key": "restored"}
 
     def test_every_mutator_refuses_once_frozen_and_names_the_key(self) -> None:
-        from hilt.utils import RunContext
-
         ctx = RunContext({"rail": "on", "limit": 5}, owner="psu")
         ctx["seeded"] = 1
         ctx._freeze()  # pyright: ignore[reportPrivateUsage]
@@ -343,8 +327,6 @@ class TestTheContextIsReadOnlyAfterConfigure:
         assert ctx.frozen is True
 
     def test_a_context_stays_open_until_the_framework_freezes_it(self) -> None:
-        from hilt.utils import RunContext
-
         ctx = RunContext(owner="psu")
         ctx["a"] = 1
         ctx.update(b=2)
@@ -368,3 +350,48 @@ class TestTheContextIsReadOnlyAfterConfigure:
         )
         assert "owner" not in violation.to_json()
         assert violation.attributed_to("rail").node == "rail"
+
+
+class TestExplicitContext:
+    async def test_preconfigure_survey_leaf_and_cleanup_share_one_sealed_context(self) -> None:
+        observations: list[tuple[str, Mapping[str, object], dict[str, object]]] = []
+
+        def observe(slot: str, ctx: Mapping[str, object]) -> None:
+            with pytest.raises(ContextInsufficient):
+                _ = ctx["missing"]
+            assert isinstance(ctx, RunContext)
+            with pytest.raises(ContextImmutable):
+                ctx["reading"] = 3
+            observations.append((slot, ctx, dict(ctx)))
+
+        class Suite(TestComponent):
+            def __init__(self) -> None:
+                super().__init__(name="rail")
+                self.use_survey(self._before, phases=[Phase.PRE_CONFIGURE])
+
+            async def _before(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+                observe("survey", ctx)
+
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                return {"limit": 4}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("voltage", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                observe("claim", ctx)
+                if ctx["limit"] == 4:
+                    return PASS
+                raise TestFailure("wrong limit")
+
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+                observe("cleanup", ctx)
+
+        result = await Suite().run()
+        assert result.state is State.PASS
+        assert [(slot, snapshot) for slot, _, snapshot in observations] == [
+            ("survey", {}),
+            ("claim", {"limit": 4}),
+            ("cleanup", {"limit": 4}),
+        ]
+        assert all(ctx is observations[0][1] for _, ctx, _ in observations)

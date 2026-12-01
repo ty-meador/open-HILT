@@ -1,6 +1,7 @@
 """Paging and filtering must never conceal damage or renumber a capture."""
 
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
@@ -230,7 +231,7 @@ class TestTimelineView:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._voltage)
 
-            async def _voltage(self, utils: TestUtils) -> Verdict:
+            async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.capture_artifact(
                     Artifact(name="reading", type="survey", data=self.name)
                 )

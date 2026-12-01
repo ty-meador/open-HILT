@@ -79,8 +79,8 @@ on it in plain sight:
 
 ```python
 @evidence("output_voltage_v")
-async def _check_rail(self, utils: TestUtils) -> Verdict:
-    v = await self._read_rail(utils, utils.ctx["ip"])
+async def _check_rail(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+    v = await self._read_rail(utils, ctx["ip"])
     rail = utils.measure("output_voltage_v", v, unit="V", limits=(4.75, 5.25))
     if rail.in_limits:
         return PASS({"output_voltage_v": v})
@@ -115,7 +115,7 @@ The verdict rule for it follows from the one above and adds nothing to it:
 
 ```python
 @evidence("root_used_pct")
-async def _root_filesystem(self, utils: TestUtils) -> Verdict:
+async def _root_filesystem(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
     result = await utils.exec("df --output=pcent / | tail -n 1")
     used = _number(result.stdout.rstrip().rstrip("%"))  # float | None; no try here
     reading = utils.measure("root_used_pct", used, unit="%", limits=(None, 90))
@@ -154,9 +154,9 @@ mechanism.
 The alias has to find the *current* node's `TestUtils` without a global, because a
 `parallel` node runs its children concurrently in one process and a global would hand
 one child's reading to another. The mechanism is a `contextvars.ContextVar` that the
-framework binds around each slot that admits measurements, at the seam in
-`src/hilt/base.py` where the child boundary is handed `fn(utils)` for `configure` and
-the test method: `set` before the boundary runs the slot, `reset` in `finally`. A
+framework binds around each slot that admits measurements. In `src/hilt/base.py`,
+the framework sets the binding before calling `configure(utils)` or the test method
+with `(ctx, utils, *args, **kwargs)`, and resets it in `finally`. A
 `ContextVar` is task-local, and asyncio copies the context into every task it creates,
 so each child of a `parallel` node sees its own binding and a gateway parent sees its
 own inside its own slots. `hilt.measure` reads the variable and delegates to that

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -36,7 +37,7 @@ class TestRunResultNavigation:
                     ],
                 )
 
-            async def _passes(self, _utils: object) -> Verdict:
+            async def _passes(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         result = await Suite(name="rack").run(env={"PHYSICAL_LOCATION": "bench-7"})
@@ -70,10 +71,10 @@ class TestRunResultNavigation:
                     ],
                 )
 
-            async def _fails(self, _utils: object) -> Verdict:
+            async def _fails(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 raise TestFailure("gate remained closed")
 
-            async def _passes(self, _utils: object) -> Verdict:
+            async def _passes(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         result = await Suite(name="rack").run(env={})
@@ -110,10 +111,10 @@ class TestRunResultNavigation:
             def build_suite(self) -> TestComponent:
                 return self._ordered
 
-            async def _fails(self, _utils: object) -> Verdict:
+            async def _fails(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 raise TestFailure("gate remained closed")
 
-            async def _passes(self, _utils: object) -> Verdict:
+            async def _passes(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
@@ -155,7 +156,7 @@ class TestInspectorJsonContract:
             def build_suite(self) -> TestComponent:
                 return self.test("terminal", self._terminal)
 
-            async def _terminal(self, _utils: object) -> Verdict:
+            async def _terminal(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 if terminal_state is State.PASS:
                     return PASS
                 raise TestFailure("intentional failure")
@@ -241,7 +242,7 @@ class TestInspectorJsonContract:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._passes)
 
-            async def _passes(self, _utils: object) -> Verdict:
+            async def _passes(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         def fail_replace(_source: Path, _destination: Path) -> None:
@@ -274,7 +275,7 @@ class TestInspectorJsonContract:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._passes)
 
-            async def _passes(self, _utils: object) -> Verdict:
+            async def _passes(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         persistence_started = asyncio.Event()
@@ -324,7 +325,7 @@ class TestInspectorJsonContract:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._fails)
 
-            async def _fails(self, _utils: object) -> Verdict:
+            async def _fails(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 raise TestFailure(
                     "rail outside tolerance",
                     expected={"volts": 3.3},

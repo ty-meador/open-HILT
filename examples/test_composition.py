@@ -23,6 +23,8 @@ Run them: `hilt run examples/test_composition.py::SequencedDevice` settles Pass;
 its three claims recorded, and exits 1.
 """
 
+from collections.abc import Mapping
+
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 
 
@@ -67,19 +69,21 @@ class SequencedDevice(TestComponent):
     # with expected and received. `_utils` is underscored because these scripted
     # claims take no reading; a real one would call `utils.exec()` here.
 
-    async def _boot_check(self, _utils: TestUtils) -> Verdict:
+    async def _boot_check(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         if self._service_active:
             return PASS
         raise TestFailure("service not active", "active", "inactive")
 
-    async def _firmware_version_check(self, _utils: TestUtils) -> Verdict:
+    async def _firmware_version_check(
+        self, ctx: Mapping[str, object], _utils: TestUtils
+    ) -> Verdict:
         # Substring, not equality: a build string such as "release-2.4.1" still
         # carries the version the claim is about.
         if "2.4.1" in self._firmware_version:
             return PASS
         raise TestFailure("firmware version mismatch", "2.4.1", self._firmware_version)
 
-    async def _application_running(self, _utils: TestUtils) -> Verdict:
+    async def _application_running(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         if self._application_pid is not None:
             return PASS
         raise TestFailure("application not running", "pid present", "(none)")
@@ -127,17 +131,17 @@ class ParallelDevice(TestComponent):
     # They are shown side by side in the failure record, so writing them for a human
     # ("<= 85 degC" against "92 degC") is worth more than the raw float.
 
-    async def _temperature(self, _utils: TestUtils) -> Verdict:
+    async def _temperature(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         if self._temperature_c <= 85:
             return PASS
         raise TestFailure("temperature over limit", "<= 85 degC", f"{self._temperature_c:g} degC")
 
-    async def _voltage(self, _utils: TestUtils) -> Verdict:
+    async def _voltage(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         if abs(self._voltage_v - 3.3) <= 0.1:
             return PASS
         raise TestFailure("voltage out of spec", "3.3 +/- 0.1 V", f"{self._voltage_v:.3f} V")
 
-    async def _fan_speed(self, _utils: TestUtils) -> Verdict:
+    async def _fan_speed(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         if self._fan_rpm >= 1000:
             return PASS
         raise TestFailure("fan speed below minimum", ">= 1000 RPM", f"{self._fan_rpm} RPM")

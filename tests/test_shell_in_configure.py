@@ -8,6 +8,7 @@ run. The bare ``use_shell()`` read is admitted from any slot.
 
 import asyncio
 import logging
+from collections.abc import Mapping
 
 import pytest
 
@@ -44,7 +45,7 @@ class TestDeclarationOutsideConfigureIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 shell = await utils.use_shell(inherit=False)
                 if shell.ssh is None:
                     return PASS
@@ -68,13 +69,13 @@ class TestDeclarationOutsideConfigureIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.sleep(0.2)
                 if utils.exec_route == "local":
                     return PASS
                 raise TestFailure("routed", "local", utils.exec_route)
 
-            async def _retarget(self, utils: TestUtils) -> object:
+            async def _retarget(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 await utils.use_shell(host="dut", username="root")
                 return None
 
@@ -101,13 +102,13 @@ class TestDeclarationOutsideConfigureIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 lines.append(_routing_line(utils))
                 if utils.exec_route == "local":
                     return PASS
                 raise TestFailure("routed", "local", utils.exec_route)
 
-            async def _retarget(self, utils: TestUtils) -> object:
+            async def _retarget(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 await utils.use_shell(propagate=False)
                 return None
 
@@ -126,12 +127,12 @@ class TestDeclarationOutsideConfigureIsAContractViolation:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if utils.exec_route == "local":
                     return PASS
                 raise TestFailure("routed", "local", utils.exec_route)
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 await utils.use_shell(inherit=False)
 
         with caplog.at_level(logging.DEBUG):
@@ -157,7 +158,7 @@ class TestReadsAndConfigureDeclarationsAreAdmitted:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 shell = await utils.use_shell()
                 if shell.ssh is None:
                     return PASS
@@ -180,7 +181,7 @@ class TestReadsAndConfigureDeclarationsAreAdmitted:
             def build_suite(self) -> TestComponent:
                 return self.test("rail", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if utils.exec_route == "local":
                     return PASS
                 raise TestFailure("routed", "local", utils.exec_route)
@@ -201,10 +202,10 @@ class TestReadsAndConfigureDeclarationsAreAdmitted:
             def build_suite(self) -> TestComponent:
                 return self.test("power", self._power)
 
-            async def _power(self, utils: TestUtils) -> Verdict:
+            async def _power(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 raise AssertionError("the shell never came up")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 try:
                     await utils.use_shell(inherit=False)
                 except ContractViolation:

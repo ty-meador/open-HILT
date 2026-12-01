@@ -277,7 +277,8 @@ def _example_suites(tree: ast.Module) -> list[tuple[str, set[str], bool]]:
 
 
 def _extends_test_component(node: ast.ClassDef) -> bool:
-    return any(isinstance(base, ast.Name) and base.id == "TestComponent" for base in node.bases)
+    bases = (base.value if isinstance(base, ast.Subscript) else base for base in node.bases)
+    return any(isinstance(base, ast.Name) and base.id == "TestComponent" for base in bases)
 
 
 def _has_gated_pass(tree: ast.Module) -> bool:

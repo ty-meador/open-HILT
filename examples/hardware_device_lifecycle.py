@@ -36,8 +36,8 @@ Run it: `hilt run examples/hardware_device_lifecycle.py`.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
-from typing import TypedDict, cast
+from collections.abc import Iterator, Mapping
+from typing import Any, TypedDict
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
@@ -179,7 +179,7 @@ class PoweredDevice(TestComponent):
         """Claim the device enumerated only after the rail is up."""
         return self.test("device-enumerates", self._device_enumerates)
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
         """Drop the rail. Always runs; must not throw.
 
         Cleanup runs whether the claim passed, failed, or was cancelled by the audit,
@@ -187,22 +187,22 @@ class PoweredDevice(TestComponent):
         that last case: if `configure` raised before returning, the rail key was
         never provided and `ctx.get` is `None`.
         """
-        rail = utils.ctx.get("rail")
+        rail = ctx.get("rail")
         if isinstance(rail, _ScriptedRail):
             rail.drop()
             utils.logger.info("rail dropped")
 
-    async def _snapshot(self, utils: TestUtils) -> dict[str, object]:
+    async def _snapshot(self, ctx: Mapping[str, Any], utils: TestUtils) -> dict[str, object]:
         """Capture the rail state at each boundary, from the handle itself.
 
         This fires six times. At `pre-configure` there is no rail yet and the
         snapshot says "unknown"; at `post-cleanup` the handle says "off". Reading
         through the handle is what lets one hook tell the truth at every boundary.
         """
-        rail = utils.ctx.get("rail")
+        rail = ctx.get("rail")
         return {"rail": rail.state if isinstance(rail, _ScriptedRail) else "unknown"}
 
-    async def _thermals(self, utils: TestUtils) -> dict[str, object]:
+    async def _thermals(self, ctx: _DeviceContext, utils: TestUtils) -> dict[str, object]:
         """Sample temperature. A reading over the limit is a real Fail.
 
         The audit does not get a `@evidence` declaration or a verdict; its return
@@ -210,9 +210,6 @@ class PoweredDevice(TestComponent):
         suite's failure. Raising here cancels the in-flight claim: an enumeration
         that completed while the board was over its limit is not a pass.
         """
-        # The cast is safe because `configure` returned a `_DeviceContext`; it gives
-        # the two reads below their real types without repeating `isinstance` guards.
-        ctx = cast("_DeviceContext", utils.ctx)
         reading = next(ctx["thermals"])
         limit = ctx["limit_c"]
         if reading > limit:
@@ -220,7 +217,7 @@ class PoweredDevice(TestComponent):
         return {"temperature_c": reading, "limit_c": limit}
 
     @evidence("enumerated")
-    async def _device_enumerates(self, utils: TestUtils) -> Verdict:
+    async def _device_enumerates(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         # Holding the claim open for a moment is what gives the audit time to sample
         # during it; a real enumeration check would spend this time on the bus.
         await asyncio.sleep(self._claim_seconds)

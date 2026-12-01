@@ -5,7 +5,7 @@ Concept: inputs come in through `configure()`; readings go out with the verdict.
 There are two kinds of value in a run, and the framework keeps them apart on purpose:
 
 - **Context** is what a claim needs to know before it runs: spec limits, handles,
-  addresses. `configure()` returns it, it merges into `utils.ctx`, and ctx is
+  addresses. `configure()` returns it, it merges into `ctx`, and ctx is
   read-only from then on. A claim that reads a key `configure` did not provide is
   a contract violation, so the record can never show a limit the claim did not use.
 - **Evidence** is what a claim observed: the reading it judged. It is handed back
@@ -35,6 +35,7 @@ Run it: `hilt run examples/run_data_evidence.py`.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -103,9 +104,9 @@ class PowerSupply(TestComponent):
     #   4. gate the verdict on the reading and hand the evidence back with it.
 
     @evidence("output_voltage_v")
-    async def _check_voltage(self, utils: TestUtils) -> Verdict:
-        low: float = utils.ctx["voltage_low_v"]
-        high: float = utils.ctx["voltage_high_v"]
+    async def _check_voltage(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        low: float = ctx["voltage_low_v"]
+        high: float = ctx["voltage_high_v"]
         voltage = self._output_voltage_v
         utils.logger.info("PSU voltage: %s V (spec: %s-%s V)", voltage, low, high)
         reading = {"output_voltage_v": voltage}
@@ -124,8 +125,8 @@ class PowerSupply(TestComponent):
         )
 
     @evidence("temperature_c")
-    async def _check_temperature(self, utils: TestUtils) -> Verdict:
-        limit: float = utils.ctx["temp_limit_c"]
+    async def _check_temperature(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        limit: float = ctx["temp_limit_c"]
         temperature = self._temperature_c
         utils.logger.info("PSU temperature: %s degC (limit: %s degC)", temperature, limit)
         reading = {"temperature_c": temperature}

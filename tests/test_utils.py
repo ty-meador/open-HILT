@@ -92,7 +92,7 @@ class TestTestUtilsPublicSurface:
         assert callable(utils.exec)
         assert callable(utils.wait_for)
         assert callable(utils.get_arp_resolver)
-        assert isinstance(utils.ctx, dict)
+        assert isinstance(node_runtime(utils).ctx, dict)
         assert utils.logger.scope == ()
         assert not utils.signal.fired
 
@@ -105,7 +105,7 @@ class TestTestUtilsInjection:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 received.append(utils)
                 return PASS
 
@@ -134,17 +134,17 @@ class TestTestUtilsInjection:
                     ],
                 )
 
-            async def _first(self, utils: TestUtils) -> Verdict:
+            async def _first(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 seen["first"] = utils
                 utils.logger.info("first observation", extra={"measurement": 1})
                 return PASS
 
-            async def _second(self, utils: TestUtils) -> Verdict:
+            async def _second(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 seen["second"] = utils
                 utils.logger.info("second observation")
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 seen["cleanup"] = utils
 
         source_env = {"STATION": "west"}
@@ -157,8 +157,8 @@ class TestTestUtilsInjection:
         assert outcome.state is State.PASS
         assert seen["configure"] is seen["cleanup"]
         assert len({id(utils) for utils in seen.values()}) == 3
-        assert all(utils.ctx is seed.ctx for utils in seen.values())
-        assert seed.ctx == {"injected": True, "serial": "SN-0042"}
+        assert all(node_runtime(utils).ctx is node_runtime(seed).ctx for utils in seen.values())
+        assert node_runtime(seed).ctx == {"injected": True, "serial": "SN-0042"}
         assert seen["configure"].logger.scope == ("rack",)
         assert seen["first"].logger.scope == ("rack", "claims", "first")
         assert seen["second"].logger.scope == ("rack", "claims", "second")
@@ -214,7 +214,7 @@ class TestWaitForContract:
             def build_suite(self) -> TestComponent:
                 return self.test("unreachable", self._unreachable)
 
-            async def _unreachable(self, utils: TestUtils) -> Verdict:
+            async def _unreachable(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 calls.append("unreachable")
                 return PASS
 
@@ -232,7 +232,9 @@ class TestWaitForContract:
             def build_suite(self) -> TestComponent:
                 return self.test("wait for stress test", self._wait_for_stress_test)
 
-            async def _wait_for_stress_test(self, utils: TestUtils) -> Verdict:
+            async def _wait_for_stress_test(
+                self, ctx: Mapping[str, object], utils: TestUtils
+            ) -> Verdict:
                 await utils.wait_for(
                     lambda: False,
                     looking_for=looking_for,
@@ -432,7 +434,7 @@ class TestUtilsExecNeverThrows:
             def build_suite(self) -> TestComponent:
                 return self.test("service", self._service)
 
-            async def _service(self, utils: TestUtils) -> Verdict:
+            async def _service(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 result = await utils.exec("exit 1")
                 if result.exit_code != 0:
                     raise TestFailure("service down", "0", str(result.exit_code))
@@ -450,7 +452,7 @@ class TestUtilsExecNeverThrows:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("echo observed")
                 return PASS
 
@@ -585,7 +587,7 @@ class TestUseSerial:
             def build_suite(self) -> TestComponent:
                 return self.test("console", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 shell = await utils.use_serial()
                 result = await utils.exec("fail")
                 if shell.ssh is opened[0] and result.exit_code == 1 and result.stdout == "nope":
@@ -622,7 +624,12 @@ class TestUseSerial:
                 )
 
             async def _expect(
-                self, utils: TestUtils, *, command: str, want: tuple[int, str]
+                self,
+                ctx: Mapping[str, object],
+                utils: TestUtils,
+                *,
+                command: str,
+                want: tuple[int, str],
             ) -> Verdict:
                 result = await utils.exec(command)
                 if (result.exit_code, result.stdout) == want:
@@ -648,7 +655,7 @@ class TestUseSerial:
             def build_suite(self) -> TestComponent:
                 return self.test("console", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.use_serial(device="/dev/ttyUSB0")
                 return PASS
 
@@ -696,7 +703,7 @@ class _EnvSuite(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.parallel("claims", [self.test("probe", self._probe)])
 
-    async def _probe(self, _utils: TestUtils) -> Verdict:
+    async def _probe(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
         return PASS
 
 
@@ -822,7 +829,7 @@ class _OverflowDut(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("overflow", self._overflow)
 
-    async def _overflow(self, utils: TestUtils) -> Verdict:
+    async def _overflow(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         result = await utils.exec("head -c 65536 /dev/zero")
         if not result.truncated:
             raise TestFailure(
@@ -874,7 +881,7 @@ class TestUtilsOutputBudget:
             def build_suite(self) -> TestComponent:
                 return self.test("probe", self._probe)
 
-            async def _probe(self, utils: TestUtils) -> Verdict:
+            async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await utils.exec("head -c 4096 /dev/zero")
                 return PASS
 

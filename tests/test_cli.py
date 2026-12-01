@@ -40,7 +40,7 @@ class Passing(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         utils.logger.info("claim observed")
         if utils.env is not None:
             return PASS
@@ -57,7 +57,7 @@ class Failing(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         if utils.env is None:
             return PASS
         raise TestFailure("rail low", ">= 11.5 V", "3.2 V")
@@ -78,7 +78,7 @@ class Aborting(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         await asyncio.sleep(30)
         if utils.env is not None:
             return PASS
@@ -95,7 +95,7 @@ class First(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         if utils.env is not None:
             return PASS
         raise TestFailure("no environment", "a mapping", "(none)")
@@ -132,7 +132,7 @@ class NeedsHost(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         if self._host:
             return PASS
         raise TestFailure("no host", "a host", "(empty)")

@@ -8,6 +8,7 @@ lifecycle to that shape independently of any screen.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -53,11 +54,11 @@ class _Bench(TestComponent):
             ],
         )
 
-    async def _claim(self, utils: TestUtils, name: str) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils, name: str) -> Verdict:
         self.trace.append(name)
         return PASS
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         self.trace.append("cleanup")
 
 
@@ -67,10 +68,10 @@ class _FailsFirst(TestComponent):
             "steps", [self.test("broken", self._broken), self.test("fine", self._fine)]
         )
 
-    async def _broken(self, utils: TestUtils) -> Verdict:
+    async def _broken(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         raise TestFailure("always")
 
-    async def _fine(self, utils: TestUtils) -> Verdict:
+    async def _fine(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         return PASS
 
 

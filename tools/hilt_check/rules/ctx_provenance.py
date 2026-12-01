@@ -200,13 +200,16 @@ def _mutator_label(call: ast.Call, utils: str, aliases: frozenset[str]) -> str |
 def _ctx_aliases(method: FunctionDef, utils: str) -> frozenset[str]:
     """Local names bound to ``utils.ctx`` directly or through ``cast(..., utils.ctx)``."""
     aliases: set[str] = set()
+    positional = method.args.posonlyargs + method.args.args
+    if method.name != _CONFIGURE and len(positional) >= 3 and positional[2].arg == utils:
+        aliases.add(positional[1].arg)
     for node in ast.walk(method):
         if not isinstance(node, ast.Assign | ast.AnnAssign) or node.value is None:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         if len(targets) != 1 or not isinstance(targets[0], ast.Name):
             continue
-        if _is_ctx(_uncast(node.value), utils, frozenset()):
+        if _is_ctx(_uncast(node.value), utils, frozenset(aliases)):
             aliases.add(targets[0].id)
     return frozenset(aliases)
 
@@ -270,6 +273,13 @@ def _utils_parameter(function: FunctionDef) -> str | None:
     positional = function.args.posonlyargs + function.args.args
     if len(positional) < 2:
         return None
+    if len(positional) >= 3 and function.name != _CONFIGURE:
+        services = positional[2]
+        annotation = services.annotation
+        if isinstance(annotation, ast.Subscript):
+            annotation = annotation.value
+        if _simple_name(annotation) == "TestUtils" or services.arg == "utils":
+            return services.arg
     return positional[1].arg
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -69,13 +69,13 @@ class _ParkedSuite(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("probe", self._probe)
 
-    async def _probe(self, utils: TestUtils) -> Verdict:
+    async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         del utils
         self.started.set()
         await asyncio.Event().wait()
         return PASS
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         del utils
         self.in_cleanup.set()
         await self.release_cleanup.wait()
@@ -85,7 +85,7 @@ class _PassingSuite(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("ok", self._ok)
 
-    async def _ok(self, utils: TestUtils) -> Verdict:
+    async def _ok(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         del utils
         return PASS
 
@@ -105,13 +105,13 @@ class _GroupedParkedSuite(TestComponent):
             ],
         )
 
-    async def _slow(self, utils: TestUtils) -> Verdict:
+    async def _slow(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         del utils
         self._parked.set()
         await asyncio.Event().wait()
         return PASS
 
-    async def _halt(self, utils: TestUtils) -> Verdict:
+    async def _halt(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         del utils
         self._halt_started.set()
         await asyncio.Event().wait()
@@ -209,7 +209,7 @@ class TestHandlerScope:
             def build_suite(self) -> TestComponent:
                 return self.test("boom", self._boom)
 
-            async def _boom(self, utils: TestUtils) -> Verdict:
+            async def _boom(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 del utils
                 raise KeyboardInterrupt
 
@@ -278,7 +278,7 @@ class TestOperatorAbortHardClosesTransports:
             def build_suite(self) -> TestComponent:
                 return self.test("flash", self._flash)
 
-            async def _flash(self, utils: TestUtils) -> Verdict:
+            async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 in_flight.set()
                 await utils.exec("flash")
                 return PASS
@@ -331,7 +331,7 @@ class _SshDut(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("flash", self._flash)
 
-    async def _flash(self, utils: TestUtils) -> Verdict:
+    async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         await self._coordinator.rendezvous(self._dut_id)
         self._coordinator.mark_executing(self._dut_id)
         await utils.exec("sleep 30")

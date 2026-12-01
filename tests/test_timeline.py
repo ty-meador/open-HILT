@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self._checks
 
-            async def _snapshot(self, utils: TestUtils) -> Verdict:
+            async def _snapshot(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.logger.debug("line one\nline two")
                 captured.append(
                     await utils.capture_artifact(
@@ -88,7 +89,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self.test("wait", self._wait)
 
-            async def _wait(self, utils: TestUtils) -> Verdict:
+            async def _wait(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.logger.info("durable before cancellation")
                 recorded.set()
                 await asyncio.Event().wait()
@@ -114,7 +115,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self.test("later claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if utils.logger.scope:
                     return PASS
                 raise TestFailure("node has no scope")
@@ -131,7 +132,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self._checks
 
-            async def _stop(self, utils: TestUtils) -> Verdict:
+            async def _stop(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 raise TestFailure("stop here")
 
         suite = Suite(name="rack")
@@ -150,7 +151,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if utils.env.get("SECRET") == "published":
                     return PASS
                 raise TestFailure("DEBUG did not override the allow list")
@@ -196,7 +197,7 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.logger.info(message, *args)
                 if utils.logger.scope:
                     return PASS
@@ -281,7 +282,7 @@ class TestPersistedTimeline:
         assert group.discrete_log_file is False
 
     @staticmethod
-    async def _passing_case(utils: TestUtils) -> Verdict:
+    async def _passing_case(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if utils.logger.scope:
             return PASS
         raise TestFailure("node has no scope")

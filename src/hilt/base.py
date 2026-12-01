@@ -9,11 +9,14 @@ import os
 import re
 import signal
 import weakref
+from annotationlib import Format, ForwardRef
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
+from types import MethodType
 from typing import Any, ClassVar, cast, final, overload
 
 from hilt.artifacts import Artifact
+from hilt.callbacks import validate_callback
 from hilt.errors import (
     ContractViolation,
     ExternalIntegrationFailure,
@@ -172,7 +175,6 @@ class _OperatorSignalGuard:
 
 
 _DEADLINE_CANCELLATION = object()
-_UTILS_PLACEHOLDER = object()
 _DEADLINE_CANCEL_COUNTS: weakref.WeakKeyDictionary[asyncio.Task[Any], int] = (
     weakref.WeakKeyDictionary()
 )
@@ -279,17 +281,17 @@ async def _bounded_finalization(call: Awaitable[object], *, node: str, operation
 def _bind_test_arguments(
     fn: _TestFunction, args: tuple[object, ...], kwargs: dict[str, object]
 ) -> _TestFunction:
-    """Close the developer's arguments over ``fn`` so the leaf is called as ``fn(utils)``.
+    """Close the developer's arguments over ``fn`` so the leaf is called as ``fn(ctx, utils)``.
 
-    ``utils`` stays the first positional argument, ahead of anything the suite passed,
+    The context and utilities precede every argument the suite supplied,
     so a plain ``functools.partial`` would put it in the wrong slot.
     """
     if not args and not kwargs:
         return fn
 
     @functools.wraps(fn)
-    async def bound(utils: TestUtils) -> Verdict:
-        return await fn(utils, *args, **kwargs)
+    async def bound(ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        return await fn(ctx, utils, *args, **kwargs)
 
     return bound
 
@@ -332,7 +334,9 @@ def _returns_verdict(member: object) -> bool:
     function = _function(member)
     if not inspect.isfunction(function):
         return False
-    annotation = inspect.signature(function).return_annotation
+    annotation = inspect.signature(function, annotation_format=Format.FORWARDREF).return_annotation
+    if isinstance(annotation, ForwardRef):
+        annotation = annotation.__forward_arg__
     return (
         annotation is Verdict
         or getattr(annotation, "__name__", None) == "Verdict"
@@ -368,8 +372,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     ``CtxT`` is opt-in sugar (issue #75): a suite that narrows ``configure``'s return
     to a local ``TypedDict`` and declares ``class MySuite(TestComponent[MyCtx])`` gets
-    ``utils: TestUtils[MyCtx]`` in ``configure``, ``cleanup``, and any test method that
-    asks for it. Composition and internal plumbing (sequence/parallel children, the
+    a typed ``ctx: MyCtx`` argument in cleanup, hooks, and claims. Composition and internal
+    plumbing (sequence/parallel children, the
     leaf/sequence/parallel specializations) hold ``TestComponent[Any]`` instead of the
     bare, defaulted alias: they compose nodes of any ``CtxT`` and must not force every
     child onto one suite's context shape.
@@ -402,7 +406,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     Each entry names a key ``configure()`` returns, exactly or as a regular expression
     that the key matches whole; a compiled pattern is taken as written. A subclass
     adds to its bases' entries and never replaces them. The claims read the real
-    value from ``utils.ctx`` as
+    value from ``ctx`` as
     usual; the record does not carry it. ``run_data`` shows the key with the value
     ``<REDACTED>``, and a string under a redacted key is masked wherever it appears:
     the scoped log, a failure's message and comparison, evidence on a verdict,
@@ -473,11 +477,18 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         for name in _LIFECYCLE_COROUTINES:
             member = cls.__dict__.get(name)
             if member is not None and not inspect.iscoroutinefunction(_function(member)):
+                parameters = "self, ctx, utils" if name == "cleanup" else "self, utils"
                 msg = (
                     f"{cls.__name__}.{name} must be defined with async def; "
-                    f"write it as async def {name}(self, utils)"
+                    f"write it as async def {name}({parameters})"
                 )
                 raise TypeError(msg)
+
+        # Model the instance call without constructing a suite or touching a fixture.
+        cleanup = cls.cleanup
+        if inspect.isfunction(inspect.getattr_static(cls, "cleanup")):
+            cleanup = MethodType(cleanup, object())
+        validate_callback(cleanup, "cleanup at class definition", node=cls.__name__)
 
         for name, member in cls.__dict__.items():
             function = _function(member)
@@ -488,7 +499,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             ):
                 msg = (
                     f"{cls.__name__}.{name} must be defined with async def; "
-                    f"write it as async def {name}(self, utils)"
+                    f"write it as async def {name}(self, ctx, utils)"
                 )
                 raise TypeError(msg)
 
@@ -568,7 +579,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     ) -> TestComponent[Any]:
         """Create the leaf node: a name, a verdict method, and that method's arguments.
 
-        The framework calls ``fn(utils, *args, **kwargs)``. A suite stamps out one leaf
+        The framework calls ``fn(ctx, utils, *args, **kwargs)``. A suite stamps out one leaf
         per core, rail, or channel from a single method by naming each leaf and passing
         the value that varies. ``fail_after`` and ``abort_after`` are the leaf's budget
         and never reach ``fn``; a test method cannot take parameters of those names.
@@ -585,15 +596,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "write it as async def and return PASS or raise TestFailure"
             )
             raise TypeError(msg)
-        try:
-            inspect.signature(fn).bind(_UTILS_PLACEHOLDER, *args, **kwargs)
-        except TypeError as error:
-            method = getattr(fn, "__qualname__", repr(fn))
-            raise ContractViolation(
-                name,
-                f"arguments do not fit test method {method} ({error}); "
-                "pass arguments that match the method (utils is supplied by the framework)",
-            ) from error
+        validate_callback(fn, "self.test", node=name, args=args, kwargs=kwargs)
         return _Test(
             name=name,
             fn=_bind_test_arguments(fn, args, kwargs),
@@ -810,7 +813,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         )
         raise ContractViolation(self.name, detail)
 
-    async def cleanup(self, utils: TestUtils[CtxT]) -> None:
+    async def cleanup(self, ctx: CtxT, utils: TestUtils[CtxT]) -> None:
         """Restore state after the suite settles, regardless of its outcome."""
 
     @final
@@ -1000,7 +1003,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             audit_signal=node_audit_signal,
         )
         utils = runtime.utils
-        object.__setattr__(self, "_ctx", utils.ctx)
+        object.__setattr__(self, "_ctx", runtime.ctx)
         runtime.own_context(self.name, type(self)._redact_ctx_patterns)
         object.__setattr__(self, "_log_path", runtime.owned_log_path())
 
@@ -1148,7 +1151,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         redactions=runtime.redactions,
                         evidence_contract=EvidenceContract(
                             declared=self._evidence_declared,
-                            reserved=frozenset(utils.ctx),
+                            reserved=frozenset(runtime.ctx),
                         ),
                     )
                     async with _active_time_budgets(active_clocks, lineage):
@@ -1158,7 +1161,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         # cleanup or an audit task, which run outside the binding.
                         measuring = current_utils.set(utils)
                         try:
-                            return await boundary.run(Slot.TEST_METHOD, fn(utils))
+                            return await boundary.run(Slot.TEST_METHOD, fn(runtime.ctx, utils))
                         finally:
                             current_utils.reset(measuring)
 
@@ -1968,7 +1971,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     async def _configure_and_merge_context(self, utils: TestUtils) -> Mapping[str, Any]:
         """Keep configure and its required ctx merge inside one child boundary.
 
-        The context closes and the route-declaration window shuts when configure
+        The route-declaration window shuts when configure
         settles, whether it returned or raised: cleanup after a failed configure reads
         the context and the route and may not write either.
         """
@@ -1987,7 +1990,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()
-            runtime.freeze_context()
         return configured
 
     @final
@@ -2026,7 +2028,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         description: str,
     ) -> object:
         """Run one hook and publish every non-``None`` observation it produced."""
-        value = await hook.fn(utils)
+        value = await hook.fn(node_runtime(utils).ctx, utils)
         if value is None:
             utils.logger.info("%s returned no value; skipping artifact capture", description)
             return value
@@ -2188,7 +2190,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 Slot.CLEANUP,
                 _bounded_finalization(
                     # Same erased-TestUtils narrowing as _configure_and_merge_context (#75).
-                    self.cleanup(cast("TestUtils[CtxT]", utils)),
+                    self.cleanup(
+                        cast(CtxT, node_runtime(utils).ctx), cast("TestUtils[CtxT]", utils)
+                    ),
                     node=self.name,
                     operation="cleanup",
                 ),

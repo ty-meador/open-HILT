@@ -21,14 +21,14 @@ feels awkward because it tries to import that runtime model, the friction identi
 boundary, not a missing HILT feature.
 
 ## Immutable-self Convention
-After `__init__` runs, `self` is read-only. What the tests need flows through configure's return value into `utils.ctx`, and what they observed leaves with the verdict. This eliminates hidden state coupling and makes the data flow explicit.
+After `__init__` runs, `self` is read-only. What the tests need flows through configure's return value into `ctx`, and what they observed leaves with the verdict. This eliminates hidden state coupling and makes the data flow explicit.
 
 **Rules:**
 - `__init__` sets read-only config (MAC, credentials, site, etc.)
-- `configure()` returns what the tests will read, as a plain dict — the framework merges it into `utils.ctx` and closes it
-- test methods, `cleanup()`, and all child test bodies read from `utils.ctx`, not from `self`; every key they read with `[]` is one `configure()` returned, and a key it did not provide is read with `.get()` or not at all — a missing `[]` read is a `ContractViolation`, not a `KeyError` (issue #112)
+- `configure()` returns what the tests will read, as a plain dict — the framework merges it into the same read-only `ctx` that the first survey received
+- test methods, `cleanup()`, and all child test bodies read from `ctx`, not from `self`; every key they read with `[]` is one `configure()` returned, and a key it did not provide is read with `.get()` or not at all — a missing `[]` read is a `ContractViolation`, not a `KeyError` (issue #112)
 - `cleanup()` reads every key with `.get()` or `in`, never `[]`: it also runs when `configure()` raised before it returned, and then ctx holds nothing `configure()` would have provided. A `[]` read there logs a `ContractViolation` beside the real Fail (issue #152)
-- No `self.field = value` after construction, and no write to `utils.ctx` after `configure()` — a reading travels with the verdict, `PASS({...})`, and a thing that changes mid-run (an address, a connection) is an object in ctx that manages itself (issue #118)
+- No `self.field = value` after construction, and no write to `ctx` after `configure()` — a reading travels with the verdict, `PASS({...})`, and a thing that changes mid-run (an address, a connection) is an object in ctx that manages itself (issue #118)
 
 **Why:** Mutable state, on `self` or in ctx, creates hidden coupling between lifecycle phases. When inputs flow through ctx and readings flow out with the verdict, the data path is explicit and traceable. The Floor Technician benefits because each leaf's record carries exactly what that leaf handed back, beside the limits it judged against.
 
@@ -42,17 +42,17 @@ The static no-self-mutation rule remains defense in depth.
 **Scope note:** ctx is strictly instance-local. A parent's ctx never flows into composed children — composition is the only coupling mechanism, and ctx inheritance would smuggle hidden state across it. One leaf never reads another's reading either: what a sibling observed is on that sibling's record, not in ctx.
 
 ## Evidence Travels With the Verdict
-A test method is a function from `utils.ctx` to a verdict. Its readings leave with the
+A test method is a function from `ctx` to a verdict. Its readings leave with the
 verdict: `PASS({...})` on the pass path, `TestFailure(..., evidence={...})` on the fail
 path. `@evidence` is the method's return signature — it names the keys a pass must
 carry, beside the code that keeps the promise (issue #118).
 
 ```python
 @evidence("output_voltage_v")
-async def _check_voltage(self, utils: TestUtils) -> Verdict:
-    v = await self._read(utils, utils.ctx["ip"])
+async def _check_voltage(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+    v = await self._read(utils, ctx["ip"])
     reading = {"output_voltage_v": v}
-    if v <= utils.ctx["voltage_high_v"]:
+    if v <= ctx["voltage_high_v"]:
         return PASS(reading)
     raise TestFailure(f"{v} V exceeds limit", evidence=reading)
 ```
@@ -88,7 +88,9 @@ class VoltageEvidence(TypedDict):
 
 
 @evidence(VoltageEvidence)
-async def _check_voltage(self, utils: TestUtils) -> Verdict[VoltageEvidence]: ...
+async def _check_voltage(
+    self, ctx: Mapping[str, Any], utils: TestUtils
+) -> Verdict[VoltageEvidence]: ...
 ```
 
 `hilt-check` enforces the declaration statically as `hilt/evidence-fulfilled`, the one
@@ -157,7 +159,7 @@ is what keeps the bench-run device and the composed one the same bytes.
 
 ## run_data — Automatic Structured Evidence
 The default `run_data` returns a detached snapshot of all serializable values from
-`utils.ctx`: the ctx view. JSON primitives (with finite numbers), plain dicts with string
+`ctx`: the ctx view. JSON primitives (with finite numbers), plain dicts with string
 keys, and lists survive; class instances (`SshInterface`, etc.), functions, live handles,
 non-finite floats, and cycles are stripped automatically. A leaf's `RunResult.run_data` is
 that view plus the evidence its verdict carried, flat, so the limit sits beside the
@@ -182,6 +184,7 @@ class BlocklistRoundTrip(TestComponent):
 
     async def configure(self, utils: TestUtils) -> dict[str, Any]:
         sid = await self._login(utils)
+        utils.register_secret(sid)
         return {"sid": sid, "api_token": await self._token(utils, sid), "domain": "x.test"}
 
 
@@ -241,7 +244,7 @@ from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
 class Rail(TestComponent):
     @evidence("output_voltage_v")
-    async def _output_rail(self, utils: TestUtils) -> Verdict:
+    async def _output_rail(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         volts = await self._read_rail(utils)
         rail = utils.measure("output_voltage_v", volts, unit="V", limits=(4.75, 5.25))
         if rail.in_limits:
@@ -313,7 +316,7 @@ def build_suite(self) -> TestComponent:
     )
 
 
-async def _check_reachable(self, utils: TestUtils) -> Verdict:
+async def _check_reachable(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
     # `self` is preserved — bound at attribute access, no wrapping needed
     result = await utils.exec("true")
     if result.exit_code == 0:
@@ -329,8 +332,9 @@ Every `return PASS` sits under the predicate that earns it; `hilt-check` (the
 A leaf's name is decided where the tree is composed, not where the method is defined.
 One method, many leaves: pass the value that varies straight to `self.test()` after the
 method, and name each leaf in a comprehension. The framework calls
-`fn(utils, *args, **kwargs)`; `utils` is always first, and the developer's arguments
-follow. `fail_after` and `abort_after` are the leaf's budget, never the method's
+`fn(ctx, utils, *args, **kwargs)`; `ctx` and `utils` are supplied by the framework, and the developer's arguments
+follow. Pass optional author inputs by keyword. The framework refuses a registration
+that would also accept the 1.x call with those inputs. `fail_after` and `abort_after` are the leaf's budget, never the method's
 parameters. The arguments are checked against the method's signature when the tree is
 built, so a leaf that could never be called fails `build_suite` with a
 `ContractViolation` before any hardware is touched.
@@ -341,7 +345,9 @@ class Compute(TestComponent):
         super().__init__(name=name)
         self._cpu_count = cpu_count
 
-    async def _cpu_stress(self, utils: TestUtils, *, cpu: int) -> Verdict: ...
+    async def _cpu_stress(
+        self, ctx: Mapping[str, Any], utils: TestUtils, *, cpu: int
+    ) -> Verdict: ...
 
     def build_suite(self) -> TestComponent:
         return self.parallel(
@@ -456,7 +462,7 @@ class PiHole(TestComponent):
             phases=[phase for phase in Phase if phase >= Phase.POST_CONFIGURE],
         )
 
-    async def _ftl_tail(self, utils: TestUtils) -> object:
+    async def _ftl_tail(self, ctx: Mapping[str, Any], utils: TestUtils) -> object:
         if utils.exec_route == "local":
             return None  # no device on the other end of exec at this boundary
         return (await utils.exec("tail -n 50 /var/log/pihole/FTL.log")).stdout
@@ -512,7 +518,7 @@ Register once at the root — the framework fires them around every executed tes
 The exception-path behavior is: throw from either hook → run halts → every enclosing node transitions to `Aborted` → every in-flight SSH session and subprocess is killed immediately. A 30-minute firmware flash mid-abort must NOT continue to mutate the hardware.
 
 ## Configure-Returns-Context Pattern
-`configure()` returns a plain dict; the framework merges it into `utils.ctx` for test methods, survey hooks, `cleanup()`, and all descendant leaves, then closes it. No instance fields are needed for configure-phase data.
+`configure()` returns a plain dict; the framework merges it into `ctx` for test methods, survey hooks, `cleanup()`, and the leaves this instance declares. A composed authored child has its own context. No instance fields are needed for configure-phase data.
 
 The return value is the contract with the test methods: it names every key they read with `[]`, and it is all they will ever find there. Seed no placeholders — a reading belongs on the verdict, not in ctx — and nothing writes ctx after configure returns. `hilt-check` enforces both statically as `hilt/ctx-provenance`; at run time a `[]` read of a missing key, or any later write, is a `ContractViolation` naming the test and the key, while `.get()` and `in` read an optional key (issues #112, #118).
 
@@ -521,7 +527,7 @@ default and satisfies it. When a suite benefits from precise key types, define a
 `TypedDict` and use it as the covariant return annotation — pyright strict accepts the
 override because a `TypedDict` is a `Mapping`, which `dict[str, Any]` as the base
 annotation would not allow. This is static information only: a `TypedDict` is still an
-ordinary mutable dict at runtime, and the framework copies it into `utils.ctx`. A context dataclass is deliberately out of contract because it would fight
+ordinary mutable dict at runtime, and the framework copies it into `ctx`. A context dataclass is deliberately out of contract because it would fight
 dict merge semantics and require special handling in the default `run_data` path.
 
 ```python
@@ -535,14 +541,8 @@ async def configure(self, utils: TestUtils) -> DeviceContext: ...
 
 ### Carrying the same type into the test methods
 
-A `TypedDict` return tells the reader the shape, but `utils.ctx` still hands the test
-methods a `Mapping[str, Any]`, so a misspelled key survives pyright and reaches the
-floor as a `ContextInsufficient` contract violation — a Fail under the bug banner,
-where the author meant to take a reading (issue #112). Naming the type once on the
-class closes that gap: declare
-`class MySuite(TestComponent[MyCtx])` and annotate the lifecycle methods
-`utils: TestUtils[MyCtx]`, and `utils.ctx["volts"]` is a `float` to the editor while
-`utils.ctx["volt"]` is a type error before it is ever run (issue #75).
+Declare `TestComponent[PowerCtx]` and annotate the context argument as `PowerCtx`.
+The editor can then check the keys and their value types at each claim.
 
 ```python
 class PowerCtx(TypedDict):
@@ -557,20 +557,15 @@ class PowerSuite(TestComponent[PowerCtx]):
     def build_suite(self) -> TestComponent:
         return self.test("rail", self._rail_is_up)
 
-    async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
-        if utils.ctx["volts"] > 3.0:  # a float here, not Any
+    async def _rail_is_up(self, ctx: PowerCtx, utils: TestUtils) -> Verdict:
+        if ctx["volts"] > 3.0:  # a float here, not Any
             return PASS
-        raise TestFailure("rail low", "> 3.0V", f"{utils.ctx['volts']}V")
+        raise TestFailure("rail low", "> 3.0V", f"{ctx['volts']}V")
 ```
 
-This is sugar, and it is opt-in in both directions. Writing `TestComponent` and
-`TestUtils` bare means what it always did — the parameter defaults to
-`Mapping[str, Any]` — so no existing suite has to change, and a suite that adopts the
-parameter is making a claim to its own reader, not to the framework. Nothing about the
-run moves: the context object is the framework's `RunContext`, a `dict[str, Any]` it
-owns; a key `configure()` never provided is still a runtime `ContractViolation` rather
-than a static one; and `run_data` still strips class instances, functions, and live
-handles value by value.
+An unparameterized component can use `ctx: Mapping[str, Any]`. Both forms receive
+the same framework-owned mapping. A missing required key raises a runtime contract
+violation, and the evidence filter applies to every value.
 
 Composition stays unparameterized on purpose. `self.test()`, `self.sequence()`, and
 `self.parallel()` speak of `TestComponent` nodes of any context shape, because a rack composes suites that do not share one context — pinning them to
@@ -604,7 +599,7 @@ class MyDevice(TestComponent):
     # Use it to close any opened connections, put the device into a neutral state, etc.
     # It runs after a configure Fail too, so read ctx with .get(): "token" may never
     # have been returned.
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
         pass  # ssh auto-disconnected by framework, after the post-cleanup survey
 
     def build_suite(self) -> TestComponent:
@@ -615,7 +610,7 @@ class MyDevice(TestComponent):
             ]
         )
 
-    async def _check_reachable(self, utils: TestUtils) -> Verdict:
+    async def _check_reachable(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         # utils.exec already routed through ssh
         result = await utils.exec("true")
         if result.exit_code == 0:
@@ -635,7 +630,7 @@ authors import it for lifecycle annotations, not as plumbing they must assemble.
 
 Every node receives a distinct `TestUtils` object with a logger scoped to that node's
 full root-to-leaf path. Leaves, sequences, and parallel nodes built by one authored
-instance share that instance's `utils.ctx` dict, while a composed `TestComponent` subclass
+instance share that instance's `ctx` dict, while a composed `TestComponent` subclass
 starts with a fresh context. The environment snapshot is immutable and shared across
 the run; the halt signal is read-only from suite code.
 
@@ -722,7 +717,7 @@ An SSH hop is shared differently: each `utils.exec` opens its own session on the
 
 ## ArpResolver — MAC to IP
 
-`ArpResolver` is a composable utility for resolving a device's IP from its MAC. Create one via `utils.get_arp_resolver()` in `configure()`, call `resolve()`, and return both the resolved data and the resolver into ctx. Test methods read the IP and the resolver from `utils.ctx`. Call `arp.ping(utils)` for reachability. Call `arp.reacquire(utils)` after anything that may change the IP (reboot, firmware flash, DHCP churn): it returns the new address and the resolver remembers it, so a later `ping` dials the address it last resolved while ctx stays as `configure()` left it. Carry the new address as evidence on the verdict if the Floor Technician should see it.
+`ArpResolver` is a composable utility for resolving a device's IP from its MAC. Create one via `utils.get_arp_resolver()` in `configure()`, call `resolve()`, and return both the resolved data and the resolver into ctx. Test methods read the IP and the resolver from `ctx`. Call `arp.ping(ctx, utils)` for reachability. Call `arp.reacquire(utils)` after anything that may change the IP (reboot, firmware flash, DHCP churn): it returns the new address and the resolver remembers it, so a later `ping` dials the address it last resolved while ctx stays as `configure()` left it. Carry the new address as evidence on the verdict if the Floor Technician should see it.
 
 `ArpResolutionFailure` is not a `TestFailure`. Catch it in `configure` and re-raise as `TestFailure` so a missing ARP entry is a verdict. Uncaught, it is a developer bug — the suite did not model the failure mode.
 

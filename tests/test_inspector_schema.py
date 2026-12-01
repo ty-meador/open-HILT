@@ -3,7 +3,7 @@
 import copy
 import json
 import signal
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -156,17 +156,17 @@ class TestEmittedRecordsValidate:
             def build_suite(self) -> TestComponent:
                 return self._checks
 
-            async def _snapshot(self, utils: TestUtils) -> Verdict:
+            async def _snapshot(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.logger.info("line one\nline two")
                 await utils.capture_artifact(
                     Artifact(name="pre-flash", type="survey", data={"ready": True})
                 )
                 return PASS
 
-            async def _rail(self, _utils: TestUtils) -> Verdict:
+            async def _rail(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 raise TestFailure("rail outside tolerance", expected=3.3, received=2.9)
 
-            async def _unreached(self, _utils: TestUtils) -> Verdict:
+            async def _unreached(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack/name")

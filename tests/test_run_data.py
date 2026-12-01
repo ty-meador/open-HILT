@@ -96,7 +96,7 @@ class TestTestComponentRunData:
             def build_suite(self) -> TestComponent:
                 return self.test("sample", self._sample)
 
-            async def _sample(self, utils: TestUtils) -> Verdict:
+            async def _sample(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"voltage": 12.1})
 
         suite = Suite(name="power-supply")
@@ -122,7 +122,7 @@ class TestTestComponentRunData:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
@@ -145,7 +145,7 @@ class TestTestComponentRunData:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"reading_v": 12.1, "samples": [1, 2]})
 
         leaves: dict[str, RunResult] = {}
@@ -175,7 +175,7 @@ class TestTestComponentRunData:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         child = Child(name="child")

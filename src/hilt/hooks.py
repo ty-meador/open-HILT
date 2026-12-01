@@ -11,10 +11,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from hilt.callbacks import validate_callback
 from hilt.lifecycle import Phase
 from hilt.results import RunResult
 
-type HookFunction = Callable[[Any], Awaitable[object]]
+type HookFunction = Callable[[Any, Any], Awaitable[object]]
 type BeforeEachHook = Callable[["BeforeEachContext"], Awaitable[None]]
 type AfterEachHook = Callable[["AfterEachContext"], Awaitable[None]]
 
@@ -23,9 +24,10 @@ def _require_coroutine(kind: str, fn: HookFunction) -> None:
     if not inspect.iscoroutinefunction(fn):
         msg = (
             f"{kind} hook function must be defined with async def; "
-            f"write it as async def {kind}(self, utils)"
+            f"write it as async def {kind}(self, ctx, utils)"
         )
         raise TypeError(msg)
+    validate_callback(fn, f"use_{kind}", node=kind)
 
 
 def _every_phase() -> frozenset[Phase]:

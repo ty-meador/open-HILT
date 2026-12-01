@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import (
@@ -90,7 +91,7 @@ class PiHole(TestComponent):
         )
 
     @evidence("status_lines")
-    async def _ftl_listening(self, utils: TestUtils) -> Verdict:
+    async def _ftl_listening(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """``pihole status`` says FTL is listening and blocking is on."""
         result = await utils.exec("pihole status")
         lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
@@ -104,7 +105,7 @@ class PiHole(TestComponent):
             "; ".join(lines) or result.stderr.strip() or f"exit {result.exit_code}",
         )
 
-    async def _ftl_tail(self, utils: TestUtils) -> dict[str, str] | None:
+    async def _ftl_tail(self, ctx: Mapping[str, object], utils: TestUtils) -> dict[str, str] | None:
         """The FTL log tail at each boundary once there is a hop to read it through."""
         if utils.exec_route == "local":
             return None
@@ -164,6 +165,7 @@ class BlocklistRoundTrip(TestComponent):
         sid = str(login.json().get("session", {}).get("sid", ""))
         if not sid:
             raise TestFailure("FTL API login carried no session id", "sid", login.body.decode())
+        utils.register_secret(sid)
         try:
             added = await api.request(
                 DeviceRequest(
@@ -187,7 +189,7 @@ class BlocklistRoundTrip(TestComponent):
             "log_timeout_s": self._log_timeout_s,
         }
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
         """Take the entry back off and end the session; a Pi-hole left dirty is a bug.
 
         Every read is ``.get()``: cleanup also runs after a configure Fail, and then
@@ -197,9 +199,9 @@ class BlocklistRoundTrip(TestComponent):
         timeout, because the ``sid`` never reached ctx. Ty declined a ctx checkpoint
         for 1.0 on #163.
         """
-        api: DeviceApi | None = utils.ctx.get("api")
-        sid: str | None = utils.ctx.get("sid")
-        domain: str | None = utils.ctx.get("domain")
+        api: DeviceApi | None = ctx.get("api")
+        sid: str | None = ctx.get("sid")
+        domain: str | None = ctx.get("domain")
         if api is None or sid is None or domain is None:
             utils.logger.info("configure did not settle the deny-list entry; nothing to undo")
             return
@@ -230,14 +232,12 @@ class BlocklistRoundTrip(TestComponent):
         )
 
     @evidence("blocking")
-    async def _blocking_enabled(self, utils: TestUtils) -> Verdict:
+    async def _blocking_enabled(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """The API reports blocking enabled."""
-        api: DeviceApi = utils.ctx["api"]
+        api: DeviceApi = ctx["api"]
         try:
             response = await api.request(
-                DeviceRequest(
-                    method="GET", path="/api/dns/blocking", headers={"sid": utils.ctx["sid"]}
-                )
+                DeviceRequest(method="GET", path="/api/dns/blocking", headers={"sid": ctx["sid"]})
             )
         except DeviceApiOperationFailure as error:
             raise TestFailure(f"API call failed: {error}") from error
@@ -249,15 +249,15 @@ class BlocklistRoundTrip(TestComponent):
         )
 
     @evidence("queried", "answer", "query_time_ms")
-    async def _resolver_answers(self, utils: TestUtils) -> Verdict:
+    async def _resolver_answers(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """A locally served name resolves to an address, inside the latency limit."""
-        probe: str = utils.ctx["probe"]
+        probe: str = ctx["probe"]
         answer, query_ms, raw = await self._dig(utils, probe)
         reading = utils.measure(
             "probe_query_time_ms",
             query_ms,
             unit="ms",
-            limits=(None, utils.ctx["query_latency_limit_ms"]),
+            limits=(None, ctx["query_latency_limit_ms"]),
         )
         try:
             ipaddress.ip_address(answer)
@@ -268,9 +268,9 @@ class BlocklistRoundTrip(TestComponent):
         raise TestFailure("resolver too slow", f"<= {reading.limits} ms", f"{query_ms} ms")
 
     @evidence("queried", "answer")
-    async def _denied_domain(self, utils: TestUtils) -> Verdict:
+    async def _denied_domain(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """The deny-listed domain answers with the block address."""
-        domain: str = utils.ctx["domain"]
+        domain: str = ctx["domain"]
         answer, query_ms, raw = await self._dig(utils, domain)
         utils.measure("blocked_query_time_ms", query_ms, unit="ms")
         if answer in _BLOCKED_ANSWERS:
@@ -278,10 +278,10 @@ class BlocklistRoundTrip(TestComponent):
         raise TestFailure(f"{domain} was not blocked", "0.0.0.0", raw)
 
     @evidence("status", "entries")
-    async def _query_logged(self, utils: TestUtils) -> Verdict:
+    async def _query_logged(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """FTL's query log shows the blocked query with a blocked status."""
-        api: DeviceApi = utils.ctx["api"]
-        domain: str = utils.ctx["domain"]
+        api: DeviceApi = ctx["api"]
+        domain: str = ctx["domain"]
 
         async def logged() -> list[dict[str, Any]]:
             try:
@@ -289,7 +289,7 @@ class BlocklistRoundTrip(TestComponent):
                     DeviceRequest(
                         method="GET",
                         path=f"/api/queries?domain={domain}&length=10",
-                        headers={"sid": utils.ctx["sid"]},
+                        headers={"sid": ctx["sid"]},
                     )
                 )
             except DeviceApiOperationFailure as error:
@@ -304,7 +304,7 @@ class BlocklistRoundTrip(TestComponent):
             logged,
             looking_for=f"{domain} in the query log",
             interval=1.0,
-            timeout_seconds=utils.ctx["log_timeout_s"],
+            timeout_seconds=ctx["log_timeout_s"],
         )
         statuses = sorted({str(q.get("status", "")) for q in seen})
         if any("DENYLIST" in status or "GRAVITY" in status for status in statuses):

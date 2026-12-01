@@ -138,7 +138,7 @@ class {context}(TypedDict):
     target: str
 
 
-class {class_name}(TestComponent):
+class {class_name}(TestComponent[{context}]):
     """Replace this docstring with the hardware claim this suite makes."""
 
     def __init__(self, *, name: str, target: str = "loopback") -> None:
@@ -171,8 +171,8 @@ class {class_name}(TestComponent):
         """
         return self.sequence([self.test("claim ready", self._claim_ready)])
 
-    async def _claim_ready(self, utils: TestUtils) -> Verdict:
-        target = utils.ctx["target"]
+    async def _claim_ready(self, ctx: {context}, utils: TestUtils) -> Verdict:
+        target = ctx["target"]
         if target:
             utils.logger.info("%s is ready", target)
             return PASS
@@ -182,7 +182,7 @@ class {class_name}(TestComponent):
             repr(target),
         )
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: {context}, utils: TestUtils) -> None:
         """Restore hardware after the claim settles. Default is a no-op."""
         utils.logger.info("cleanup complete")
 '''

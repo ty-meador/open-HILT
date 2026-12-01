@@ -1,6 +1,8 @@
 """The framework-owned configure, suite, and cleanup lifecycle."""
 
 import asyncio
+from collections.abc import Mapping
+from typing import Any
 
 import pytest
 
@@ -25,28 +27,29 @@ class TestLifecycleOrder:
 
         class Suite(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
-                calls.append(("configure", dict(utils.ctx)))
+                assert not hasattr(utils, "ctx")
+                calls.append(("configure", {}))
                 return {"serial": "SN-0042", "station": "west"}
 
             def build_suite(self) -> TestComponent:
                 calls.append(("build_suite", {}))
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                calls.append(("test", dict(utils.ctx)))
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                calls.append(("test", dict(ctx)))
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
-                calls.append(("cleanup", dict(utils.ctx)))
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+                calls.append(("cleanup", dict(ctx)))
 
         utils = TestUtils(ctx={"station": "east"})
 
         outcome = await Suite(name="rack").main(utils)
 
         assert outcome.state is State.PASS
-        assert utils.ctx == {"serial": "SN-0042", "station": "west"}
+        assert outcome.run_data == {"measurements": [], "serial": "SN-0042", "station": "west"}
         assert calls == [
-            ("configure", {"station": "east"}),
+            ("configure", {}),
             ("build_suite", {}),
             ("test", {"serial": "SN-0042", "station": "west"}),
             ("cleanup", {"serial": "SN-0042", "station": "west"}),
@@ -64,11 +67,11 @@ class TestLifecycleOrder:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 calls.append("test")
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         outcome = await Suite(name="rack").main(TestUtils())
@@ -92,7 +95,7 @@ class TestLifecycleOrder:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._voltage)
 
-            async def _voltage(self, utils: TestUtils) -> Verdict:
+            async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         probe = Probe(name="probe")
@@ -142,7 +145,7 @@ class TestLifecycleOrder:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._read)
 
-            async def _read(self, utils: TestUtils) -> Verdict:
+            async def _read(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"volts": 3.3})
 
         first = Probe(name="first")
@@ -155,7 +158,7 @@ class TestLifecycleOrder:
                     "checks", [first, self.test("wait", self._wait), first, last], fail_after=0.2
                 )
 
-            async def _wait(self, utils: TestUtils) -> Verdict:
+            async def _wait(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.Event().wait()
                 return PASS
 
@@ -189,7 +192,7 @@ class TestLifecycleOrder:
             def build_suite(self) -> TestComponent:
                 raise error_type("invalid claim table")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         outcome = await Suite(name="rack").main(TestUtils())
@@ -218,7 +221,7 @@ class TestLifecycleOrder:
                 calls.append("declare")
                 raise ValueError("invalid claim table")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -259,7 +262,7 @@ class TestLifecycleOrder:
                     [voltage, self.sequence("second sample", [voltage]), Broken(name="fixture")],
                 )
 
-            async def _voltage(self, utils: TestUtils) -> Verdict:
+            async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"volts": 3.3})
 
         async def before_each(ctx: BeforeEachContext) -> None:
@@ -295,10 +298,10 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 raise failed_check
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         outcome = await Suite(name="rack").main(TestUtils())
@@ -317,11 +320,11 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 calls.append("test")
                 raise abort
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         outcome = await Suite(name="rack").main(TestUtils())
@@ -337,10 +340,10 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 raise RuntimeError("relay refused neutral state")
 
         with caplog.at_level("ERROR", logger="hilt"):
@@ -365,11 +368,11 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 calls.append("test")
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup-started")
                 cleanup_started.set()
                 await cleanup_release.wait()
@@ -397,13 +400,13 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 calls.append("test-started")
                 test_started.set()
                 await asyncio.Event().wait()
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup-started")
                 cleanup_started.set()
                 await cleanup_release.wait()
@@ -438,10 +441,10 @@ class TestCleanupGuarantee:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 cleanup_started.set()
                 try:
                     await asyncio.Event().wait()
@@ -484,7 +487,7 @@ class TestBuildSuiteClassification:
             def build_suite(self) -> TestComponent:
                 raise ValueError("composition table is malformed")
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
         with pytest.raises(ValueError, match="composition table is malformed"):

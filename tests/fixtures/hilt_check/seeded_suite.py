@@ -23,44 +23,44 @@ class SeededBlade(TestComponent):
         return {}
 
     def build_suite(self) -> TestComponent:
-        claims = [self.test("temperature", lambda u: self._temperature(u))]  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]  # two seeds
+        claims = [self.test("temperature", lambda c, u: self._temperature(c, u))]  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]  # two seeds
         return self.group(self.name, claims)  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType]  # seed: hilt/retired-names
 
-    async def _temperature(self, _utils: TestUtils) -> Verdict:
+    async def _temperature(self, ctx: dict[str, Any], _utils: TestUtils) -> Verdict:
         if self._limit_c < 0:
             raise TestFailure("negative limit", ">= 0", str(self._limit_c))
         return PASS  # seed: hilt/gated-pass
 
-    async def _snapshot(self, _utils: TestUtils) -> object:
+    async def _snapshot(self, ctx: dict[str, Any], _utils: TestUtils) -> object:
         return {"reading_c": self._reading_c}
 
     def _annotation_seed(self, value) -> None:  # pyright: ignore[reportMissingParameterType, reportUnknownParameterType]  # noqa: ANN001
         del value  # seed: hilt/unannotated-interface
 
-    async def _plain_error(self, _utils: TestUtils) -> Verdict:
+    async def _plain_error(self, ctx: dict[str, Any], _utils: TestUtils) -> Verdict:
         raise ValueError("out of range")  # seed: hilt/raise-test-failure
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: object, utils: TestUtils) -> None:
         if self._limit_c:
             return PASS  # pyright: ignore[reportReturnType]  # seed: hilt/no-verdict-in-cleanup
         return None
 
-    async def _unprovided(self, utils: TestUtils) -> Verdict:
-        if utils.ctx["rail_v"] > 0:  # seed: hilt/ctx-provenance
+    async def _unprovided(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["rail_v"] > 0:  # seed: hilt/ctx-provenance
             return PASS
         raise TestFailure("rail down", "> 0 V", "0 V")
 
     @evidence("reading_c")
-    async def _unfulfilled(self, utils: TestUtils) -> Verdict:
+    async def _unfulfilled(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
         if self._limit_c:
             return PASS  # seed: hilt/evidence-fulfilled
         raise TestFailure("no limit", "> 0", "0")
 
-    async def _retarget(self, utils: TestUtils) -> object:
+    async def _retarget(self, ctx: dict[str, Any], utils: TestUtils) -> object:
         await utils.use_shell(inherit=False)  # seed: hilt/shell-in-configure
         return None
 
-    async def _twice(self, utils: TestUtils) -> Verdict:
+    async def _twice(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
         utils.measure("rail_v", 3.3)
         utils.measure("rail_v", 3.31)  # seed: hilt/measurement-name-unique
         if self._limit_c:
@@ -88,8 +88,8 @@ class SeededGateway(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("reachable", self._reachable)
 
-    async def _reachable(self, utils: TestUtils) -> Verdict:
-        if utils.ctx["ip"]:
+    async def _reachable(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["ip"]:
             return PASS
         raise TestFailure("no address", "an IP", "none")
 
@@ -107,7 +107,7 @@ class SeededReadings(TestComponent):
         return self.test("rail", self._rail)
 
     @evidence("rail_v")  # seed: hilt/evidence-shadows-ctx
-    async def _rail(self, utils: TestUtils) -> Verdict:
-        if utils.ctx["rail_v"] > 3.0:
-            return PASS({"rail_v": utils.ctx["rail_v"]})
-        raise TestFailure("rail low", "> 3.0 V", str(utils.ctx["rail_v"]))
+    async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["rail_v"] > 3.0:
+            return PASS({"rail_v": ctx["rail_v"]})
+        raise TestFailure("rail low", "> 3.0 V", str(ctx["rail_v"]))
