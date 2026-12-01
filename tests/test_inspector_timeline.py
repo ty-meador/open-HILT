@@ -1,6 +1,7 @@
 """The Inspector preserves readable chronology without repairing damaged evidence."""
 
 import json
+from collections.abc import Mapping
 from importlib.metadata import distribution
 from pathlib import Path
 from typing import cast
@@ -186,7 +187,7 @@ class TestTimelineReader:
             def build_suite(self) -> TestComponent:
                 return self.test("voltage", self._voltage)
 
-            async def _voltage(self, utils: TestUtils) -> Verdict:
+            async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.logger.info("voltage observed: 3.3 V")
                 capture = await utils.capture_artifact(
                     Artifact(name="voltage", type="survey", data={"voltage_v": 3.3})

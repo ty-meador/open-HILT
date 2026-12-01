@@ -7,6 +7,7 @@ import os
 import signal
 import socket
 import stat
+from collections.abc import Mapping
 from pathlib import Path
 
 import asyncssh
@@ -954,7 +955,7 @@ class TestTopologyFromArtifacts:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 assert (await utils.exec("uname")).exit_code == 0
                 return PASS
 
@@ -1314,7 +1315,7 @@ class TestMaxSessions:
                     "leaves", [self.test(f"leaf-{index}", self._sleeps) for index in range(4)]
                 )
 
-            async def _sleeps(self, utils: TestUtils) -> Verdict:
+            async def _sleeps(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 result = await utils.exec("sleep 0.05")
                 if result.exit_code == 0:
                     return PASS

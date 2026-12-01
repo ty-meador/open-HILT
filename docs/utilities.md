@@ -34,7 +34,7 @@ The versioned payload is defined in [`inspector-json.md`](inspector-json.md). A 
 
 ## ArpResolver: MAC to IP
 
-Create one via `utils.get_arp_resolver()` in `configure()`, call `resolve()`, and return both the resolved data and the resolver into ctx. Test methods read the IP and the resolver from `utils.ctx`. `arp.ping(utils)` checks reachability. `arp.reacquire(utils)` after anything that may change the IP (reboot, flash, DHCP churn) returns the new address and the resolver remembers it, so a later `ping` dials the address it last resolved while ctx stays as `configure()` left it. Carry the new address as evidence on the verdict if the Floor Technician should see it.
+Create one via `utils.get_arp_resolver()` in `configure()`, call `resolve()`, and return both the resolved data and the resolver into ctx. Test methods read the IP and the resolver from `ctx`. `arp.ping(ctx, utils)` checks reachability. `arp.reacquire(utils)` after anything that may change the IP (reboot, flash, DHCP churn) returns the new address and the resolver remembers it, so a later `ping` dials the address it last resolved while ctx stays as `configure()` left it. Carry the new address as evidence on the verdict if the Floor Technician should see it.
 
 `ArpResolutionFailure` is not a `TestFailure`. Catch it in `configure` and re-raise as `TestFailure` so a missing ARP entry is a verdict. Uncaught, it is a developer bug: the suite did not model the failure mode.
 

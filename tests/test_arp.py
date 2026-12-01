@@ -175,8 +175,9 @@ class TestPingAndReacquire:
 
         monkeypatch.setattr(LocalExec, "run", ping_run)
         resolver = _resolver(_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}))
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
-        assert await resolver.ping(utils) is PASS
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
+        assert await resolver.ping(ctx, utils) is PASS
 
     async def test_ping_duplicate_replies_are_success(
         self,
@@ -188,8 +189,9 @@ class TestPingAndReacquire:
 
         monkeypatch.setattr(LocalExec, "run", ping_run)
         resolver = _resolver(_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}))
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
-        assert await resolver.ping(utils) is PASS
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
+        assert await resolver.ping(ctx, utils) is PASS
 
     async def test_ping_no_response_is_test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def ping_run(self: LocalExec, _command: str) -> ExecResult:
@@ -198,9 +200,10 @@ class TestPingAndReacquire:
 
         monkeypatch.setattr(LocalExec, "run", ping_run)
         resolver = _resolver(_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}))
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
         with pytest.raises(TestFailure, match="no ping response"):
-            await resolver.ping(utils)
+            await resolver.ping(ctx, utils)
 
     async def test_ping_partial_loss_is_test_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def ping_run(self: LocalExec, _command: str) -> ExecResult:
@@ -217,9 +220,10 @@ class TestPingAndReacquire:
             exec_fn=_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}),
             cache_key="local",
         )
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
         with pytest.raises(TestFailure, match="packet loss"):
-            await resolver.ping(utils)
+            await resolver.ping(ctx, utils)
 
     async def test_ping_without_a_results_line_is_test_failure(
         self,
@@ -231,14 +235,15 @@ class TestPingAndReacquire:
 
         monkeypatch.setattr(LocalExec, "run", ping_run)
         resolver = _resolver(_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}))
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
         with pytest.raises(TestFailure, match="expected results line"):
-            await resolver.ping(utils)
+            await resolver.ping(ctx, utils)
 
     async def test_ping_without_a_resolved_ip_is_arp_resolution_failure(self) -> None:
         resolver = _resolver(_ScriptedExec({"cat /proc/net/arp": _ok(_ARP_TABLE)}))
         with pytest.raises(ArpResolutionFailure, match="resolve"):
-            await resolver.ping(TestUtils())
+            await resolver.ping({}, TestUtils())
 
     async def test_reacquire_returns_the_new_ip_and_leaves_ctx_alone(
         self,
@@ -259,13 +264,14 @@ class TestPingAndReacquire:
             return await exec_fn(command)
 
         monkeypatch.setattr(LocalExec, "run", child_run)
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
+        ctx = {"ip": "10.0.0.50"}
+        utils = TestUtils()
         ip = await resolver.reacquire(utils)
 
         assert ip == "10.0.0.99"
         # Ctx is read-only after configure (issue #118): the address that moved lives
         # in the resolver's table, and ping dials it from there.
-        assert utils.ctx["ip"] == "10.0.0.50"
+        assert ctx["ip"] == "10.0.0.50"
         assert exec_fn.commands == ["cat /proc/net/arp", "cat /proc/net/arp"]
 
         pinged: list[str] = []
@@ -277,8 +283,8 @@ class TestPingAndReacquire:
 
         monkeypatch.setattr(LocalExec, "run", ping_run)
         # A fresh node whose ctx still says 10.0.0.50: the table wins.
-        later = TestUtils(ctx={"ip": "10.0.0.50"})
-        assert await resolver.ping(later) is PASS
+        later = TestUtils()
+        assert await resolver.ping(ctx, later) is PASS
         assert pinged == ["ping -c 1 10.0.0.99"]
 
     async def test_reacquire_missing_mac_is_arp_resolution_failure(
@@ -297,7 +303,7 @@ class TestPingAndReacquire:
             return await exec_fn(command)
 
         monkeypatch.setattr(LocalExec, "run", child_run)
-        utils = TestUtils(ctx={"ip": "10.0.0.50"})
+        utils = TestUtils()
         with pytest.raises(ArpResolutionFailure, match="reacquire failed"):
             await resolver.reacquire(utils)
 

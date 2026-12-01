@@ -980,8 +980,8 @@ class TestGetHttpLifecycle:
                 holder["api"] = api
                 return {"api": api}
 
-            async def _whoami(self, utils: TestUtils) -> Verdict:
-                api = utils.ctx["api"]
+            async def _whoami(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                api = ctx["api"]
                 assert isinstance(api, DeviceApi)
                 response = await api.request(DeviceRequest(method="GET", path="/whoami"))
                 if response.status != 200:
@@ -1021,8 +1021,10 @@ class TestGetHttpLifecycle:
                 port = server.sockets[0].getsockname()[1]
                 return {"api": await utils.get_http(base_url=f"http://127.0.0.1:{port}")}
 
-            async def _echo(self, utils: TestUtils, *, size: int) -> Verdict:
-                api: DeviceApi = utils.ctx["api"]
+            async def _echo(
+                self, ctx: Mapping[str, Any], utils: TestUtils, *, size: int
+            ) -> Verdict:
+                api: DeviceApi = ctx["api"]
                 payload = bytes(i & 0xFF for i in range(size))
                 try:
                     response = await api.request(

@@ -47,17 +47,13 @@ rules and pyright strict — an unannotated def fails `make check`.
   `ruff`'s `UP` rules push you there automatically.
 - `Any` is allowed only where the contract genuinely is "any" (e.g. `dict[str, Any]`
   ctx). Never use it to silence pyright.
-- Lifecycle context has one runtime shape: a mutable `dict[str, Any]` (`utils.ctx`).
+- Lifecycle callbacks receive the same framework-owned, read-only dict (`ctx`) for one authored instance.
   The framework annotation for `configure()` is `Mapping[str, Any]` so that a suite may
   narrow that return type to a local `TypedDict` under pyright strict; returning a plain
   `dict[str, Any]` remains the default. The framework copies the return into the dict
-  it owns, so the one runtime shape is `utils.ctx`, not the return value. The generic
-  `TestComponent[CtxT]` / `TestUtils[CtxT]` carries that same annotation into the test
-  methods as opt-in sugar (issue #75); both parameters default to `Mapping[str, Any]`,
-  so a bare `TestUtils` annotation means exactly what it always did, and the object
-  exposed at runtime is still the framework-owned dict. Composition — `test`,
-  `sequence`, `parallel` — stays shape-agnostic. Do not introduce a context
-  dataclass or require every suite to parameterize `TestComponent`.
+  it owns. Annotate the explicit ctx parameter with the local `TypedDict` when a
+  suite declares `TestComponent[CtxT]`. The type parameter is optional. Composition
+  remains shape-agnostic. The framework uses dict merge semantics for context.
 - Public packages ship `py.typed`.
 
 ## 3. Shape of the code

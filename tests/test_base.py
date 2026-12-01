@@ -1,12 +1,14 @@
 """The public TestComponent atom and its framework-owned execution path."""
 
-from typing import Protocol, TypedDict, cast
+from collections.abc import Mapping
+from typing import Any, Protocol, TypedDict, cast
 
 import pytest
 
 import hilt
 from hilt import PASS, ContractViolation, TestComponent, TestUtils, Verdict
 from hilt.lifecycle import State
+from hilt.utils import node_runtime
 
 
 class _ScopedLogRecord(Protocol):
@@ -24,7 +26,7 @@ class TestTestComponentPublicSurface:
 
             class OverridesMain(TestComponent):  # pyright: ignore[reportUnusedClass]
                 async def main(  # pyright: ignore[reportIncompatibleMethodOverride]
-                    self, utils: TestUtils
+                    self, ctx: Mapping[str, object], utils: TestUtils
                 ) -> Verdict:
                     return PASS
 
@@ -49,7 +51,7 @@ class TestTestComponentImmutability:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         device = Device(name="dut", serial="abc123")
@@ -73,7 +75,7 @@ class TestTestComponentImmutability:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         assert not hasattr(Device(name="dut"), "scratch")
@@ -98,7 +100,7 @@ class TestTestComponentMain:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 self.calls.append(utils)
                 return PASS
 
@@ -109,14 +111,14 @@ class TestTestComponentMain:
         assert outcome.state is State.PASS
         assert len(calls) == 1
         assert calls[0] is not marker
-        assert calls[0].ctx is marker.ctx
+        assert node_runtime(calls[0]).ctx is node_runtime(marker).ctx
 
     async def test_instance_cannot_run_twice(self) -> None:
         class Suite(TestComponent):
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
@@ -139,10 +141,10 @@ class TestExecRoutingProvenance:
                     [self.test("first", self._first), self.test("second", self._second)],
                 )
 
-            async def _first(self, utils: TestUtils) -> Verdict:
+            async def _first(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def _second(self, utils: TestUtils) -> Verdict:
+            async def _second(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         with caplog.at_level("INFO", logger="hilt"):
@@ -183,8 +185,8 @@ class TestConfigureReturnTyping:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                seen.update(utils.ctx)
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                seen.update(ctx)
                 return PASS
 
         outcome = await Suite(name="rack").run()

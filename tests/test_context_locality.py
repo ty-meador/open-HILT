@@ -1,6 +1,8 @@
 """Context ownership across independently composable TestComponent instances."""
 
 import asyncio
+from collections.abc import Mapping
+from typing import Any
 
 from hilt import PASS, TestComponent, TestUtils, Verdict
 from hilt.lifecycle import State
@@ -13,14 +15,14 @@ class TestContextLocality:
 
         class Child(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
-                child_seen.append(dict(utils.ctx))
+                assert not hasattr(utils, "ctx")
                 return {"child": "configured"}
 
             def build_suite(self) -> TestComponent:
                 return self.test("child claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                child_seen.append(dict(utils.ctx))
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                child_seen.append(dict(ctx))
                 return PASS
 
         class Parent(TestComponent):
@@ -30,17 +32,17 @@ class TestContextLocality:
             def build_suite(self) -> TestComponent:
                 return Child(name="child")
 
-            async def cleanup(self, utils: TestUtils) -> None:
-                parent_cleanup_seen.append(dict(utils.ctx))
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+                parent_cleanup_seen.append(dict(ctx))
 
         utils = TestUtils(ctx={"station": "west"})
 
         outcome = await Parent(name="parent").main(utils)
 
         assert outcome.state is State.PASS
-        assert utils.ctx == {"station": "west", "parent": "configured"}
+        assert outcome.run_data == {"measurements": [], "station": "west", "parent": "configured"}
         assert parent_cleanup_seen == [{"station": "west", "parent": "configured"}]
-        assert child_seen == [{}, {"child": "configured"}]
+        assert child_seen == [{"child": "configured"}]
 
     async def test_sibling_contexts_never_cross(self) -> None:
         left_configured = asyncio.Event()
@@ -68,9 +70,9 @@ class TestContextLocality:
             def build_suite(self) -> TestComponent:
                 return self.test(f"{self.name} claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
                 await self.peer_configured.wait()
-                seen[self.name] = dict(utils.ctx)
+                seen[self.name] = dict(ctx)
                 return PASS
 
         class Parent(TestComponent):
@@ -106,14 +108,14 @@ class TestContextLocality:
 
         class Child(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
-                seen.append(dict(utils.ctx))
+                assert not hasattr(utils, "ctx")
                 return {"serial": "SN-0042"}
 
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                seen.append(dict(utils.ctx))
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                seen.append(dict(ctx))
                 return PASS
 
         class Parent(TestComponent):
@@ -128,4 +130,4 @@ class TestContextLocality:
 
         assert nested.state is State.PASS
         assert standalone.state is State.PASS
-        assert seen == [{}, {"serial": "SN-0042"}, {}, {"serial": "SN-0042"}]
+        assert seen == [{"serial": "SN-0042"}, {"serial": "SN-0042"}]

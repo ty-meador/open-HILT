@@ -1,7 +1,7 @@
 # A `pyright: ignore` that suppresses nothing would make the misspelled-key claims in
 # this file vacuous, so here an unnecessary ignore is itself an error.
 # pyright: reportUnnecessaryTypeIgnoreComment=true
-"""Opt-in typed context: ``TestComponent[CtxT]`` narrows ``utils.ctx`` for the author (#75).
+"""Opt-in typed context: ``TestComponent[CtxT]`` narrows ``ctx`` for the author (#75).
 
 Nothing about the run changes. The context object is always the framework's
 ``RunContext``, a ``dict[str, Any]`` the framework owns. The parameter exists so that a
@@ -37,15 +37,15 @@ class TypedPowerSuite(TestComponent[PowerCtx]):
     def build_suite(self) -> TestComponent:
         return self.test("rail", self._rail_is_up)
 
-    async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
+    async def _rail_is_up(self, ctx: PowerCtx, utils: TestUtils[PowerCtx]) -> Verdict:
         # The point of the parameter: these are `str` and `float` to the author's
         # editor, not `Any`, so arithmetic and string work on them is checked.
-        assert_type(utils.ctx["rail"], str)
-        assert_type(utils.ctx["volts"], float)
+        assert_type(ctx["rail"], str)
+        assert_type(ctx["volts"], float)
         return PASS
 
-    async def cleanup(self, utils: TestUtils[PowerCtx]) -> None:
-        assert_type(utils.ctx["rail"], str)
+    async def cleanup(self, ctx: PowerCtx, utils: TestUtils[PowerCtx]) -> None:
+        assert_type(ctx["rail"], str)
 
 
 class UntypedPowerSuite(TestComponent):
@@ -57,10 +57,10 @@ class UntypedPowerSuite(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("rail", self._rail_is_up)
 
-    async def _rail_is_up(self, utils: TestUtils) -> Verdict:
+    async def _rail_is_up(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         # Unchanged from before the parameter existed: the context is open, and reading
         # a key the suite never promised is caught at runtime by #112, not by pyright.
-        assert_type(utils.ctx, Mapping[str, Any])
+        assert_type(ctx, Mapping[str, Any])
         return PASS
 
 
@@ -72,11 +72,6 @@ class TestTheParameterIsOptional:
 
         assert result.state is State.PASS
         assert result.run_data["rail"] == "3v3"
-
-    def test_the_bare_class_is_the_defaulted_class(self) -> None:
-        # PEP 696 default: writing `TestUtils` and writing `TestUtils[Mapping[str, Any]]`
-        # name the same thing, which is why no existing annotation had to change.
-        assert_type(TestUtils().ctx, Mapping[str, Any])
 
 
 class TestTheParameterNarrowsForTheAuthor:
@@ -94,8 +89,8 @@ class TestTheParameterNarrowsForTheAuthor:
         seen: list[Mapping[str, Any]] = []
 
         class Observed(TypedPowerSuite):
-            async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
-                seen.append(utils.ctx)
+            async def _rail_is_up(self, ctx: PowerCtx, utils: TestUtils[PowerCtx]) -> Verdict:
+                seen.append(ctx)
                 return PASS
 
         result = await Observed(name="psu").run()
@@ -114,8 +109,8 @@ class TestAMisspelledKeyIsRejectedStatically:
 
     async def test_reading_an_undeclared_key_is_a_type_error(self) -> None:
         class Misspelled(TypedPowerSuite):
-            async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
-                _ = utils.ctx["volt"]  # pyright: ignore[reportGeneralTypeIssues, reportUnknownVariableType]
+            async def _rail_is_up(self, ctx: PowerCtx, utils: TestUtils[PowerCtx]) -> Verdict:
+                _ = ctx["volt"]  # pyright: ignore[reportGeneralTypeIssues, reportUnknownVariableType]
                 return PASS
 
         # It still runs — the parameter is a claim to the editor, not a runtime guard.

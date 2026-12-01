@@ -116,6 +116,7 @@ A fan test: power it on, check its speed and its current draw, power it off. Thi
 the component both charts describe.
 
 ```python
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -168,17 +169,17 @@ class FanSuite(TestComponent):
         )
 
     # LIFECYCLE 3 of 3: put the device back. Runs even if configure or a test failed.
-    async def cleanup(self, utils: TestUtils) -> None:
-        fan = utils.ctx.get("fan")
+    async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+        fan = ctx.get("fan")
         if fan is not None:
             fan.power_off()
 
     # Test methods are not lifecycle steps. build_suite hands each one to self.test(),
     # and HILT calls it when it runs the suite.
     @evidence("rpm")
-    async def _reaches_minimum_speed(self, utils: TestUtils) -> Verdict:
-        rpm = utils.ctx["fan"].read_rpm()
-        minimum = utils.ctx["min_rpm"]
+    async def _reaches_minimum_speed(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        rpm = ctx["fan"].read_rpm()
+        minimum = ctx["min_rpm"]
         if rpm >= minimum:
             return PASS({"rpm": rpm})
         raise TestFailure(
@@ -186,9 +187,9 @@ class FanSuite(TestComponent):
         )
 
     @evidence("current_ma")
-    async def _current_within_limit(self, utils: TestUtils) -> Verdict:
-        current_ma = utils.ctx["fan"].read_current_ma()
-        limit = utils.ctx["max_current_ma"]
+    async def _current_within_limit(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        current_ma = ctx["fan"].read_current_ma()
+        limit = ctx["max_current_ma"]
         if current_ma <= limit:
             return PASS({"current_ma": current_ma})
         raise TestFailure(
@@ -214,7 +215,7 @@ Save it as `fan_suite.py` and run `uv run hilt run fan_suite.py`. It ends with
 
 Three rules cover most first-week mistakes:
 
-- **`utils.ctx` holds what `configure` returned.** That is how values reach the test
+- **`ctx` holds what `configure` returned.** That is how values reach the test
   methods. It is read-only after `configure`; a test hands its readings back with
   `PASS({...})`.
 - **`self` is frozen after `__init__`.** Setting `self.something` later raises an

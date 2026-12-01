@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,7 +77,7 @@ class TestCaptureArtifact:
             def build_suite(self) -> TestComponent:
                 return self.test("snapshot", self._snapshot)
 
-            async def _snapshot(self, utils: TestUtils) -> Verdict:
+            async def _snapshot(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 artifact = Artifact(
                     name="pre-flash",
                     type="hardware-survey",

@@ -11,6 +11,37 @@ the reference table below and `hilt.__all__` must name the same set, every examp
 and every documented code block imports only that set from the package root, and
 `hilt.__version__` reports the installed distribution.
 
+## Migrating a suite to 2.0.0
+
+| 1.x | 2.0.0 |
+| --- | --- |
+| `cleanup(self, utils)` | `cleanup(self, ctx, utils)` |
+| `claim(self, utils, *args, **kwargs)` | `claim(self, ctx, utils, *args, **kwargs)` |
+| Survey or audit `observe(self, utils)` | `observe(self, ctx, utils)` |
+| Reachability claim `await arp.ping(utils)` | Call `await arp.ping(ctx, utils)` |
+| Read `utils.ctx["rail"]` | Read `ctx["rail"]` |
+| Register a session through a ctx write during setup | Call `utils.register_secret(session)` immediately after acquisition |
+
+Setup takes `configure(self, utils)`. Its return supplies the instance’s context.
+The utility accepts a string and masks subsequent records run-wide, including a failure
+before setup returns. Returning a value under a declared redacted key still registers it.
+Integration hooks retain their separate before/after context objects.
+
+Every registration must accept the 2.0.0 call with the supplied arguments and refuse
+the 1.x call with those same arguments. A 1.x callback that takes one framework
+argument needs `ctx` as its first framework parameter. For an old readiness claim
+such as `_ready(self, utils, confirmed=False)`, the services object would fill
+`confirmed`. Write `def _ready(self, ctx, utils, *, confirmed=False)`.
+
+Three 2.0.0 shapes can also bind both calls. Each raises `CallbackSignatureError`
+at `self.test`, `use_survey`, or `use_audit`, or at class definition for `cleanup`.
+
+| Ambiguous shape | Fix |
+| --- | --- |
+| Optional positional input, e.g. `self.test("rail", self._read, 5)` for `_read(self, ctx, utils, n=1)` | Pass `n` by keyword, as `self.test("rail", self._read, n=5)`, or declare it keyword-only. |
+| Input landing in `*rest` | Replace `*rest` with a keyword-only input and pass it by keyword, as `def _read(self, ctx, utils, *, rest=())` and `self.test("rail", self._read, rest=(5,))`. |
+| A decorator exposing only `(*args, **kwargs)` | Preserve the wrapped callback's signature with `functools.wraps`. |
+
 ## The public surface
 
 **`hilt.__all__` is the public surface. Everything else is private.**
@@ -216,7 +247,7 @@ is checked against the object by the self-tests.
 | `SummaryTreeNode` | class | Plain recursive snapshot of the run tree on `RunResult.summary_tree`; `evidence`, `evidence_declared`, `to_json`. | `docs/inspector-json.md` (Summary tree) |
 | `TestComponent` | class | The atom: a claim about hardware and the procedure that produces its evidence. `configure`, `build_suite`, `cleanup`, `run`, `main`, `test`, `sequence`, `parallel`, `use_survey`, `use_audit`, `name`, `log_path`, `run_data`, and the `redact_ctx` class attribute. `sequence` and `parallel` each have two call forms: `(children)` for the root of `build_suite()`, which takes the component's name, and `(name, children)`. Optionally parameterized as `TestComponent[CtxT]` to type the suite's own context; the bare name keeps today's meaning. | `docs/overview.md` (The Atom), `docs/idioms.md`, `docs/contracts.md` (Lifecycle Contract) |
 | `TestFailure` | class | A verdict of Fail: the hardware did not meet the spec. The exception a test method raises; `evidence=` carries the readings taken before it failed. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Failure Taxonomy Contract) |
-| `TestUtils` | class | The scoped service object handed to every lifecycle method: `logger`, `ctx`, `env`, `signal`, `artifact_root`, `exec_route`, `exec`, `wait_for`, `capture_artifact`, `get_arp_resolver`, `use_shell`, `get_shell`, `use_serial`, `get_serial`, `get_http`, `get_coap`, `measure`. Optionally parameterized as `TestUtils[CtxT]` so `ctx` returns the suite's declared shape. | `docs/idioms.md` (TestUtils Injection), `docs/utilities.md` (Serial console), `docs/contracts.md` (Utils Contract) |
+| `TestUtils` | class | The scoped service object handed to every lifecycle method: `logger`, `register_secret`, `env`, `signal`, `artifact_root`, `exec_route`, `exec`, `wait_for`, `capture_artifact`, `get_arp_resolver`, `use_shell`, `get_shell`, `use_serial`, `get_serial`, `get_http`, `get_coap`, `measure`. | `docs/idioms.md` (TestUtils Injection), `docs/utilities.md` (Serial console), `docs/contracts.md` (Utils Contract) |
 | `TimeoutEvidence` | class | Structured evidence when a time budget cut a subtree: `reason`, `declared`, `budget_seconds`, `elapsed_seconds`, `clock`; `RunResult.timeout`. | `docs/idioms.md` (Time Budgets), `docs/contracts.md` (Time Budget Contract) |
 | `Verdict` | class | The return type of a test method: `PASS` or `PASS(evidence)`; `evidence`. Generic in the evidence shape, so `-> Verdict[MyEvidence]` lets pyright check the payload. | `docs/overview.md` (Why HILT Rejects "Pass by Default"), `docs/idioms.md` (Evidence Travels With the Verdict), `docs/hilt-check.md` (`hilt/unannotated-interface`) |
 | `evidence` | function | Decorator naming the keys a test method's `PASS` must carry: `@evidence("k", ...)` or `@evidence(MyTypedDict)`. Static at class definition. | `docs/idioms.md` (Evidence Travels With the Verdict), `docs/hilt-check.md` (`hilt/evidence-fulfilled`, `hilt/evidence-shadows-ctx`) |

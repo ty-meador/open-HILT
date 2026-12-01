@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -95,12 +95,12 @@ class _Bench(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if self._during_test is not None:
             self._during_test(utils)
         return PASS
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         if self._during_cleanup is not None:
             self._during_cleanup(utils)
 
@@ -298,7 +298,7 @@ class TestNotTaken:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 reading = utils.measure("rail_v", None, unit="V", limits=(4.75, 5.25))
                 if reading.in_limits:
                     return PASS({"rail_v": reading.value})
@@ -484,7 +484,7 @@ class TestGuards:
                 super().__init__(name=name)
                 self.use_survey(self._survey, phases=[Phase.POST_CONFIGURE])
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 try:
                     utils.measure("survey_reading", 1)
                 except MeasurementSealed as violation:
@@ -508,14 +508,14 @@ class TestGuards:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 try:
                     utils.measure("sample", 1)
                 except MeasurementSealed as violation:
                     refused.append(type(violation))
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.measure("during_test", 1)
                 await asyncio.sleep(0.02)
                 return PASS
@@ -563,13 +563,13 @@ class TestGuards:
                     "pair", [self.test("left", self._left), self.test("right", self._right)]
                 )
 
-            async def _left(self, utils: TestUtils) -> Verdict:
+            async def _left(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.sleep(0)
                 measure("temp_c", 20.0, unit="°C")
                 await asyncio.sleep(0)
                 return PASS
 
-            async def _right(self, utils: TestUtils) -> Verdict:
+            async def _right(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 measure("temp_c", 30.0, unit="°C")
                 await asyncio.sleep(0)
                 return PASS
@@ -591,11 +591,11 @@ class TestPublication:
                     "steps", [self.test("first", self._first), self.test("later", self._later)]
                 )
 
-            async def _first(self, utils: TestUtils) -> Verdict:
+            async def _first(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.measure("first_reading", 1)
                 raise TestFailure("stop here", "a pass", "a fail")
 
-            async def _later(self, utils: TestUtils) -> Verdict:
+            async def _later(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         result = await Sequenced(name="rack").run()
@@ -613,7 +613,7 @@ class TestPublication:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim, abort_after=0.05)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.measure("before_the_abort", 1)
                 await asyncio.sleep(10)
                 return PASS
@@ -646,7 +646,7 @@ class TestPublication:
                 return self.test("claim", self._claim)
 
             @evidence("rail_v")
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 utils.measure("rail_v", 5.0, unit="V")
                 return PASS
 

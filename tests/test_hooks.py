@@ -3,7 +3,9 @@
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.loopback_sshd import LoopbackSshd
@@ -35,14 +37,14 @@ class TestSurveyHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 utils.logger.info("cleaned")
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
-                if utils.ctx["ready"] is True:
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                if ctx["ready"] is True:
                     return PASS
                 raise TestFailure("suite was not ready")
 
@@ -73,19 +75,19 @@ class TestSurveyHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _explicit_none(self, utils: TestUtils) -> object:
+            async def _explicit_none(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return None
 
-            async def _delegated_none(self, utils: TestUtils) -> object:
+            async def _delegated_none(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return await self._sensor_without_reading()
 
             async def _sensor_without_reading(self) -> object:
                 return None
 
-            async def _fallthrough(self, utils: TestUtils) -> object:
+            async def _fallthrough(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 utils.logger.info("observed")
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if True:
                     return PASS
                 raise TestFailure("unreachable")
@@ -112,14 +114,14 @@ class TestSurveyHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _null_reading(self, utils: TestUtils) -> object:
+            async def _null_reading(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 dispatch = len(self._dispatches) + 1
                 self._dispatches.append(dispatch)
                 await utils.capture_artifact(
                     Artifact(name=f"null-reading-{dispatch}", type="survey", data=None)
                 )
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if True:
                     return PASS
                 raise TestFailure("unreachable")
@@ -144,10 +146,10 @@ class TestSurveyHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _broken_survey(self, utils: TestUtils) -> object:
+            async def _broken_survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 raise TestFailure("sensor unavailable")
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if True:
                     return PASS
                 raise TestFailure("unreachable")
@@ -228,16 +230,16 @@ class TestScheduledSurveys:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _everywhere(self, utils: TestUtils) -> object:
+            async def _everywhere(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return "all"
 
-            async def _after_configure(self, utils: TestUtils) -> object:
+            async def _after_configure(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return "configured"
 
-            async def _bookends(self, utils: TestUtils) -> object:
+            async def _bookends(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return "bookend"
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         class _SkipWatcher(logging.Handler):
@@ -292,16 +294,16 @@ class TestScheduledSurveys:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         with pytest.raises(ValueError, match="at least one phase"):
             Suite(name="rack")
 
-        async def survey(utils: TestUtils) -> object:
+        async def survey(ctx: Mapping[str, object], utils: TestUtils) -> object:
             return {}
 
         with pytest.raises(ValueError, match="at least one phase"):
@@ -316,10 +318,10 @@ class TestScheduledSurveys:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         with pytest.raises(ValueError, match="mid-test"):
@@ -343,11 +345,11 @@ class TestScheduledSurveys:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 routes.append(utils.exec_route)
                 return None
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         result = await Suite(name="rack").run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
@@ -382,11 +384,11 @@ class TestScheduledSurveys:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: TestUtils) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 seen.append(utils.exec_route)
                 return None
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS
 
         try:
@@ -409,10 +411,10 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 if True:
                     return PASS
                 raise TestFailure("unreachable")
@@ -435,13 +437,13 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("long-running claim", self._claim)
 
-            async def cleanup(self, utils: TestUtils) -> None:
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 cleanup_ran.set()
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 raise TestFailure("temperature exceeded limit", expected=80, received=95)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 try:
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
@@ -484,10 +486,10 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("watched claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {"watch": "kept"}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await completed.wait()
                 if completed.is_set():
                     return PASS
@@ -528,12 +530,12 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 nonlocal dispatches
                 dispatches += 1
                 return {}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.sleep(0.01)
                 if True:
                     return PASS
@@ -575,10 +577,10 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 return {"temperature": 42}
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.sleep(0.005)
                 if True:
                     return PASS
@@ -614,10 +616,10 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("watched claim", self._claim)
 
-            async def _audit(self, utils: TestUtils) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
                 raise TestFailure("watchdog tripped")
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.Event().wait()
                 raise TestFailure("unreachable")
 
@@ -625,7 +627,7 @@ class TestAuditHooks:
             def build_suite(self) -> TestComponent:
                 return self.test("healthy claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 await asyncio.sleep(0.005)
                 sibling_finished.set()
                 if sibling_finished.is_set():

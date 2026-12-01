@@ -1,6 +1,7 @@
 """Saved-run relocation requires publication evidence, never a filename guess."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -301,7 +302,7 @@ class TestSavedRunReader:
             def build_suite(self) -> TestComponent:
                 return self.test("snapshot", self._snapshot)
 
-            async def _snapshot(self, utils: TestUtils) -> Verdict:
+            async def _snapshot(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 path = await utils.capture_artifact(
                     Artifact(name="voltage", type="survey", data={"dut": self.name})
                 )

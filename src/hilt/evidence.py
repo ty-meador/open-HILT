@@ -1,6 +1,6 @@
 """``@evidence``: the readings a test method promises to carry on ``PASS``.
 
-A test method is a function from ``utils.ctx`` to a verdict. The decorator is the
+A test method is a function from ``ctx`` to a verdict. The decorator is the
 method's return signature: it names the keys a pass must carry, beside the code that
 keeps the promise. It annotates and registers nothing; ``build_suite`` still names and
 binds the method. The declaration is fixed at class definition and never computed at
@@ -16,13 +16,15 @@ may fire before every reading was taken. An undecorated method may still return
 Two spellings::
 
     @evidence("output_voltage_v")
-    async def _check_voltage(self, utils: TestUtils) -> Verdict: ...
+    async def _check_voltage(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict: ...
 
     class VoltageEvidence(TypedDict):
         output_voltage_v: float
 
     @evidence(VoltageEvidence)
-    async def _check_voltage(self, utils: TestUtils) -> Verdict[VoltageEvidence]: ...
+    async def _check_voltage(
+        self, ctx: Mapping[str, Any], utils: TestUtils
+    ) -> Verdict[VoltageEvidence]: ...
 
 The ``TypedDict`` form declares its required keys at run time and lets pyright check
 the ``PASS({...})`` payload against the shape at write time.

@@ -10,6 +10,7 @@ import json
 import os
 import signal
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -135,28 +136,28 @@ class _Target(TestComponent):
             return self.sequence("claims", children)
         return self.parallel("claims", children)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         await self._controls.checkpoint(_Phase.TEST_METHOD)
         if self._controls.phase is _Phase.AUDIT_TICK:
             await asyncio.Event().wait()
-        if utils.ctx["configured"]:
+        if ctx["configured"]:
             return PASS
         raise TestFailure("configure context missing")
 
-    async def _sibling(self, utils: TestUtils) -> Verdict:
-        if utils.ctx["configured"]:
+    async def _sibling(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["configured"]:
             return PASS
         raise TestFailure("configure context missing")
 
-    async def _audit(self, utils: TestUtils) -> object:
+    async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
         await self._controls.checkpoint(_Phase.AUDIT_TICK)
         return {"audit": "healthy"}
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         await self._controls.checkpoint(_Phase.CLEANUP)
         self._controls.completed.append("cleanup")
 
-    async def _survey(self, utils: TestUtils) -> object:
+    async def _survey(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
         observation = len(self._controls.observations) + 1
         self._controls.observations.append(observation)
         return {"observation": observation}
@@ -195,12 +196,12 @@ class _Harness(TestComponent):
             return self.parallel("harness", [self._target, self.test("trigger", self._trigger)])
         return self._target
 
-    async def _trigger(self, utils: TestUtils) -> Verdict:
+    async def _trigger(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if self._controls.source is _Source.AFTER_HOOK:
             return PASS
         raise TestFailure("before-hook trigger body must be unreachable")
 
-    async def _audit(self, utils: TestUtils) -> object:
+    async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
         await self._controls.reached.wait()
         raise self._controls.audit_failure
 

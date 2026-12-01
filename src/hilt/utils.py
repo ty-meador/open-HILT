@@ -471,8 +471,9 @@ class RunContext(dict[str, Any]):
     accident. ``get``, ``in``, and iteration are ordinary ``dict`` behaviour: they are
     the author declaring a key optional.
 
-    The framework merges configure's return and then freezes the context. Every write
-    after that point raises :class:`ContextImmutable`: a reading belongs on the verdict,
+    The framework freezes the context before dispatching the first survey and merges
+    configure's return through its private write path. Every authored write then raises
+    :class:`ContextImmutable`. A reading belongs on the verdict,
     and a value cleanup must restore is captured in ``configure()`` (issue #118). The
     ``run_data`` snapshot iterates it and ``json.dumps`` accepts it. ``owner`` is the
     authored instance whose ``configure()`` fills it, named once the instance binds.
@@ -530,13 +531,13 @@ class RunContext(dict[str, Any]):
         raise ContextImmutable(self.owner or "context", key=key, owner=self.owner)
 
     def _merge(self, provided: Mapping[str, Any]) -> None:
-        """Merge configure's return. Framework only; the context is still open."""
+        """Merge configure's return through the framework-owned write path."""
         for key, value in provided.items():
             super().__setitem__(key, value)
             self._register(key, value)
 
     def _freeze(self) -> None:
-        """Close the context once ``configure()`` has settled. Framework only."""
+        """Seal the context before the first callback can observe it. Framework only."""
         self.frozen = True
 
     def __setitem__(self, key: str, value: Any) -> None:
@@ -956,22 +957,19 @@ class NodeRuntime:
         if self.ctx.owner is None:
             self.ctx.owner = node
             self.ctx._declare(redact)  # pyright: ignore[reportPrivateUsage]
+            self.ctx._freeze()  # pyright: ignore[reportPrivateUsage]
 
     def enter_configure(self) -> None:
         """Open the route-declaration window around ``configure()``."""
         self.in_configure = True
 
     def merge_context(self, provided: Mapping[str, Any]) -> None:
-        """Merge ``configure()``'s return into the still-open context."""
+        """Publish the entries returned by ``configure()`` to the sealed view."""
         self.ctx._merge(provided)  # pyright: ignore[reportPrivateUsage]
 
     def exit_configure(self) -> None:
         """Shut the window once ``configure()`` has settled, returned or raised."""
         self.in_configure = False
-
-    def freeze_context(self) -> None:
-        """Close the context once ``configure()`` has settled."""
-        self.ctx._freeze()  # pyright: ignore[reportPrivateUsage]
 
     # --- routing and transport teardown ----------------------------------------------
 
@@ -1070,18 +1068,8 @@ def node_runtime(utils: TestUtils[Any]) -> NodeRuntime:
 class TestUtils[CtxT: Mapping[str, Any] = Mapping[str, Any]]:
     """The single fully scoped service object passed to every lifecycle method.
 
-    A node owns the object, logger, and routing policy. Its authored composition
-    receives distinct ``TestUtils`` objects which deliberately share that authored
-    instance's mutable ``ctx``. A composed ``TestComponent`` subclass instead begins with
-    a fresh context, preserving instance locality.
-
-    ``CtxT`` is opt-in sugar (issue #75): the runtime object is always a
-    :class:`RunContext`, a framework-owned ``dict[str, Any]``. A suite that narrows
-    ``configure``'s return to a local ``TypedDict`` and declares
-    ``class MySuite(TestComponent[MyCtx])`` gets that type back from :attr:`ctx` in every
-    method it types as ``utils: TestUtils[MyCtx]`` — pyright then catches a typo in a
-    ctx key at the call site. Nothing forces a suite to parameterize; the default
-    ``Mapping[str, Any]`` reproduces today's un-parameterized behavior exactly.
+    Each node owns its logger and routing policy. The lifecycle passes the
+    instance-local context separately to claims, cleanup, surveys, and audits.
 
     Everything the lifecycle drives lives on the :class:`NodeRuntime` this object holds;
     the methods here are the author's reads and writes of that same state.
@@ -1109,8 +1097,7 @@ class TestUtils[CtxT: Mapping[str, Any] = Mapping[str, Any]]:
         Raises ``ValueError`` when both ``env_allow`` and ``env_deny`` are given.
 
         Args:
-            ctx: Initial root context, copied into the run's context; read it back
-                through :attr:`ctx`. The framework mutates that copy in place.
+            ctx: Initial root context, copied into the context passed to callbacks.
             env: Environment source. Defaults to the process environment. The
                 published snapshot is an immutable copy, filtered per the lists below.
             env_allow: Regular expressions; only variables whose *name* matches one
@@ -1148,16 +1135,16 @@ class TestUtils[CtxT: Mapping[str, Any] = Mapping[str, Any]]:
         """Logger whose records are tagged with this node's full scope."""
         return self._runtime.logger
 
-    @property
-    def ctx(self) -> CtxT:
-        """This authored instance's context: what ``configure()`` provided, read-only after.
+    def register_secret(self, value: str) -> None:
+        """Mask a string in subsequent records throughout this run.
 
-        Always a :class:`RunContext` at runtime regardless of ``CtxT``; the cast here is
-        the framework's, narrowing to the suite's declared shape for an author who typed
-        ``utils: TestUtils[MyCtx]`` (issue #75). An un-parameterized caller sees the
-        same ``Mapping[str, Any]`` as before.
+        Call immediately after acquiring a credential, before a log or a call
+        that might raise with it. Registration publishes no context entry.
+        An empty string has no effect. A non-string raises TypeError.
         """
-        return cast(CtxT, self._runtime.ctx)
+        if not isinstance(cast(object, value), str):
+            raise TypeError("register_secret requires a string")
+        self._runtime.redactions.register(value)
 
     @property
     def env(self) -> RunEnv:

@@ -27,7 +27,7 @@ class SeededSeams(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("reachable", self._reachable)
 
-    async def _reachable(self, utils: TestUtils) -> Verdict:
+    async def _reachable(self, ctx: object, utils: TestUtils) -> Verdict:
         try:
             result = await utils.exec("true")
         except BaseException:  # seed: hilt/no-swallowed-cancel

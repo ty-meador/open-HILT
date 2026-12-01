@@ -35,6 +35,7 @@ Run them: `hilt run examples/wait_for_patterns.py::ConfigureGatedDevice` and
 """
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, Artifact, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -115,11 +116,13 @@ class ConfigureGatedDevice(TestComponent):
         """Run the health claim only after the configure gate succeeds."""
         return self.test("service-health", self._check_health)
 
-    async def cleanup(self, utils: TestUtils) -> None:
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
         """Leave the service as it was found."""
         utils.logger.info("service cleanup complete")
 
-    async def _service_snapshot(self, utils: TestUtils) -> dict[str, object]:
+    async def _service_snapshot(
+        self, ctx: Mapping[str, Any], utils: TestUtils
+    ) -> dict[str, object]:
         """Capture the readiness state visible at each lifecycle phase boundary.
 
         At `pre-configure` neither key exists yet, so the defaults say so plainly
@@ -128,12 +131,12 @@ class ConfigureGatedDevice(TestComponent):
         a record the FT can read in order.
         """
         return {
-            "service_state": str(utils.ctx.get("service_state", "not-configured")),
-            "service_poll_attempts": int(utils.ctx.get("service_poll_attempts", 0)),
+            "service_state": str(ctx.get("service_state", "not-configured")),
+            "service_poll_attempts": int(ctx.get("service_poll_attempts", 0)),
         }
 
     @evidence("health_response")
-    async def _check_health(self, utils: TestUtils) -> Verdict:
+    async def _check_health(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         response = self._health_response
         utils.logger.info("service health response: %s", response)
         await utils.capture_artifact(
@@ -186,7 +189,7 @@ class MainAssertionDevice(TestComponent):
         return self.test("stress-test-completes", self._wait_for_stress)
 
     @evidence("stress_complete", "stress_poll_attempts")
-    async def _wait_for_stress(self, utils: TestUtils) -> Verdict:
+    async def _wait_for_stress(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         states = iter(self._stress_states)
         attempts = 0
         complete = False
@@ -206,8 +209,8 @@ class MainAssertionDevice(TestComponent):
         observed = await utils.wait_for(
             stress_is_complete,
             looking_for="stress completion marker",
-            interval=utils.ctx["poll_interval_s"],
-            timeout_seconds=utils.ctx["poll_timeout_s"],
+            interval=ctx["poll_interval_s"],
+            timeout_seconds=ctx["poll_timeout_s"],
         )
         # Both declared keys are built before the gate so pass and fail carry the
         # same shape. `stress_poll_attempts` tells the FT how many looks the marker

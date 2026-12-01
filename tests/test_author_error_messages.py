@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -65,11 +65,11 @@ def _suite(self: TestComponent) -> TestComponent:
     return self.test("claim", self._claim)  # type: ignore[attr-defined]
 
 
-async def _claim(self: TestComponent, utils: object) -> Verdict:
+async def _claim(self: TestComponent, ctx: Mapping[str, object], utils: object) -> Verdict:
     return PASS
 
 
-def _sync_claim(self: TestComponent, utils: object) -> Verdict:
+def _sync_claim(self: TestComponent, ctx: Mapping[str, object], utils: object) -> Verdict:
     return PASS
 
 
@@ -149,12 +149,12 @@ class TestImportTimeTypeErrors:
                         self._claim,  # pyright: ignore[reportArgumentType]
                     )
 
-                def _claim(self, utils: object) -> Verdict:
+                def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                     return PASS
 
         assert str(raised.value) == (
             "SyncClaim._claim must be defined with async def; "
-            "write it as async def _claim(self, utils)"
+            "write it as async def _claim(self, ctx, utils)"
         )
         _assert_names_rule_and_fix(str(raised.value))
 
@@ -220,7 +220,7 @@ class TestAuthorContractViolations:
         _assert_names_rule_and_fix(sequence.value.detail)
 
     def test_arguments_that_do_not_fit_name_the_fix(self) -> None:
-        async def probe(_utils: object, *, cpu: int) -> Verdict:
+        async def probe(ctx: Mapping[str, object], _utils: object, *, cpu: int) -> Verdict:
             del cpu
             return PASS
 
@@ -228,16 +228,16 @@ class TestAuthorContractViolations:
             TestComponent(name="rack").test("no cpu", probe)
         assert raised.value.node == "no cpu"
         assert raised.value.detail == (
-            "arguments do not fit test method "
-            f"{probe.__qualname__} (missing a required keyword-only argument: 'cpu'); "
-            "pass arguments that match the method (utils is supplied by the framework)"
+            f"self.test callback {probe.__qualname__}: "
+            "match the arguments to fn(ctx, utils, *args, **kwargs): "
+            "missing a required keyword-only argument: 'cpu'"
         )
         _assert_names_rule_and_fix(raised.value.detail)
 
-    def test_a_method_without_a_qualname_is_named_by_its_repr(self) -> None:
+    def test_partial_names_its_callback_and_callable_instance_names_its_source(self) -> None:
         # A partial or a callable instance has no __qualname__. The message must still
         # point at what the author passed instead of failing while being composed.
-        async def probe(_utils: object, *, cpu: int) -> Verdict:
+        async def probe(ctx: Mapping[str, object], _utils: object, *, cpu: int) -> Verdict:
             del cpu
             return PASS
 
@@ -245,10 +245,10 @@ class TestAuthorContractViolations:
         with pytest.raises(ContractViolation) as misfit:
             TestComponent(name="rack").test("bound", bound, 5)
         assert misfit.value.node == "bound"
-        assert misfit.value.detail.startswith(f"arguments do not fit test method {bound!r} (")
+        assert misfit.value.detail.startswith(f"self.test callback {probe.__qualname__}:")
 
         class Probe:
-            async def __call__(self, _utils: object) -> Verdict:
+            async def __call__(self, ctx: Mapping[str, object], _utils: object) -> Verdict:
                 return PASS
 
         instance = Probe()
@@ -263,10 +263,10 @@ class TestAuthorContractViolations:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: object) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
@@ -320,7 +320,7 @@ class TestAuthorContractViolations:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         with pytest.raises(ContractViolation) as raised:
@@ -358,7 +358,7 @@ class TestAuthorContractViolations:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
@@ -418,19 +418,19 @@ class TestContextAndVerdictMessages:
 
 class TestHookMessages:
     def test_survey_must_be_async(self) -> None:
-        def sync_survey(utils: object) -> object:
+        def sync_survey(ctx: Mapping[str, object], utils: object) -> object:
             return None
 
         with pytest.raises(TypeError) as raised:
             SurveyHook(fn=sync_survey)  # type: ignore[arg-type]
         assert str(raised.value) == (
             "survey hook function must be defined with async def; "
-            "write it as async def survey(self, utils)"
+            "write it as async def survey(self, ctx, utils)"
         )
         _assert_names_rule_and_fix(str(raised.value))
 
     def test_empty_survey_phases_name_the_fix(self) -> None:
-        async def survey(utils: object) -> object:
+        async def survey(ctx: Mapping[str, object], utils: object) -> object:
             return None
 
         with pytest.raises(ValueError, match="at least one phase") as raised:
@@ -450,10 +450,10 @@ class TestHookMessages:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: object) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         with pytest.raises(ValueError, match="mid-test") as raised:
@@ -466,7 +466,7 @@ class TestHookMessages:
         _assert_names_rule_and_fix(str(raised.value))
 
     def test_audit_interval_must_be_positive(self) -> None:
-        async def audit(utils: object) -> object:
+        async def audit(ctx: Mapping[str, object], utils: object) -> object:
             return None
 
         with pytest.raises(ValueError, match="audit interval") as raised:

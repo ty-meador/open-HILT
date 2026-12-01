@@ -4,14 +4,15 @@ from collections.abc import Mapping
 
 import pytest
 
-from hilt import PASS, ContractViolation, TestComponent, Verdict
+from hilt import PASS, ContractViolation, TestComponent, TestUtils, Verdict
+from hilt.errors import CallbackSignatureError
 
 
 def _suite(self: TestComponent) -> TestComponent:
     return self.test("claim", self._claim)  # type: ignore[attr-defined]
 
 
-async def _replacement(self: TestComponent, utils: object) -> Verdict:
+async def _replacement(self: TestComponent, ctx: Mapping[str, object], utils: object) -> Verdict:
     return PASS
 
 
@@ -72,7 +73,7 @@ class TestCoroutineContracts:
                         self._claim,  # pyright: ignore[reportArgumentType]
                     )
 
-                def _claim(self, utils: object) -> Verdict:
+                def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                     return PASS
 
     def test_a_parameterized_verdict_annotation_is_also_enforced(self) -> None:
@@ -87,7 +88,9 @@ class TestCoroutineContracts:
                         self._claim,  # pyright: ignore[reportArgumentType]
                     )
 
-                def _claim(self, utils: object) -> Verdict[Mapping[str, object]]:
+                def _claim(
+                    self, ctx: Mapping[str, object], utils: object
+                ) -> Verdict[Mapping[str, object]]:
                     return PASS({})
 
     @pytest.mark.parametrize(
@@ -122,7 +125,7 @@ class TestCoroutineContracts:
             def _label(self) -> str:
                 return "claim"
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 assert self._label() == "claim"
                 return PASS
 
@@ -133,7 +136,7 @@ class TestCoroutineContracts:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         with pytest.raises(TypeError, match=r"_claim.*async def"):
@@ -142,7 +145,7 @@ class TestCoroutineContracts:
                 BaseSuite
             ):
                 def _claim(  # pyright: ignore[reportIncompatibleMethodOverride]
-                    self, utils: object
+                    self, ctx: Mapping[str, object], utils: object
                 ) -> object:
                     return PASS
 
@@ -159,11 +162,11 @@ class TestBuildSuiteContract:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         class SpecializedSuite(BaseSuite):
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         assert SpecializedSuite(name="specialized").name == "specialized"
@@ -194,10 +197,10 @@ class TestHookRegistrationShape:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _audit(self, utils: object) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         with pytest.raises(TypeError, match="interval"):
@@ -212,10 +215,10 @@ class TestHookRegistrationShape:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            def _audit(self, utils: object) -> object:
+            def _audit(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         with pytest.raises(TypeError, match=r"audit.*async def"):
@@ -231,13 +234,13 @@ class TestHookRegistrationShape:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: object) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _audit(self, utils: object) -> object:
+            async def _audit(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         assert Suite(name="rack").name == "rack"
@@ -247,13 +250,54 @@ class TestHookRegistrationShape:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _survey(self, utils: object) -> object:
+            async def _survey(self, ctx: Mapping[str, object], utils: object) -> object:
                 return None
 
-            async def _claim(self, utils: object) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: object) -> Verdict:
                 return PASS
 
         suite = Suite(name="rack")
 
         with pytest.raises(ContractViolation, match="during construction"):
             suite.use_survey(suite._survey)  # pyright: ignore[reportPrivateUsage]
+
+
+class TestExplicitContextSignatures:
+    def test_old_cleanup_is_refused_at_class_definition(self) -> None:
+        with pytest.raises(
+            CallbackSignatureError, match=r"cleanup at class definition.*Legacy.cleanup.*Add ctx"
+        ):
+
+            class Legacy(TestComponent):  # pyright: ignore[reportUnusedClass]
+                async def cleanup(self, utils: TestUtils) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
+                    pass
+
+    def test_old_leaf_is_refused_at_composition(self) -> None:
+        async def old_leaf(utils: TestUtils) -> Verdict:
+            return PASS
+
+        with pytest.raises(
+            CallbackSignatureError, match=r"self.test.*old_leaf.*one framework argument.*Add ctx"
+        ):
+            TestComponent(name="rack").test("claim", old_leaf)
+
+    @pytest.mark.parametrize("kind", ["survey", "audit"])
+    def test_old_hook_is_refused_at_registration(self, kind: str) -> None:
+        async def old_hook(utils: TestUtils) -> object:
+            return None
+
+        class Suite(TestComponent):
+            def __init__(self) -> None:
+                super().__init__(name="rack")
+                if kind == "audit":
+                    self.use_audit(interval=1, fn=old_hook)  # pyright: ignore[reportArgumentType]
+                else:
+                    self.use_survey(old_hook)  # pyright: ignore[reportArgumentType]
+
+            def build_suite(self) -> TestComponent:
+                raise AssertionError("registration must fail before composition")
+
+        with pytest.raises(
+            CallbackSignatureError, match=rf"use_{kind}.*old_hook.*one framework argument.*Add ctx"
+        ):
+            Suite()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 from xml.etree.ElementTree import Element, fromstring
@@ -47,7 +48,7 @@ class TestPassFailAborted:
             def build_suite(self) -> TestComponent:
                 return self.test("say hello", self._say)
 
-            async def _say(self, _utils: TestUtils) -> Verdict:
+            async def _say(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         root = _xml(await Suite(name="hello").run())
@@ -66,7 +67,7 @@ class TestPassFailAborted:
             def build_suite(self) -> TestComponent:
                 return self.test("firmware", self._firmware)
 
-            async def _firmware(self, _utils: TestUtils) -> Verdict:
+            async def _firmware(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 raise TestFailure("gate remained closed", "open", "closed")
 
         root = _xml(await Suite(name="rack").run())
@@ -90,7 +91,7 @@ class TestPassFailAborted:
             def build_suite(self) -> TestComponent:
                 return self.test("forgot", self._forgot)
 
-            async def _forgot(self, _utils: TestUtils) -> Verdict:
+            async def _forgot(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return None  # type: ignore[return-value]
 
         root = _xml(await Suite(name="rack").run())
@@ -119,10 +120,10 @@ class TestTreeShape:
                     ],
                 )
 
-            async def _pass(self, _utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def _fail(self, _utils: TestUtils) -> Verdict:
+            async def _fail(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 raise TestFailure("gate remained closed")
 
         root = _xml(await Suite(name="rack").run())
@@ -147,10 +148,10 @@ class TestTreeShape:
                     ],
                 )
 
-            async def _fail(self, _utils: TestUtils) -> Verdict:
+            async def _fail(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 raise TestFailure("gate remained closed")
 
-            async def _pass(self, _utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         root = _xml(await Suite(name="rack").run())
@@ -171,7 +172,7 @@ class TestTreeShape:
             def build_suite(self) -> TestComponent:
                 return self.test("never", self._never)
 
-            async def _never(self, _utils: TestUtils) -> Verdict:
+            async def _never(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         result = await Suite(name="bring-up").run()
@@ -195,7 +196,7 @@ class TestArtifactPointers:
             def build_suite(self) -> TestComponent:
                 return self.test("say hello", self._say)
 
-            async def _say(self, _utils: TestUtils) -> Verdict:
+            async def _say(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         result = await Suite(name="hello").run()
@@ -212,7 +213,7 @@ class TestArtifactPointers:
             def build_suite(self) -> TestComponent:
                 return self.test("say hello", self._say)
 
-            async def _say(self, _utils: TestUtils) -> Verdict:
+            async def _say(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
         result = await Suite(name="hello").run()
@@ -238,13 +239,13 @@ class TestAnyRunResult:
                     ],
                 )
 
-            async def _pass(self, _utils: TestUtils) -> Verdict:
+            async def _pass(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return PASS
 
-            async def _fail(self, _utils: TestUtils) -> Verdict:
+            async def _fail(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 raise TestFailure("nope")
 
-            async def _abort(self, _utils: TestUtils) -> Verdict:
+            async def _abort(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 return None  # type: ignore[return-value]
 
         root = _xml(await Suite(name="station").run())
@@ -268,7 +269,7 @@ class TestTimeoutProjection:
             def build_suite(self) -> TestComponent:
                 return self.test("stall", self._stall)
 
-            async def _stall(self, _utils: TestUtils) -> Verdict:
+            async def _stall(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 await asyncio.Event().wait()
                 return PASS
 
@@ -297,7 +298,7 @@ class TestTimeoutProjection:
             def build_suite(self) -> TestComponent:
                 return self.test("stall", self._stall)
 
-            async def _stall(self, _utils: TestUtils) -> Verdict:
+            async def _stall(self, ctx: Mapping[str, object], _utils: TestUtils) -> Verdict:
                 await asyncio.Event().wait()
                 return PASS
 

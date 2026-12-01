@@ -16,6 +16,8 @@ framework's tier-3 linter (`hilt-check`) flags an ungated `PASS` for that reason
 Run it: `hilt run examples/hello_world.py`.
 """
 
+from collections.abc import Mapping
+
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 
 
@@ -44,7 +46,7 @@ class HelloWorld(TestComponent):
         """
         return self.test("say hello", self._say_hello)
 
-    async def _say_hello(self, utils: TestUtils) -> Verdict:
+    async def _say_hello(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         # The `if` is the claim: "there is a greeting to say". The log line is the
         # observation, written through `utils.logger` so it lands in this node's
         # scoped timeline rather than in whatever the process's root logger does.

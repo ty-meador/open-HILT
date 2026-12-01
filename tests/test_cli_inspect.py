@@ -80,7 +80,7 @@ class Bench(TestComponent):
     def build_suite(self) -> TestComponent:
         return self.test("claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: object, utils: TestUtils) -> Verdict:
         return PASS
 """
 

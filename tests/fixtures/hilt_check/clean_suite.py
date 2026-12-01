@@ -26,18 +26,18 @@ class CleanBlade(TestComponent):
             ],
         )
 
-    async def _temperature(self, utils: TestUtils) -> Verdict:
-        if utils.ctx["reading_c"] <= self._limit_c:
+    async def _temperature(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["reading_c"] <= self._limit_c:
             return PASS
-        raise TestFailure("over limit", f"<= {self._limit_c:g}", str(utils.ctx["reading_c"]))
+        raise TestFailure("over limit", f"<= {self._limit_c:g}", str(ctx["reading_c"]))
 
-    async def _limit_declared(self, utils: TestUtils) -> Verdict:
+    async def _limit_declared(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
         if self._limit_c > 0:
             return PASS
         raise TestFailure("no limit", "> 0", str(self._limit_c))
 
-    async def _snapshot(self, utils: TestUtils) -> object:
-        return {"reading_c": utils.ctx["reading_c"]}
+    async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
+        return {"reading_c": ctx["reading_c"]}
 
-    async def _thermals(self, utils: TestUtils) -> object:
+    async def _thermals(self, ctx: dict[str, Any], utils: TestUtils) -> object:
         return {"limit_c": self._limit_c}

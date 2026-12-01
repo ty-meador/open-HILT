@@ -1,11 +1,12 @@
 """Evidence travels with the verdict (issue #118).
 
-A test method is a function from ``utils.ctx`` to a verdict. ``PASS(evidence)`` and
+A test method is a function from ``ctx`` to a verdict. ``PASS(evidence)`` and
 ``TestFailure(..., evidence=...)`` carry the readings; the child boundary validates them
 entry by entry and the leaf's record carries them beside the ctx view. ``@evidence``
 names the keys a pass must carry; a pass without its declared evidence is not a pass.
 """
 
+from collections.abc import Mapping
 from typing import Any, TypedDict
 
 import pytest
@@ -52,7 +53,7 @@ class _Rail(TestComponent):
         return self.test("voltage", self._check_voltage)
 
     @evidence("output_voltage_v")
-    async def _check_voltage(self, utils: TestUtils) -> Verdict:
+    async def _check_voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if isinstance(self._verdict, BaseException):
             raise self._verdict
         return self._verdict
@@ -127,7 +128,9 @@ class TestEvidenceOnPass:
                 return self.test("voltage", self._check_voltage)
 
             @evidence(_VoltageEvidence)
-            async def _check_voltage(self, utils: TestUtils) -> Verdict[_VoltageEvidence]:
+            async def _check_voltage(
+                self, ctx: Mapping[str, object], utils: TestUtils
+            ) -> Verdict[_VoltageEvidence]:
                 # pyright checks this payload against the TypedDict; the runtime holds
                 # the PASS to the same keys.
                 return PASS({"output_voltage_v": 12.1})
@@ -144,7 +147,7 @@ class TestEvidenceOnPass:
             def build_suite(self) -> TestComponent:
                 return self.test("claim", self._claim)
 
-            async def _claim(self, utils: TestUtils) -> Verdict:
+            async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"anything": [1, 2, 3]})
 
         result = await Suite(name="rack").run()
@@ -165,10 +168,10 @@ class TestEvidenceOnPass:
                     [self.test("a", self._a), self.test("b", self._b)],
                 )
 
-            async def _a(self, utils: TestUtils) -> Verdict:
+            async def _a(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"reading": 1})
 
-            async def _b(self, utils: TestUtils) -> Verdict:
+            async def _b(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"reading": 2})
 
         result = await Suite(name="rack").run()
@@ -228,7 +231,7 @@ class TestEvidenceOnFail:
 class TestTheDeclaration:
     def test_string_keys_are_recorded_in_order(self) -> None:
         @evidence("b", "a")
-        async def claim(utils: TestUtils) -> Verdict:
+        async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
             return PASS
 
         assert declared_evidence(claim) == ("b", "a")
@@ -242,13 +245,13 @@ class TestTheDeclaration:
             second: str
 
         @evidence(_Full)
-        async def claim(utils: TestUtils) -> Verdict[_Full]:
+        async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict[_Full]:
             return PASS({"first": 1.0, "second": "x"})
 
         assert declared_evidence(claim) == ("first", "second")
 
     def test_an_undeclared_method_declares_nothing(self) -> None:
-        async def claim(utils: TestUtils) -> Verdict:
+        async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
             return PASS
 
         assert declared_evidence(claim) is None
@@ -259,7 +262,9 @@ class TestTheDeclaration:
                 return self.test("claim", self._claim, 3)
 
             @evidence("reading")
-            async def _claim(self, utils: TestUtils, channel: int) -> Verdict:
+            async def _claim(
+                self, ctx: Mapping[str, object], utils: TestUtils, channel: int
+            ) -> Verdict:
                 return PASS({"reading": channel})
 
         leaf = Suite(name="rack").build_suite()
@@ -292,7 +297,7 @@ class TestTheDeclaration:
 
             @evidence("a")
             @evidence("b")
-            async def claim(utils: TestUtils) -> Verdict:  # pyright: ignore[reportUnusedFunction]
+            async def claim(ctx: Mapping[str, object], utils: TestUtils) -> Verdict:  # pyright: ignore[reportUnusedFunction]
                 return PASS
 
 
@@ -361,11 +366,11 @@ class TestAbortLeavesNoEvidence:
                     "steps", [self.test("first", self._first), self.test("second", self._second)]
                 )
 
-            async def _first(self, utils: TestUtils) -> Verdict:
+            async def _first(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 raise TestFailure("first step failed")
 
             @evidence("reading")
-            async def _second(self, utils: TestUtils) -> Verdict:
+            async def _second(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
                 return PASS({"reading": 1})
 
         result = await Suite(name="rack").run()

@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -197,9 +198,9 @@ class TestArtifactReader:
             def build_suite(self) -> TestComponent:
                 return self.test("snapshot", self._snapshot)
 
-            async def _snapshot(self, utils: TestUtils) -> Verdict:
+            async def _snapshot(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
                 captured = await utils.capture_artifact(
-                    Artifact(name="voltage", type="survey", data={"dut": utils.ctx["dut"]})
+                    Artifact(name="voltage", type="survey", data={"dut": ctx["dut"]})
                 )
                 if captured:
                     return PASS

@@ -1,6 +1,7 @@
 """Deterministic main-versus-audit-versus-run-abort race coverage."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -79,7 +80,7 @@ class _WatchedSuite(TestComponent):
         """Return the single authored claim watched by the audit."""
         return self.test("authored main", self._main)
 
-    async def _main(self, utils: TestUtils) -> Verdict:
+    async def _main(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         self._controls.main_started.set()
         await self._controls.main_gate.wait()
         self._controls.observed.append(_RaceArm.MAIN)
@@ -87,7 +88,7 @@ class _WatchedSuite(TestComponent):
             return PASS
         raise TestFailure("main gate resumed without release")
 
-    async def _audit(self, utils: TestUtils) -> object:
+    async def _audit(self, ctx: Mapping[str, object], utils: TestUtils) -> object:
         self._controls.audit_started.set()
         await self._controls.audit_gate.wait()
         self._controls.observed.append(_RaceArm.AUDIT)
@@ -101,7 +102,7 @@ class _AbortProbe(TestComponent):
         """Return a claim that remains unreachable when its before hook aborts."""
         return self.test("unreachable claim", self._claim)
 
-    async def _claim(self, utils: TestUtils) -> Verdict:
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         if utils.logger.scope[-1] == "unreachable claim":
             return PASS
         raise TestFailure("abort probe received the wrong scope")

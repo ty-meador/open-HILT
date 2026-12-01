@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Final
 
@@ -90,9 +90,9 @@ class ArpResolver:
     """Resolve a MAC address to an IP through the node's current exec route.
 
     `resolve()` returns a plain dict suitable for spreading into `configure()`'s
-    return value. `ping(utils)` is a gated reachability claim. `reacquire(utils)`
+    return value. `ping(ctx, utils)` is a gated reachability claim. `reacquire(utils)`
     forces a fresh table read after a reboot, flash, or DHCP churn and returns the
-    new IP; the resolver remembers it, so a later `ping(utils)` dials the address it
+    new IP; the resolver remembers it, so a later `ping(ctx, utils)` dials the address it
     last resolved. Ctx is read-only after `configure()`, so the address that moves
     lives in the resolver, and a test that wants it on the record carries it as
     evidence: `PASS({"ip": ip})`.
@@ -171,7 +171,7 @@ class ArpResolver:
         Call from a test method after anything that may have changed the IP.
         The cache key stays the resolver's — that is the host whose table holds
         this MAC — while the command runs through the child's `utils.exec`. The
-        resolver's shared table now holds the new address, so `ping(utils)` on any
+        resolver's shared table now holds the new address, so `ping(ctx, utils)` on any
         resolver for this MAC dials it; carry it as evidence on the verdict if the
         Floor Technician should see it.
         """
@@ -188,18 +188,18 @@ class ArpResolver:
         utils.logger.info("reacquired %s -> %s", self._mac, ip)
         return ip
 
-    async def ping(self, utils: TestUtils) -> Verdict:
+    async def ping(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """Reachability claim against this MAC's last resolved IP.
 
         The address is read from the resolver's table for this MAC, which
-        `resolve()` and `reacquire()` both refresh, and falls back to `utils.ctx["ip"]`
+        `resolve()` and `reacquire()` both refresh, and falls back to `ctx["ip"]`
         for a context that was seeded without a resolve. Uses the child's exec and
         logger. Packet loss and a missing stats line are `TestFailure`. Duplicate
         replies (`received > transmitted`) still count as success — the host
         answered. A missing IP (resolve never ran) is `ArpResolutionFailure`.
         """
         cache_key = self._cache_key if self._cache_key is not None else "local"
-        ip = self._ip_from_cache(cache_key) or utils.ctx.get("ip")
+        ip = self._ip_from_cache(cache_key) or ctx.get("ip")
         if not isinstance(ip, str) or not ip:
             raise ArpResolutionFailure(
                 "No IP address resolved — was resolve() called?",

@@ -18,7 +18,7 @@ Environment: ``COAP_URL`` (``coap://127.0.0.1:5683`` at the bench).
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from hilt import (
@@ -93,11 +93,13 @@ class CoapDevice(TestComponent):
         )
 
     @evidence("code", "body", "latency_ms")
-    async def _hello(self, utils: TestUtils) -> Verdict:
+    async def _hello(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """GET /hello is 2.05 with the device's greeting, inside the latency limit."""
-        response, latency_ms = await self._timed(utils, DeviceRequest(method="GET", path="/hello"))
+        response, latency_ms = await self._timed(
+            ctx, utils, DeviceRequest(method="GET", path="/hello")
+        )
         reading = utils.measure(
-            "hello_latency_ms", latency_ms, unit="ms", limits=(None, utils.ctx["latency_limit_ms"])
+            "hello_latency_ms", latency_ms, unit="ms", limits=(None, ctx["latency_limit_ms"])
         )
         body = response.body.decode(errors="replace")
         if response.status == CoapCode.CONTENT and "hilt" in body and reading.in_limits:
@@ -109,22 +111,24 @@ class CoapDevice(TestComponent):
         )
 
     @evidence("code")
-    async def _missing_resource(self, utils: TestUtils) -> Verdict:
+    async def _missing_resource(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """GET on a resource the device does not serve is 4.04, as a status, not an error."""
-        response, _latency = await self._timed(utils, DeviceRequest(method="GET", path="/missing"))
+        response, _latency = await self._timed(
+            ctx, utils, DeviceRequest(method="GET", path="/missing")
+        )
         if response.status == CoapCode.NOT_FOUND:
             return PASS({"code": response.status})
         raise TestFailure("missing resource not reported", "4.04", f"code {response.status}")
 
     @evidence("size", "code", "intact", "latency_ms")
-    async def _echo(self, utils: TestUtils, *, size: int) -> Verdict:
+    async def _echo(self, ctx: Mapping[str, Any], utils: TestUtils, *, size: int) -> Verdict:
         """PUT /echo returns the payload byte for byte."""
         payload = bytes(i & 0xFF for i in range(size))
         response, latency_ms = await self._timed(
-            utils, DeviceRequest(method="PUT", path="/echo", payload=payload)
+            ctx, utils, DeviceRequest(method="PUT", path="/echo", payload=payload)
         )
         reading = utils.measure(
-            "echo_latency_ms", latency_ms, unit="ms", limits=(None, utils.ctx["latency_limit_ms"])
+            "echo_latency_ms", latency_ms, unit="ms", limits=(None, ctx["latency_limit_ms"])
         )
         intact = response.body == payload
         if response.status == CoapCode.CHANGED and intact and reading.in_limits:
@@ -137,13 +141,15 @@ class CoapDevice(TestComponent):
             f"code {response.status}, {len(response.body)} bytes, intact={intact}, {latency_ms} ms",
         )
 
-    async def _timed(self, utils: TestUtils, request: DeviceRequest) -> tuple[Any, float]:
+    async def _timed(
+        self, ctx: Mapping[str, Any], utils: TestUtils, request: DeviceRequest
+    ) -> tuple[Any, float]:
         """One request on the shared session with its round trip in milliseconds.
 
         The clock starts before ``request`` takes its turn on the handle, so under the
         ``parallel`` this is the leaf's wait plus the device's answer.
         """
-        api: DeviceApi = utils.ctx["api"]
+        api: DeviceApi = ctx["api"]
         started = time.monotonic()
         try:
             response = await api.request(request)

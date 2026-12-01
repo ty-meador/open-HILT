@@ -27,6 +27,7 @@ from `configure()` naming the variable to set.
 Run it: `SSH_HOST=dut SSH_USER=root hilt run examples/remote_device_ssh.py`.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
@@ -113,7 +114,7 @@ class SshDevice(TestComponent):
             ],
         )
 
-    async def _check_uptime(self, utils: TestUtils) -> Verdict:
+    async def _check_uptime(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         # Plain `utils.exec`, no host, no handle: the route declared in configure
         # decides where this runs.
         result = await utils.exec("uptime -p")
@@ -123,7 +124,7 @@ class SshDevice(TestComponent):
             return PASS
         raise TestFailure("uptime returned empty", "uptime string", "(empty)")
 
-    async def _check_disk_space(self, utils: TestUtils) -> Verdict:
+    async def _check_disk_space(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         result = await utils.exec("df -h /")
         usage = result.stdout.strip()
         if usage and "100%" not in usage:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
@@ -90,7 +91,7 @@ class SerialConsole(TestComponent):
         )
 
     @evidence("stdout", "exit_code", "exec_latency_ms")
-    async def _prompt_sync(self, utils: TestUtils) -> Verdict:
+    async def _prompt_sync(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """One short command comes back with its status, inside the latency limit."""
         started = time.monotonic()
         result = await utils.exec("uname")
@@ -99,7 +100,7 @@ class SerialConsole(TestComponent):
             "exec_latency_ms",
             round(latency_ms, 1),
             unit="ms",
-            limits=(None, utils.ctx["exec_latency_limit_ms"]),
+            limits=(None, ctx["exec_latency_limit_ms"]),
         )
         stdout = result.stdout.strip()
         if result.exit_code == 0 and stdout == "uname" and reading.in_limits:
@@ -113,7 +114,7 @@ class SerialConsole(TestComponent):
         )
 
     @evidence("stdout", "exit_code")
-    async def _exit_status(self, utils: TestUtils) -> Verdict:
+    async def _exit_status(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """A non-zero status is a reading, not an exception."""
         result = await utils.exec("fail")
         stdout = result.stdout.strip()
@@ -126,9 +127,9 @@ class SerialConsole(TestComponent):
         )
 
     @evidence("received_bytes", "truncated")
-    async def _large_reply(self, utils: TestUtils) -> Verdict:
+    async def _large_reply(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
         """A reply larger than one pty write arrives whole and untruncated."""
-        wanted: int = utils.ctx["dump_bytes"]
+        wanted: int = ctx["dump_bytes"]
         result = await utils.exec(f"dump {wanted}")
         received = len(result.stdout.strip())
         utils.measure("reply_bytes", received, unit="B", limits=(wanted, wanted))
@@ -141,7 +142,7 @@ class SerialConsole(TestComponent):
         )
 
     @evidence("exit_code", "stderr", "port_closed")
-    async def _cancel_in_flight(self, utils: TestUtils) -> Verdict:
+    async def _cancel_in_flight(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         """A parked command is cut and the port is closed; the parked exec settles -1.
 
         The halt is the one the abort sweep runs; the suite reaches it through the

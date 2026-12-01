@@ -7,7 +7,7 @@ import gc
 import os
 import signal
 import tracemalloc
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from tests.mock_connector import ConnectorInstaller
@@ -95,7 +95,7 @@ class _SyntheticDut(TestComponent):
             tests.append(self.test("trigger whole-rack abort", self._abort_trigger))
         return self.parallel(f"{self.name} claims", tests)
 
-    async def _probe(self, utils: TestUtils) -> Verdict:
+    async def _probe(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         await self._coordinator.rendezvous(self._dut_id)
         result = await utils.exec("probe")
         if result.exit_code != 0:
@@ -107,7 +107,7 @@ class _SyntheticDut(TestComponent):
         self._coordinator.completed.add(self._dut_id)
         return PASS
 
-    async def _abort_trigger(self, utils: TestUtils) -> Verdict:
+    async def _abort_trigger(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
         del utils
         return PASS
 
