@@ -33,21 +33,28 @@ _CALLBACK_SERVICES_SLOT = 2
 def context_aware_methods(module: SuiteModule, klass: ast.ClassDef) -> list[FunctionDef]:
     """The members of ``klass`` the runtime calls with ``(ctx, utils)``, in source order.
 
-    ``cleanup``, a method registered by reference as a leaf or as a survey/audit hook,
-    and a method annotated to return ``Verdict``, which is a claim whether or not this
-    class is the one that registers it.
+    ``cleanup`` and a method registered by reference as a leaf or as a survey/audit hook
+    are called that way whatever their parameters are named. A claim that another class
+    registers is recognised by what it declares: it returns ``Verdict`` and takes the
+    services object where the runtime passes it. A ``Verdict`` helper that takes other
+    arguments is not a claim, and its first argument is not ctx.
     """
     registered = module.registered_methods(klass, _LEAF_REGISTRARS | _HOOK_REGISTRARS)
     return [
         member
         for member in klass.body
         if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef)
-        and (
-            member.name == _CLEANUP
-            or member.name in registered
-            or _annotation_names(member.returns, _VERDICT)
-        )
+        and (member.name == _CLEANUP or member.name in registered or _declares_a_claim(member))
     ]
+
+
+def _declares_a_claim(method: FunctionDef) -> bool:
+    positional = _positional(method)
+    return (
+        _annotation_names(method.returns, _VERDICT)
+        and len(positional) > _CALLBACK_SERVICES_SLOT
+        and _declares_services(positional[_CALLBACK_SERVICES_SLOT])
+    )
 
 
 def context_parameter(method: FunctionDef) -> str | None:
@@ -98,9 +105,14 @@ def _declared_services(function: FunctionDef) -> set[str]:
     return {
         parameter.arg
         for parameter in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
-        if parameter.arg == _SERVICES_NAME
-        or _annotation_names(parameter.annotation, _SERVICES_TYPE)
+        if _declares_services(parameter)
     }
+
+
+def _declares_services(parameter: ast.arg) -> bool:
+    return parameter.arg == _SERVICES_NAME or _annotation_names(
+        parameter.annotation, _SERVICES_TYPE
+    )
 
 
 def _positional(function: FunctionDef) -> list[ast.arg]:

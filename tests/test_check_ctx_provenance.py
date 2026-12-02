@@ -46,16 +46,35 @@ class TestCtxProvenanceFiresOnReads:
     def test_ctx_is_the_first_framework_parameter_whatever_the_signature_calls_it(self) -> None:
         source = """
             class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    return self.sequence("s", [self.test("a", self._a), self.test("b", self._b)])
                 async def _renamed(self, data, services: TestUtils[RailCtx]) -> Verdict:
                     return data["missing"]
                 async def _quoted(self, data: "RailCtx", services: "TestUtils") -> Verdict:
                     return data["missing"]
-                async def _bare(self, data, services) -> Verdict:
+                async def _a(self, data, services):
                     return data["missing"]
-                async def _parameterized(self, data, services, rail: str) -> Verdict:
+                async def _b(self, data: RailCtx, services: Services, rail: str) -> Verdict:
                     return data["missing"]
         """
-        assert [(v.line, v.column) for v in _check(source)] == [(4, 16), (6, 16), (8, 16), (10, 16)]
+        assert [(v.line, v.column) for v in _check(source)] == [
+            (6, 16),
+            (8, 16),
+            (10, 16),
+            (12, 16),
+        ]
+
+    def test_a_verdict_helper_that_takes_other_arguments_is_not_a_claim(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    return {"limits": {"rail_v": 3.3}}
+                def _judge(self, reading: dict[str, float], limits: dict[str, float]) -> Verdict:
+                    if reading["rail_v"] <= limits["rail_v"]:
+                        return PASS
+                    raise TestFailure("rail", str(limits["rail_v"]), str(reading["rail_v"]))
+        """
+        assert _lines(source) == []
 
     def test_class_without_configure_provides_nothing(self) -> None:
         source = """
