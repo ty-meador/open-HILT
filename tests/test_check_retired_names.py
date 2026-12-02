@@ -1,8 +1,9 @@
-"""``hilt/retired-names``: ``self.case`` and ``self.group`` name the replacement.
+"""``hilt/retired-names``: ``self.case``, ``self.group``, and ``utils.ctx`` name the replacement.
 
-Issue #110 removed both names without a deprecation shim. The rule exists so a suite
-written against the old vocabulary fails the gate with a message that says what to
-write, rather than with an ``AttributeError`` at composition time.
+Issue #110 removed the two composition names and issue #173 removed ``utils.ctx``, none
+with a deprecation shim. The rule exists so a suite written against the old vocabulary
+fails the gate with a message that says what to write, rather than with an
+``AttributeError`` at composition time or, for ``utils.ctx``, in the middle of a run.
 """
 
 import io
@@ -102,8 +103,8 @@ class TestRetiredNamesStaySilent:
     def test_regex_match_group_is_not_a_composition(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _version(self, utils: TestUtils) -> Verdict:
-                    match = re.search(r"v(\\d+)", utils.ctx["banner"])
+                async def _version(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    match = re.search(r"v(\\d+)", ctx["banner"])
                     if match.group(1) == "2":
                         return PASS
                     raise TestFailure("version", "2", match.group(1))
@@ -126,6 +127,115 @@ class TestRetiredNamesStaySilent:
             class Plain:
                 def build_suite(self):
                     return self.case("x", self._x)
+        """
+        assert _lines(source) == []
+
+
+class TestRetiredCtxAttributeFires:
+    """``utils.ctx`` is found on the services object however the signature spells it."""
+
+    def test_a_claim_that_takes_ctx_and_still_reads_the_attribute(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    return {"reading_c": 40.0}
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if utils.ctx["reading_c"] <= 70.0:
+                        return PASS
+                    raise TestFailure("over limit", "<= 70", str(ctx["reading_c"]))
+        """
+        violations = _check(source)
+
+        assert [(v.line, v.column, v.code) for v in violations] == [(6, 12, CODE)]
+        assert "utils.ctx was retired in 2.0.0" in violations[0].message
+        assert "(self, ctx, utils)" in violations[0].message
+
+    def test_a_method_still_in_the_1x_shape(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def _annotated(self, services: TestUtils) -> Verdict:
+                    return services.ctx["ip"]
+                async def _named(self, utils) -> Verdict:
+                    return utils.ctx["ip"]
+                async def _extra(self, services: "TestUtils[RailCtx]", rail: str) -> Verdict:
+                    return services.ctx[rail]
+        """
+        assert _lines(source) == [4, 6, 8]
+
+    def test_the_services_position_decides_when_nothing_else_names_it(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def __init__(self, *, name: str) -> None:
+                    super().__init__(name=name)
+                    self.use_survey(self._snapshot)
+                def build_suite(self) -> TestComponent:
+                    return self.test("x", self._claim)
+                async def configure(self, services: Services) -> dict[str, Any]:
+                    return {"ip": services.ctx.get("ip")}
+                async def cleanup(self, data: RailCtx, services: Services) -> None:
+                    services.ctx["shell"].close()
+                async def _claim(self, data: RailCtx, services: Services):
+                    return services.ctx["ip"]
+                async def _snapshot(self, data: RailCtx, services: Services) -> object:
+                    return dict(services.ctx)
+        """
+        assert _lines(source) == [9, 11, 13, 15]
+
+    def test_setup_is_told_it_has_no_ctx_to_read(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    utils.ctx["session"] = await self._login(utils)
+                    return {}
+        """
+        violations = _check(source)
+
+        assert [(v.line, v.column) for v in violations] == [(4, 9)]
+        assert "configure() receives no ctx" in violations[0].message
+        assert "(self, ctx, utils)" not in violations[0].message
+
+    def test_helpers_writes_and_every_spelling_of_the_annotation(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def _helper(self, rail: str, *, tools: hilt.TestUtils[RailCtx]) -> float:
+                    return tools.ctx[rail]
+                async def _claim(self, ctx: RailCtx, utils: TestUtils) -> Verdict:
+                    utils.ctx["reading"] = 1.0
+                    utils.ctx.update(attempts=1)
+                    return PASS if "rail" in utils.ctx else self._helper("rail", tools=utils)
+        """
+        assert _lines(source) == [4, 6, 7, 8]
+
+
+class TestRetiredCtxAttributeStaysSilent:
+    def test_the_ctx_argument_and_other_objects_are_clean(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    ctx = {"rail": "on"}
+                    return ctx
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["rail"] and self._probe.ctx and node.value.ctx:
+                        return PASS
+                    raise TestFailure("rail", "on", str(ctx.get("rail")))
+        """
+        assert _lines(source) == []
+
+    def test_a_parameter_nothing_marks_as_the_services_object(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def _helper(self, probe: Probe, note: "not an annotation") -> object:
+                    return probe.ctx or note.ctx
+                def _static(*args) -> object:
+                    return args[0].ctx
+        """
+        assert _lines(source) == []
+
+    def test_the_attribute_outside_a_hilt_class_is_ignored(self) -> None:
+        source = """
+            class Plain:
+                async def _claim(self, utils: TestUtils) -> Verdict:
+                    return utils.ctx["ip"]
         """
         assert _lines(source) == []
 
