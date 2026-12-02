@@ -17,6 +17,10 @@ leave a fresh Unreleased section above it. Use the
   and call `utils.register_secret(value)` to mask a credential before setup returns
   (#173). Registration refuses a callback when both call shapes bind and names
   the parameter that would receive the services object. See the migration table in [API stability](docs/api-stability.md).
+- `hilt-check` follows the 2.0.0 call. `hilt/ctx-provenance` reads ctx from the first
+  framework parameter by position, whatever the signature names it, and no longer
+  checks `configure`, which receives no ctx. `hilt/retired-names` reports every
+  `utils.ctx`, read or written, so a suite ported halfway does not pass as clean (#174).
 
 ### Fixed
 
