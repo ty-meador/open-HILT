@@ -30,8 +30,8 @@ class TestEvidenceFulfilledFires:
         source = """
             class Suite(TestComponent):
                 @evidence("reading_v", "ripple_mv")
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["ok"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no")
         """
@@ -46,8 +46,8 @@ class TestEvidenceFulfilledFires:
         source = """
             class Suite(TestComponent):
                 @evidence("a", "b", "c")
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["ok"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["ok"]:
                         return PASS({"b": 1, "extra": 2})
                     return hilt.PASS(dict(c=3))
         """
@@ -69,8 +69,8 @@ class TestEvidenceFulfilledFires:
                 ripple_mv: int
             class Suite(TestComponent):
                 @evidence(_Shape)
-                async def _claim(self, utils: TestUtils) -> Verdict[_Shape]:
-                    if utils.ctx["ok"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict[_Shape]:
+                    if ctx["ok"]:
                         return PASS({"reading_v": 1.0})
                     raise TestFailure("no")
         """
@@ -83,8 +83,8 @@ class TestEvidenceFulfilledFires:
         source = """
             class Suite(TestComponent):
                 @evidence("k")
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    for sample in utils.ctx["samples"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    for sample in ctx["samples"]:
                         if sample:
                             return PASS
                     with lock:
@@ -100,13 +100,13 @@ class TestEvidenceFulfilledStaysQuiet:
                 reading_v: float
             class Suite(TestComponent):
                 @evidence("reading_v")
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["ok"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["ok"]:
                         return PASS({"reading_v": 1.0, "extra": True})
                     raise TestFailure("no", evidence={"reading_v": 0.0})
                 @hilt.evidence(_Shape)
-                async def _typed(self, utils: TestUtils) -> Verdict[_Shape]:
-                    if utils.ctx["ok"]:
+                async def _typed(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict[_Shape]:
+                    if ctx["ok"]:
                         return PASS(dict(reading_v=1.0))
                     raise TestFailure("no")
         """
@@ -115,14 +115,14 @@ class TestEvidenceFulfilledStaysQuiet:
     def test_undeclared_methods_and_non_suite_classes_are_ignored(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @other("k")
-                async def _decorated(self, utils: TestUtils) -> Verdict:
+                async def _decorated(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
             class Helper:
                 @evidence("k")
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
         """
         assert _lines(source) == []
@@ -135,41 +135,41 @@ class TestEvidenceFulfilledStaysQuiet:
                 pass
             class Suite(TestComponent):
                 @evidence("k")
-                async def _local(self, utils: TestUtils) -> Verdict:
+                async def _local(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     payload = {"k": 1}
                     return PASS(payload)
                 @evidence("k")
-                async def _spread(self, utils: TestUtils) -> Verdict:
+                async def _spread(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({**base})
                 @evidence("k")
-                async def _splat(self, utils: TestUtils) -> Verdict:
+                async def _splat(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS(dict(**base))
                 @evidence("k")
-                async def _odd_call(self, utils: TestUtils) -> Verdict:
+                async def _odd_call(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({"k": 1}, extra=True)
                 @evidence(KEYS)
-                async def _named(self, utils: TestUtils) -> Verdict:
+                async def _named(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence(_Partial)
-                async def _partial(self, utils: TestUtils) -> Verdict:
+                async def _partial(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence(_Empty)
-                async def _empty(self, utils: TestUtils) -> Verdict:
+                async def _empty(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence(Imported)
-                async def _imported(self, utils: TestUtils) -> Verdict:
+                async def _imported(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence(name="k")
-                async def _keyword(self, utils: TestUtils) -> Verdict:
+                async def _keyword(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence()
-                async def _nothing(self, utils: TestUtils) -> Verdict:
+                async def _nothing(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence("k", 1)
-                async def _mixed(self, utils: TestUtils) -> Verdict:
+                async def _mixed(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
                 @evidence
-                async def _uncalled(self, utils: TestUtils) -> Verdict:
+                async def _uncalled(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
         """
         assert _lines(source) == []
@@ -178,7 +178,7 @@ class TestEvidenceFulfilledStaysQuiet:
         source = """
             class Suite(TestComponent):
                 @evidence("k")
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     async def probe() -> object:
                         return PASS
                     helper = lambda: PASS

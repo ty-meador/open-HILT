@@ -52,7 +52,7 @@ class TestPylspHooks:
         assert all(item["source"] == "hilt-check" for item in diagnostics)
 
     def test_lint_respects_enabled_false(self) -> None:
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         diagnostics = pylsp_lint(_Config(enabled=False), None, document, False)
 
         assert diagnostics == []
@@ -62,7 +62,7 @@ class TestPylspHooks:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """
         )
@@ -83,7 +83,7 @@ class TestPylspHooks:
         assert document.uri in changes
 
     def test_code_actions_skip_when_only_is_not_quickfix(self) -> None:
-        source = "async def claim(utils):\n    return PASS\n"
+        source = "async def claim(ctx, utils):\n    return PASS\n"
         document = _document(source)
         actions = pylsp_code_actions(
             _Config(),
@@ -97,13 +97,13 @@ class TestPylspHooks:
 
     def test_adapter_class_is_the_hook_implementation(self) -> None:
         adapter = PylspAdapter()
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         diagnostics = adapter.lint(_Config(), document)
 
         assert any(item["code"] == "hilt/gated-pass" for item in diagnostics)
 
     def test_code_actions_respect_enabled_false(self) -> None:
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         actions = pylsp_code_actions(
             _Config(enabled=False),
             None,
@@ -115,13 +115,13 @@ class TestPylspHooks:
         assert actions == []
 
     def test_malformed_selection_yields_no_actions(self) -> None:
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         actions = pylsp_code_actions(_Config(), None, document, "not-a-range", {})
 
         assert actions == []
 
     def test_only_quickfix_still_offers_actions(self) -> None:
-        source = "async def claim(utils):\n    return PASS\n"
+        source = "async def claim(ctx, utils):\n    return PASS\n"
         document = _document(source)
         diagnostics = pylsp_lint(_Config(), None, document, False)
         gated = next(item for item in diagnostics if item["code"] == "hilt/gated-pass")
@@ -136,7 +136,7 @@ class TestPylspHooks:
         assert len(actions) == 1
 
     def test_non_dict_only_is_treated_as_any_kind(self) -> None:
-        source = "async def claim(utils):\n    return PASS\n"
+        source = "async def claim(ctx, utils):\n    return PASS\n"
         document = _document(source)
         diagnostics = pylsp_lint(_Config(), None, document, False)
         gated = next(item for item in diagnostics if item["code"] == "hilt/gated-pass")
@@ -147,7 +147,7 @@ class TestPylspHooks:
         assert len(actions) == 1
 
     def test_non_mapping_context_is_treated_as_any_kind(self) -> None:
-        source = "async def claim(utils):\n    return PASS\n"
+        source = "async def claim(ctx, utils):\n    return PASS\n"
         document = _document(source)
         diagnostics = pylsp_lint(_Config(), None, document, False)
         gated = next(item for item in diagnostics if item["code"] == "hilt/gated-pass")
@@ -156,7 +156,7 @@ class TestPylspHooks:
         assert len(actions) == 1
 
     def test_config_without_plugin_settings_stays_enabled(self) -> None:
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         diagnostics = pylsp_lint(SimpleNamespace(), None, document, False)
 
         assert any(item["code"] == "hilt/gated-pass" for item in diagnostics)
@@ -167,14 +167,16 @@ class TestPylspHooks:
                 del name
                 return "nope"
 
-        document = _document("async def claim(utils):\n    return PASS\n")
+        document = _document("async def claim(ctx, utils):\n    return PASS\n")
         diagnostics = pylsp_lint(WeirdConfig(), None, document, False)
 
         assert any(item["code"] == "hilt/gated-pass" for item in diagnostics)
 
     def test_path_object_and_missing_uri_still_lint(self) -> None:
         path = Path("suite.py")
-        document = SimpleNamespace(path=path, source="async def claim(utils):\n    return PASS\n")
+        document = SimpleNamespace(
+            path=path, source="async def claim(ctx, utils):\n    return PASS\n"
+        )
         adapter = PylspAdapter()
         diagnostics = adapter.lint(_Config(), document)
         actions = adapter.code_actions(

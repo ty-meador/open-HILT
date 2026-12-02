@@ -29,7 +29,7 @@ class TestRaiseTestFailureFires:
     def test_value_error_in_a_verdict_annotated_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     raise ValueError("temperature out of range")
         """
         violations = _check(source)
@@ -43,7 +43,7 @@ class TestRaiseTestFailureFires:
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
                     return self.test("x", self._claim)
-                async def _claim(self, utils):
+                async def _claim(self, ctx, utils):
                     raise RuntimeError("lost the rail")
         """
         assert _lines(source) == [6]
@@ -51,7 +51,7 @@ class TestRaiseTestFailureFires:
     def test_qualified_constructor_and_uncalled_class_both_count(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     raise builtins.KeyError("missing")
                     raise TypeError
         """
@@ -60,7 +60,7 @@ class TestRaiseTestFailureFires:
     def test_nested_helper_inside_a_test_method_is_still_the_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     def inner():
                         raise OSError("io")
                     inner()
@@ -75,7 +75,7 @@ class TestRaiseTestFailureFires:
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
                     return self.test("x", fn=self._claim)
-                async def _claim(self, utils: TestUtils) -> "Verdict":
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> "Verdict":
                     raise ValueError("string-annotated")
         """
         assert _lines(source) == [6]
@@ -85,7 +85,7 @@ class TestRaiseTestFailureStaysQuiet:
     def test_test_failure_is_the_verdict(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     raise TestFailure("temperature out of range", 85, 92)
                     raise TestFailure("wrapped") from err
         """
@@ -96,11 +96,11 @@ class TestRaiseTestFailureStaysQuiet:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, object]:
                     raise ValueError("missing env var")
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     raise RuntimeError("cleanup failed")
                 def build_suite(self) -> TestComponent:
                     return self.test("x", self._claim)
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if True:
                         return PASS
                     raise TestFailure("no")
@@ -110,11 +110,11 @@ class TestRaiseTestFailureStaysQuiet:
     def test_survey_hook_and_bare_reraise_and_name_raise_are_ignored(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _snapshot(self, utils: TestUtils) -> object:
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
                     raise ValueError("survey")
                     raise
                     raise err
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if True:
                         return PASS
                     raise TestFailure("no")
@@ -124,7 +124,7 @@ class TestRaiseTestFailureStaysQuiet:
     def test_non_hilt_classes_are_ignored(self) -> None:
         source = """
             class Plain:
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     raise ValueError("unrelated")
         """
         assert _lines(source) == []
@@ -137,7 +137,7 @@ class TestRaiseTestFailureStaysQuiet:
                         return self.test("x", self._claim)
                 def build_suite(*args) -> TestComponent:
                     return args[0].test("x")
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     raise (lambda: ValueError("x"))()
                     if True:
                         return PASS

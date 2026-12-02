@@ -28,10 +28,10 @@ class TestMeasurementNameUniqueFires:
     def test_same_literal_name_twice_in_a_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     utils.measure("rail_v", 3.31, unit="V")
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no")
         """
@@ -43,7 +43,7 @@ class TestMeasurementNameUniqueFires:
     def test_both_spellings_share_one_namespace(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     measure("rail_v", 3.31)
                     return PASS
@@ -53,7 +53,7 @@ class TestMeasurementNameUniqueFires:
     def test_name_keyword_is_the_same_name(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     utils.measure(value=3.31, name="rail_v")
                     return PASS
@@ -63,7 +63,7 @@ class TestMeasurementNameUniqueFires:
     def test_every_repeat_is_reported(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     utils.measure("rail_v", 3.31)
                     utils.measure("rail_v", 3.32)
@@ -84,7 +84,7 @@ class TestMeasurementNameUniqueFires:
     def test_a_closure_records_on_the_same_node(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     def again() -> None:
                         utils.measure("rail_v", 3.31)
                     utils.measure("rail_v", 3.3)
@@ -108,7 +108,7 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_distinct_names(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     utils.measure("rail_a", 0.2)
                     return PASS
@@ -118,10 +118,10 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_the_same_name_in_two_methods_is_two_nodes(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail_a(self, utils: TestUtils) -> Verdict:
+                async def _rail_a(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     return PASS
-                async def _rail_b(self, utils: TestUtils) -> Verdict:
+                async def _rail_b(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure("rail_v", 3.3)
                     return PASS
         """
@@ -130,7 +130,7 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_computed_names_are_not_compared(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     utils.measure(f"rail_{n}", 3.3)
                     utils.measure(f"rail_{n}", 3.31)
                     utils.measure(NAME, 1.0)
@@ -142,7 +142,7 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_one_call_in_a_loop_is_one_call(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     for _ in range(3):
                         utils.measure("rail_v", 3.3)
                     return PASS
@@ -152,7 +152,7 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_classes_that_are_not_test_components(self) -> None:
         source = """
             class Plain:
-                def record(self, utils: TestUtils) -> None:
+                def record(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     utils.measure("rail_v", 3.3)
                     utils.measure("rail_v", 3.31)
         """
@@ -161,7 +161,7 @@ class TestMeasurementNameUniqueStaysQuiet:
     def test_other_methods_named_measure_need_a_string_name(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     ruler.measure()
                     ruler.measure()
                     return PASS

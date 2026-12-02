@@ -97,7 +97,7 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import PASS
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """
         )
@@ -143,13 +143,13 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 try:
-                    if utils.ctx["exit_code"] != 0:
+                    if ctx["exit_code"] != 0:
                         raise TestFailure("non-zero exit")
                     return PASS
                 except RuntimeError:
-                    if utils.ctx["stderr"]:
+                    if ctx["stderr"]:
                         raise TestFailure("stderr")
                     return PASS
             """
@@ -162,24 +162,24 @@ class TestGatedPassRefusalAndParents:
         rewritten = diagnostics[0]
         result = adapter.code_actions(_SUITE, text, rewritten.range)[0].apply(text)
 
-        assert "if utils.ctx['exit_code'] == 0: return PASS" in result
+        assert "if ctx['exit_code'] == 0: return PASS" in result
 
     def test_return_inside_for_while_with(self) -> None:
         text = dedent(
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 for _ in [1]:
-                    if utils.ctx["exit_code"] != 0:
+                    if ctx["exit_code"] != 0:
                         raise TestFailure("non-zero exit")
                     return PASS
                 while False:
-                    if utils.ctx["stderr"]:
+                    if ctx["stderr"]:
                         raise TestFailure("stderr")
                     return PASS
                 with utils:
-                    if not utils.ctx["ready"]:
+                    if not ctx["ready"]:
                         raise TestFailure("not ready")
                     return PASS
             """
@@ -191,7 +191,7 @@ class TestGatedPassRefusalAndParents:
         assert len(diagnostics) == 3
         result = adapter.code_actions(_SUITE, text, diagnostics[0].range)[0].apply(text)
 
-        assert "if utils.ctx['exit_code'] == 0: return PASS" in result
+        assert "if ctx['exit_code'] == 0: return PASS" in result
 
     def test_smart_fix_adds_the_testfailure_import(self) -> None:
         text = dedent(
@@ -199,8 +199,8 @@ class TestGatedPassRefusalAndParents:
             from typing import Any
             from hilt import PASS
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("non-zero exit")
                 return PASS
             """
@@ -214,7 +214,7 @@ class TestGatedPassRefusalAndParents:
         assert "from hilt import PASS, TestFailure" in result
 
     def test_fallback_inserts_import_when_none_exists(self) -> None:
-        text = "async def claim(utils):\n    return PASS\n"
+        text = "async def claim(ctx, utils):\n    return PASS\n"
         adapter = HiltLsp()
         diagnostic = adapter.diagnostics(_SUITE, text)[0]
         result = adapter.code_actions(_SUITE, text, diagnostic.range)[0].apply(text)
@@ -226,7 +226,7 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import *
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """
         )
@@ -238,8 +238,8 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("non-zero exit")
                 else:
                     leftover = 1
@@ -259,8 +259,8 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     leftover = 1
                     raise TestFailure("non-zero exit")
                 return PASS
@@ -279,8 +279,8 @@ class TestGatedPassRefusalAndParents:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if 0 < utils.ctx["n"] < 10:
+            async def claim(ctx, utils):
+                if 0 < ctx["n"] < 10:
                     raise TestFailure("in range")
                 return PASS
             """
@@ -291,7 +291,7 @@ class TestGatedPassRefusalAndParents:
         )
         result = adapter.code_actions(_SUITE, text, diagnostic.range)[0].apply(text)
 
-        assert "if not (0 < utils.ctx['n'] < 10): return PASS" in result
+        assert "if not (0 < ctx['n'] < 10): return PASS" in result
 
 
 class TestMethodReferenceRefusal:
@@ -329,7 +329,7 @@ class TestMethodReferenceRefusal:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(u, extra=1))
+                    return self.test("x", lambda c, u: self._run(c, u, extra=1))
             """
         )
         adapter = HiltLsp()
@@ -346,7 +346,7 @@ class TestMethodReferenceRefusal:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: table[0](u))
+                    return self.test("x", lambda c, u: table[0](c, u))
             """
         )
         adapter = HiltLsp()
@@ -363,7 +363,7 @@ class TestMethodReferenceRefusal:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: u)
+                    return self.test("x", lambda c, u: u)
             """
         )
         adapter = HiltLsp()
@@ -380,7 +380,7 @@ class TestMethodReferenceRefusal:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(v))
+                    return self.test("x", lambda c, u: self._run(c, v))
             """
         )
         adapter = HiltLsp()

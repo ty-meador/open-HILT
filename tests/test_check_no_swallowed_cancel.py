@@ -29,7 +29,7 @@ class TestNoSwallowedCancelFire:
     def test_bare_except_around_an_await_names_the_fix(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         result = await utils.exec("true")
                     except:
@@ -47,19 +47,19 @@ class TestNoSwallowedCancelFire:
     def test_base_exception_and_both_cancelled_error_spellings_are_caught(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _a(self, utils: TestUtils) -> Verdict:
+                async def _a(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         await utils.exec("true")
                     except BaseException:
                         pass
                     return PASS
-                async def _b(self, utils: TestUtils) -> Verdict:
+                async def _b(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         await utils.exec("true")
                     except asyncio.CancelledError:
                         pass
                     return PASS
-                async def _c(self, utils: TestUtils) -> Verdict:
+                async def _c(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         await utils.exec("true")
                     except (TestFailure, CancelledError):
@@ -71,7 +71,7 @@ class TestNoSwallowedCancelFire:
     def test_contextlib_suppress_of_cancellation_is_caught(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     with contextlib.suppress(asyncio.CancelledError):
                         await utils.exec("poweroff")
                     with suppress(BaseException):
@@ -84,7 +84,7 @@ class TestNoSwallowedCancelStaySilent:
     def test_catching_exception_lets_cancellation_through(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         result = await utils.exec("true")
                     except Exception as error:
@@ -98,7 +98,7 @@ class TestNoSwallowedCancelStaySilent:
     def test_a_handler_that_reraises_after_cleanup_is_fine(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
                         await utils.exec("start")
                     except asyncio.CancelledError:
@@ -111,9 +111,9 @@ class TestNoSwallowedCancelStaySilent:
     def test_a_try_with_no_await_cannot_be_cancelled_there(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
-                        value = float(utils.ctx["reading"])
+                        value = float(ctx["reading"])
                     except BaseException:
                         value = 0.0
                     if value > 0:

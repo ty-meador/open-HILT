@@ -28,9 +28,9 @@ class TestLoggerNotPrintFire:
     def test_print_in_a_test_method_names_the_logger(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     print("checking")
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no", "yes", "no")
         """
@@ -48,7 +48,7 @@ class TestLoggerNotPrintFire:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     print("configuring")
                     return {}
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     print("done", file=sys.stderr)
         """
         assert _lines(source) == [5, 7, 10]
@@ -58,9 +58,9 @@ class TestLoggerNotPrintStaySilent:
     def test_the_scoped_logger_is_the_idiom(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
-                    utils.logger.info("checking %s", utils.ctx["target"])
-                    if utils.ctx["ok"]:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    utils.logger.info("checking %s", ctx["target"])
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no", "yes", "no")
         """
@@ -83,9 +83,9 @@ class TestLoggerNotPrintStaySilent:
     def test_a_method_named_print_on_another_object_is_not_the_builtin(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     report.print()
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no", "yes", "no")
         """

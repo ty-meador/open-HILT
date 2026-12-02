@@ -28,7 +28,7 @@ class TestGatedPassFires:
     def test_bare_return_at_the_bottom_of_a_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
         """
         violations = _check(source)
@@ -38,10 +38,10 @@ class TestGatedPassFires:
 
     def test_bare_return_after_a_guard_raise_above(self) -> None:
         source = """
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("bad exit")
-                if utils.ctx["stderr"]:
+                if ctx["stderr"]:
                     raise TestFailure("stderr")
                 return PASS
         """
@@ -49,7 +49,7 @@ class TestGatedPassFires:
 
     def test_bare_return_after_an_awaited_wait_for(self) -> None:
         source = """
-            async def claim(utils):
+            async def claim(ctx, utils):
                 await utils.wait_for(lambda: True, looking_for="ready")
                 return PASS
         """
@@ -57,14 +57,14 @@ class TestGatedPassFires:
 
     def test_qualified_sentinel_counts(self) -> None:
         source = """
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return hilt.PASS
         """
         assert _lines(source) == [3]
 
     def test_multiple_bare_returns_in_one_function_are_reported_separately(self) -> None:
         source = """
-            async def claim(utils):
+            async def claim(ctx, utils):
                 for attempt in range(3):
                     return PASS
                 while True:
@@ -78,10 +78,10 @@ class TestGatedPassFires:
 
     def test_nested_functions_are_separate_scopes(self) -> None:
         source = """
-            async def outer(utils):
+            async def outer(ctx, utils):
                 async def inner():
                     return PASS
-                if utils.ctx["ok"]:
+                if ctx["ok"]:
                     return PASS
                 raise TestFailure("no")
         """
@@ -89,8 +89,8 @@ class TestGatedPassFires:
 
     def test_gated_outer_does_not_launder_a_bare_inner_return(self) -> None:
         source = """
-            async def outer(utils):
-                if utils.ctx["ok"]:
+            async def outer(ctx, utils):
+                if ctx["ok"]:
                     def inner():
                         return PASS
                     return PASS
@@ -102,16 +102,16 @@ class TestGatedPassFires:
 class TestGatedPassStaysQuiet:
     def test_single_line_if_body(self) -> None:
         source = """
-            async def claim(utils):
-                if utils.ctx["ok"]: return PASS
+            async def claim(ctx, utils):
+                if ctx["ok"]: return PASS
                 raise TestFailure("no")
         """
         assert _lines(source) == []
 
     def test_if_block(self) -> None:
         source = """
-            async def claim(utils):
-                if utils.ctx["exit_code"] == 0 and not utils.ctx["stderr"]:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] == 0 and not ctx["stderr"]:
                     utils.logger.info("clean")
                     return PASS
                 raise TestFailure("unknown failure mode")
@@ -120,12 +120,12 @@ class TestGatedPassStaysQuiet:
 
     def test_nested_if_and_else_and_elif_branches(self) -> None:
         source = """
-            async def claim(utils):
-                if utils.ctx["a"]:
-                    if utils.ctx["b"]:
+            async def claim(ctx, utils):
+                if ctx["a"]:
+                    if ctx["b"]:
                         return PASS
                     raise TestFailure("b")
-                elif utils.ctx["c"]:
+                elif ctx["c"]:
                     return PASS
                 else:
                     return PASS
@@ -134,8 +134,8 @@ class TestGatedPassStaysQuiet:
 
     def test_match_arm(self) -> None:
         source = """
-            async def claim(utils):
-                match utils.ctx["state"]:
+            async def claim(ctx, utils):
+                match ctx["state"]:
                     case "ready":
                         return PASS
                     case other:
@@ -145,8 +145,8 @@ class TestGatedPassStaysQuiet:
 
     def test_gate_inside_a_loop_counts(self) -> None:
         source = """
-            async def claim(utils):
-                for reading in utils.ctx["readings"]:
+            async def claim(ctx, utils):
+                for reading in ctx["readings"]:
                     if reading > 0:
                         return PASS
                 raise TestFailure("no positive reading")

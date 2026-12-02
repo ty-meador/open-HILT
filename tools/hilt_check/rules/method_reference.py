@@ -2,7 +2,7 @@
 
 ``self.test(name, self._claim)`` is the idiom. A lambda or a nested def in that
 second argument is a wrapper the framework already makes unnecessary: method
-references passed to ``test`` are auto-bound, so ``lambda utils: self._claim(utils)``
+references passed to ``test`` are auto-bound, so ``lambda ctx, utils: self._claim(ctx, utils)``
 is the same call with more surface area and a worse traceback.
 
 Flagged: a ``lambda`` or a name that refers to a nested def, passed as the test

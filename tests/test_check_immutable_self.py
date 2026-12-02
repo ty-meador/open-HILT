@@ -41,7 +41,7 @@ class TestImmutableSelfFires:
     def test_assignment_inside_a_test_method_and_a_private_helper(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     self._count = 1
                     if self._count == 1:
                         return PASS
@@ -54,7 +54,7 @@ class TestImmutableSelfFires:
     def test_augmented_and_annotated_assignment(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     self._count += 1
                     self._label: str = "x"
                     return PASS
@@ -64,7 +64,7 @@ class TestImmutableSelfFires:
     def test_delete(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     del self._handle
         """
         assert _lines(source) == [4]
@@ -72,8 +72,8 @@ class TestImmutableSelfFires:
     def test_tuple_loop_and_context_targets(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    self._a, (self._b, *rest) = utils.ctx["pair"], [1, 2]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    self._a, (self._b, *rest) = ctx["pair"], [1, 2]
                     for self._i in range(3):
                         pass
                     async with utils.exec("x") as self._result:
@@ -96,7 +96,7 @@ class TestImmutableSelfFires:
     def test_receiver_is_the_first_parameter_whatever_its_name(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(this, utils: TestUtils) -> Verdict:
+                async def _claim(this, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     this._x = 1
                     self._y = 2
                     return PASS
@@ -130,12 +130,12 @@ class TestImmutableSelfStaysQuiet:
     def test_nested_object_mutation_and_subscripts(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     self._children.append(1)
                     self._config.host = "x"
                     self._table["k"] = 1
-                    utils.ctx["ip"] = "10.0.0.1"
-                    utils.ctx.update(ip="10.0.0.2")
+                    ctx["ip"] = "10.0.0.1"
+                    ctx.update(ip="10.0.0.2")
                     return PASS
         """
         assert _lines(source) == []
@@ -143,7 +143,7 @@ class TestImmutableSelfStaysQuiet:
     def test_framework_bypass_is_not_a_lint_finding(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     object.__setattr__(self, "_x", 1)
                     return PASS
         """
@@ -163,7 +163,7 @@ class TestImmutableSelfStaysQuiet:
     def test_locals_and_static_methods(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     result = 1
                     result += 1
                     return PASS

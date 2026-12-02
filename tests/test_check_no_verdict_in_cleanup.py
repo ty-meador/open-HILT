@@ -29,7 +29,7 @@ class TestNoVerdictInCleanupFires:
     def test_return_pass(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     return PASS
         """
         violations = _check(source)
@@ -40,7 +40,7 @@ class TestNoVerdictInCleanupFires:
     def test_qualified_sentinel_counts(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     return hilt.PASS
         """
         assert _lines(source) == [4]
@@ -48,7 +48,7 @@ class TestNoVerdictInCleanupFires:
     def test_raise_test_failure(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     raise TestFailure("dangling state")
         """
         violations = _check(source)
@@ -59,7 +59,7 @@ class TestNoVerdictInCleanupFires:
     def test_qualified_test_failure_still_fires(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     raise hilt.TestFailure("dangling")
         """
         assert _lines(source) == [4]
@@ -67,7 +67,7 @@ class TestNoVerdictInCleanupFires:
     def test_nested_helper_inside_cleanup_is_still_cleanup(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     def inner():
                         return PASS
                     inner()
@@ -79,11 +79,11 @@ class TestNoVerdictInCleanupStaysQuiet:
     def test_return_pass_in_a_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if True:
                         return PASS
                     raise TestFailure("no")
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     utils.logger.info("restored")
         """
         assert _lines(source) == []
@@ -91,7 +91,7 @@ class TestNoVerdictInCleanupStaysQuiet:
     def test_plain_exception_in_cleanup_is_not_this_rule(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     raise RuntimeError("io error")
                     raise
                     raise err
@@ -104,9 +104,9 @@ class TestNoVerdictInCleanupStaysQuiet:
         # the two rules must agree on it, so each self-test pins its own half.
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     try:
-                        await utils.ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
+                        await ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
                     except DeviceApiOperationFailure as error:
                         utils.logger.warning("deny-list entry left behind: %s", error)
         """

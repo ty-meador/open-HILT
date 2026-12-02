@@ -54,7 +54,7 @@ class TestDiagnosticsCoverTheCatalogue:
         assert diagnostics == ()
 
     def test_diagnostic_shape_is_lsp(self) -> None:
-        source = "async def claim(utils):\n    return PASS\n"
+        source = "async def claim(ctx, utils):\n    return PASS\n"
         diagnostic = HiltLsp().diagnostics(Path("suite.py"), source)[0]
         payload = diagnostic.to_lsp()
 

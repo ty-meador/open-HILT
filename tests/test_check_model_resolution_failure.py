@@ -43,9 +43,9 @@ class TestModelResolutionFailureFire:
     def test_reacquire_and_request_are_covered(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _after_reboot(self, utils: TestUtils) -> Verdict:
-                    ip = await utils.ctx["arp"].reacquire(utils)
-                    response = await utils.ctx["api"].request(DeviceRequest(method="GET", path="/"))
+                async def _after_reboot(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    ip = await ctx["arp"].reacquire(utils)
+                    response = await ctx["api"].request(DeviceRequest(method="GET", path="/"))
                     if ip and response.status == 200:
                         return PASS
                     raise TestFailure("no", "200", str(response.status))
@@ -84,8 +84,8 @@ class TestModelResolutionFailureFire:
     def test_an_unguarded_request_in_cleanup_asks_for_a_log_not_a_verdict(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
-                    await utils.ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
+                    await ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
         """
         violations = _check(source)
 
@@ -99,13 +99,13 @@ class TestModelResolutionFailureFire:
         # Lifecycle Contract forbids. Either way the teardown after the call is skipped.
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     try:
-                        await utils.ctx["api"].request(request)
+                        await ctx["api"].request(request)
                     except DeviceApiOperationFailure as error:
                         raise TestFailure("left behind", "200", repr(error)) from error
                     try:
-                        await utils.ctx["arp"].reacquire(utils)
+                        await ctx["arp"].reacquire(utils)
                     except ArpResolutionFailure:
                         utils.logger.warning("gone")
                         raise
@@ -134,9 +134,9 @@ class TestModelResolutionFailureStaySilent:
     def test_the_raise_may_sit_anywhere_in_the_handler(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _whoami(self, utils: TestUtils) -> Verdict:
+                async def _whoami(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     try:
-                        response = await utils.ctx["api"].request(request)
+                        response = await ctx["api"].request(request)
                     except DeviceApiOperationFailure as error:
                         utils.logger.warning("transfer failed: %s", error)
                         if error.retryable:
@@ -153,14 +153,14 @@ class TestModelResolutionFailureStaySilent:
         # hilt/no-verdict-in-cleanup forbids, and no cleanup could satisfy both.
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     try:
-                        await utils.ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
+                        await ctx["api"].request(DeviceRequest(method="DELETE", path="/"))
                     except DeviceApiOperationFailure as error:
                         utils.logger.warning("deny-list entry left behind: %s", error)
                     async def settle() -> None:
                         try:
-                            await utils.ctx["arp"].reacquire(utils)
+                            await ctx["arp"].reacquire(utils)
                         except ArpResolutionFailure:
                             utils.logger.warning("device did not come back")
                     await settle()
@@ -173,9 +173,9 @@ class TestModelResolutionFailureStaySilent:
     def test_a_nested_helper_inside_cleanup_is_held_to_the_cleanup_guard(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     async def settle() -> None:
-                        await utils.ctx["arp"].reacquire(utils)
+                        await ctx["arp"].reacquire(utils)
                     await settle()
         """
         violations = _check(source)

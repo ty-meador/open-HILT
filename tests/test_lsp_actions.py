@@ -27,8 +27,8 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("non-zero exit")
                 return PASS
             """,
@@ -41,7 +41,7 @@ class TestGatedPassWrapsTheReturn:
             item for item in HiltLsp().diagnostics(_SUITE, result) if item.code == "hilt/gated-pass"
         ]
         assert leftover == []
-        assert "if utils.ctx['exit_code'] == 0: return PASS" in result
+        assert "if ctx['exit_code'] == 0: return PASS" in result
         assert 'raise TestFailure("non-zero exit")' in result
         assert "unknown failure mode" in result
 
@@ -50,10 +50,10 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("a")
-                if utils.ctx["stderr"]:
+                if ctx["stderr"]:
                     raise TestFailure("b")
                 return PASS
             """,
@@ -61,59 +61,59 @@ class TestGatedPassWrapsTheReturn:
         )
 
         result = action.apply(source)
-        assert "if utils.ctx['exit_code'] == 0 and not utils.ctx['stderr']: return PASS" in result
+        assert "if ctx['exit_code'] == 0 and not ctx['stderr']: return PASS" in result
 
     def test_cancels_a_not_guard(self) -> None:
         source, action = _action(
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if not utils.ctx["ready"]:
+            async def claim(ctx, utils):
+                if not ctx["ready"]:
                     raise TestFailure("not ready")
                 return PASS
             """,
             "hilt/gated-pass",
         )
 
-        assert "if utils.ctx['ready']: return PASS" in action.apply(source)
+        assert "if ctx['ready']: return PASS" in action.apply(source)
 
     def test_flips_a_relational_operator(self) -> None:
         source, action = _action(
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["temperature"] < 0:
+            async def claim(ctx, utils):
+                if ctx["temperature"] < 0:
                     raise TestFailure("too cold")
                 return PASS
             """,
             "hilt/gated-pass",
         )
 
-        assert "if utils.ctx['temperature'] >= 0: return PASS" in action.apply(source)
+        assert "if ctx['temperature'] >= 0: return PASS" in action.apply(source)
 
     def test_wraps_or_in_not_parens(self) -> None:
         source, action = _action(
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["a"] or utils.ctx["b"]:
+            async def claim(ctx, utils):
+                if ctx["a"] or ctx["b"]:
                     raise TestFailure("either")
                 return PASS
             """,
             "hilt/gated-pass",
         )
 
-        assert "if not (utils.ctx['a'] or utils.ctx['b']): return PASS" in action.apply(source)
+        assert "if not (ctx['a'] or ctx['b']): return PASS" in action.apply(source)
 
     def test_fallback_wraps_a_bare_return_when_there_are_no_guards(self) -> None:
         source, action = _action(
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 await utils.wait_for(lambda: True, looking_for="ready")
                 return PASS
             """,
@@ -132,7 +132,7 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """,
             "hilt/gated-pass",
@@ -146,7 +146,7 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """,
             "hilt/gated-pass",
@@ -166,8 +166,8 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if not utils.ctx["ready"]:
+            async def claim(ctx, utils):
+                if not ctx["ready"]:
                     raise TestFailure("not ready", "ready", "not ready")
                 result = utils.exec("status")
                 if result.exit_code != 0:
@@ -189,8 +189,8 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if (code := utils.ctx["exit_code"]) != 0:
+            async def claim(ctx, utils):
+                if (code := ctx["exit_code"]) != 0:
                     raise TestFailure("non-zero exit")
                 if code > 10:
                     raise TestFailure("too high")
@@ -209,7 +209,7 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 if utils.exec("reset").exit_code != 0:
                     raise TestFailure("reset failed", "0", "nonzero")
                 return PASS
@@ -227,8 +227,8 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                for line in utils.ctx["lines"]:
+            async def claim(ctx, utils):
+                for line in ctx["lines"]:
                     if "ERROR" in line:
                         raise TestFailure("error line", "no ERROR", line)
                 else:
@@ -254,9 +254,9 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 try:
-                    if utils.ctx["exit_code"] != 0:
+                    if ctx["exit_code"] != 0:
                         raise TestFailure("non-zero exit", "0", "nonzero")
                 finally:
                     return PASS
@@ -279,13 +279,13 @@ class TestGatedPassWrapsTheReturn:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 try:
-                    utils.ctx["probe"]()
+                    ctx["probe"]()
                 except OSError:
                     raise TestFailure("probe failed", "reachable", "unreachable")
                 else:
-                    if utils.ctx["exit_code"] != 0:
+                    if ctx["exit_code"] != 0:
                         raise TestFailure("non-zero exit", "0", "nonzero")
                     return PASS
             """,
@@ -297,8 +297,8 @@ class TestGatedPassWrapsTheReturn:
         ]
 
         assert "Derive pass predicate" in action.title
-        assert result.index("else:") < result.index("if utils.ctx['exit_code'] == 0: return PASS")
-        assert result.count('utils.ctx["probe"]()') == 1
+        assert result.index("else:") < result.index("if ctx['exit_code'] == 0: return PASS")
+        assert result.count('ctx["probe"]()') == 1
         assert "unknown failure mode" in result
         assert leftover == []
 
@@ -323,7 +323,7 @@ class TestMethodReferenceLiftsTheLambda:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(u))
+                    return self.test("x", lambda c, u: self._run(c, u))
             """,
             "hilt/method-reference",
         )
@@ -335,7 +335,7 @@ class TestMethodReferenceLiftsTheLambda:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", fn=lambda u: self._run(u))
+                    return self.test("x", fn=lambda c, u: self._run(c, u))
             """,
             "hilt/method-reference",
         )
@@ -347,7 +347,7 @@ class TestMethodReferenceLiftsTheLambda:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(u, 42))
+                    return self.test("x", lambda c, u: self._run(c, u, 42))
             """
         )
         adapter = HiltLsp()
@@ -366,7 +366,7 @@ class TestMethodReferenceLiftsTheLambda:
             """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    async def _inner(utils: TestUtils) -> Verdict:
+                    async def _inner(ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                         if True:
                             return PASS
                         raise TestFailure("no")
@@ -391,7 +391,7 @@ class TestActionsStayOnTheSelection:
             """
             from hilt import PASS
 
-            async def claim(utils):
+            async def claim(ctx, utils):
                 return PASS
             """
         )
@@ -406,8 +406,8 @@ class TestActionsAreNotPreferred:
             """
             from hilt import PASS, TestFailure
 
-            async def claim(utils):
-                if utils.ctx["exit_code"] != 0:
+            async def claim(ctx, utils):
+                if ctx["exit_code"] != 0:
                     raise TestFailure("non-zero exit")
                 return PASS
             """,

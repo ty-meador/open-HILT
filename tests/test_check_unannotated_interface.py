@@ -72,7 +72,7 @@ class TestUnannotatedInterfaceFire:
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
                     return self.test("probe", self._probe)
-                async def _probe(self, utils: TestUtils):
+                async def _probe(self, ctx: dict[str, Any], utils: TestUtils):
                     return PASS
         """
         violations = _check(source)
@@ -85,7 +85,7 @@ class TestUnannotatedInterfaceFire:
             class Suite(TestComponent):
                 def build_suite(this) -> TestComponent:
                     return this.test(name="probe", fn=this._probe)
-                async def _probe(this, utils: TestUtils) -> object:
+                async def _probe(this, ctx: dict[str, Any], utils: TestUtils) -> object:
                     return PASS
         """
         assert _lines(source) == [5]
@@ -112,8 +112,8 @@ class TestUnannotatedInterfaceStayQuiet:
                     return {"ready": await ready(1)}
                 def build_suite(self) -> TestComponent:
                     return self.test("probe", self._probe)
-                async def _probe(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["ready"]:
+                async def _probe(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["ready"]:
                         return PASS
                     raise TestFailure("not ready")
         """
@@ -132,7 +132,7 @@ class TestUnannotatedInterfaceStayQuiet:
                         return value
                 def build_suite(self) -> TestComponent:
                     return self.test("probe", self._probe)
-                async def _probe(self, utils: TestUtils) -> Verdict:
+                async def _probe(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
         """
         assert _lines(source) == []
@@ -146,11 +146,11 @@ class TestUnannotatedInterfaceStayQuiet:
                         self.test("qualified", self._qualified),
                         self.test("forward", self._forward),
                     ])
-                async def _bare(self, utils: TestUtils) -> Verdict:
+                async def _bare(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS
-                async def _qualified(self, utils: TestUtils) -> hilt.Verdict:
+                async def _qualified(self, ctx: dict[str, Any], utils: TestUtils) -> hilt.Verdict:
                     return PASS
-                async def _forward(self, utils: TestUtils) -> "Verdict":
+                async def _forward(self, ctx: dict[str, Any], utils: TestUtils) -> "Verdict":
                     return PASS
         """
         assert _lines(source) == []
