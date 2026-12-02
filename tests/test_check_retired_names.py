@@ -181,6 +181,28 @@ class TestRetiredCtxAttributeFires:
         """
         assert _lines(source) == [9, 11, 13, 15]
 
+    def test_a_staticmethod_takes_utils_in_its_second_parameter(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    return self.test("x", self._claim)
+                @staticmethod
+                async def _claim(ctx: dict[str, Any], services: object) -> Verdict:
+                    return services.ctx["reading_c"]
+        """
+        assert _lines(source) == [7]
+
+    def test_a_classmethod_keeps_cls_and_takes_utils_after_ctx(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    return self.test("x", self._claim)
+                @classmethod
+                async def _claim(cls, ctx: dict[str, Any], services: object) -> Verdict:
+                    return services.ctx["reading_c"]
+        """
+        assert _lines(source) == [7]
+
     def test_setup_is_told_it_has_no_ctx_to_read(self) -> None:
         source = """
             class Suite(TestComponent):

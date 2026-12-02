@@ -9,7 +9,8 @@ captured in ``configure()``. A placeholder seeded so a key exists fabricates evi
 
 Ctx is the argument the runtime passes first, ``fn(ctx, utils)``, so the rule follows
 the parameter in that position whatever the author named it (see
-``hilt_check.calling_convention``).
+``hilt_check.calling_convention``). A staticmethod has no receiver, so that parameter
+is its first. A classmethod keeps ``cls``, and ctx is the next parameter.
 
 Flagged, as a read: a subscript **read** ``ctx["k"]`` with a string-literal key — on the
 ctx parameter or on a local alias such as ``device = cast(_Ctx, ctx)`` — inside

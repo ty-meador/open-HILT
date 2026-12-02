@@ -7,6 +7,12 @@ A rule that found ``ctx`` or ``utils`` by its conventional name would go silent 
 suite that renames a parameter, so the queries here read a signature the way the
 runtime binds it. Every rule that needs either argument asks here, so the convention
 is stated once.
+
+An instance method binds ``self`` before that call. A ``classmethod`` registered by
+reference (``self.method`` or ``Class.method``) is the same kind of bound method:
+``cls`` is already bound, and ``fn(ctx, utils)`` lands on the next two parameters.
+A ``staticmethod`` is the raw function, so those two arguments are its first two
+parameters.
 """
 
 from __future__ import annotations
@@ -24,7 +30,8 @@ _HOOK_REGISTRARS = frozenset({"use_survey", "use_audit"})
 _VERDICT = "Verdict"
 _SERVICES_TYPE = "TestUtils"
 _SERVICES_NAME = "utils"
-# Positions in a method's own parameter list, where the receiver is slot 0.
+# Slots for a method this class did not register, counted with a receiver at 0.
+# A method the class does register takes its slots from the descriptor instead.
 _SETUP_SERVICES_SLOT = 1
 _CALLBACK_CONTEXT_SLOT = 1
 _CALLBACK_SERVICES_SLOT = 2
@@ -33,8 +40,9 @@ _CALLBACK_SERVICES_SLOT = 2
 def context_aware_methods(module: SuiteModule, klass: ast.ClassDef) -> list[FunctionDef]:
     """The members of ``klass`` the runtime calls with ``(ctx, utils)``, in source order.
 
-    ``cleanup`` and a method registered by reference as a leaf or as a survey/audit hook
-    are called that way whatever their parameters are named. A claim that another class
+    ``cleanup`` and a method registered by reference as the callback of a leaf or a
+    survey/audit hook are called that way whatever their parameters are named. An
+    author argument (``judge=self._below``) is not. A claim that another class
     registers is recognised by what it declares: it returns ``Verdict`` and takes the
     services object where the runtime passes it. A ``Verdict`` helper that takes other
     arguments is not a claim, and its first argument is not ctx.
@@ -61,21 +69,26 @@ def context_parameter(method: FunctionDef) -> str | None:
     """The parameter of a context-aware method that receives ``ctx``.
 
     ``None`` when the method cannot take both framework arguments: registration refuses
-    such a callback, so it never runs and has no ctx to read.
+    such a callback, so it never runs and has no ctx to read. A ``staticmethod`` takes
+    ``ctx`` in its first parameter. An instance method and a ``classmethod`` take it
+    in the parameter after the receiver.
     """
     positional = _positional(method)
-    if len(positional) <= _CALLBACK_SERVICES_SLOT:
+    ctx_slot = _framework_offset(method)
+    if len(positional) <= ctx_slot + 1:
         return None
-    return positional[_CALLBACK_CONTEXT_SLOT].arg
+    return positional[ctx_slot].arg
 
 
 def services_parameters(module: SuiteModule, klass: ast.ClassDef) -> dict[FunctionDef, set[str]]:
     """For each method of ``klass``, the parameters that hold the services object.
 
     Position decides where the runtime makes the call: the second parameter of
-    ``configure`` and the third of a context-aware method, whatever they are named.
-    Anywhere else, and in a method still written to the 1.x shape, the author's own
-    declaration decides: a parameter annotated ``TestUtils`` or named ``utils``.
+    ``configure``, and of a context-aware method the parameter after ``ctx``, whatever
+    they are named. On a ``staticmethod`` that is the second parameter; on an instance
+    method or a ``classmethod`` it is the third. Anywhere else, and in a method still
+    written to the 1.x shape, the author's own declaration decides: a parameter
+    annotated ``TestUtils`` or named ``utils``.
     """
     context_aware = context_aware_methods(module, klass)
     found: dict[FunctionDef, set[str]] = {}
@@ -92,11 +105,51 @@ def services_parameters(module: SuiteModule, klass: ast.ClassDef) -> dict[Functi
 
 
 def _services_slot(method: FunctionDef, context_aware: list[FunctionDef]) -> int | None:
-    """Where the runtime passes ``utils`` to ``method``, counting the receiver; else ``None``."""
+    """Where the runtime passes ``utils`` to ``method``, else ``None``.
+
+    ``configure`` is always an instance method, so its services parameter is slot 1.
+    A context-aware method takes utils in the parameter after ctx, which a
+    ``staticmethod`` counts from the start of the list and every other descriptor
+    counts after its receiver.
+    """
     if method.name == _SETUP:
         return _SETUP_SERVICES_SLOT
     if method in context_aware:
-        return _CALLBACK_SERVICES_SLOT
+        return _framework_offset(method) + 1
+    return None
+
+
+def _framework_offset(method: FunctionDef) -> int:
+    """Index of ``ctx`` in ``method``'s own parameter list.
+
+    A ``staticmethod`` has no receiver. A ``classmethod`` registered by reference is
+    a bound method, so ``cls`` occupies slot 0 the way ``self`` does on an instance
+    method, and the framework call starts at slot 1.
+    """
+    if _descriptor(method) == "staticmethod":
+        return 0
+    return 1
+
+
+def _descriptor(method: FunctionDef) -> str:
+    """``staticmethod``, ``classmethod``, or ``method`` from the decorator list."""
+    found = "method"
+    for decorator in method.decorator_list:
+        name = _decorator_name(decorator)
+        if name == "staticmethod":
+            return "staticmethod"
+        if name == "classmethod":
+            found = "classmethod"
+    return found
+
+
+def _decorator_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Call):
+        return _decorator_name(node.func)
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
     return None
 
 

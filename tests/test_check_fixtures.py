@@ -5,8 +5,8 @@ when the suite shape changed: the other nineteen would still pass. These tests r
 whole catalogue, so a seed that stops firing, or a second finding on a line that should
 carry one, changes a count here.
 
-The last two start from the clean fixture and change one claim, because a seeded
-fixture proves a rule fires on the seed and nothing about the spelling beside it.
+The probes at the bottom start from the clean fixture and change one claim, because a
+seeded fixture proves a rule fires on the seed and nothing about the spelling beside it.
 """
 
 import io
@@ -16,6 +16,7 @@ from pathlib import Path
 
 from hilt_check import RuleRegistry
 from hilt_check.cli import EXIT_CLEAN, EXIT_VIOLATIONS, HiltCheckCommand
+from hilt_check.lsp import HiltLsp
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "hilt_check"
 _CLEAN = _FIXTURES / "clean_suite.py"
@@ -80,3 +81,91 @@ class TestCleanFixture:
 
         assert as_written == (EXIT_VIOLATIONS, ["hilt/ctx-provenance"])
         assert renamed == as_written
+
+    def test_a_static_leaf_reports_a_missing_key_and_a_provided_key_stays_clean(
+        self, tmp_path: Path
+    ) -> None:
+        signature = {
+            _CLEAN_CLAIM: (
+                "@staticmethod\n"
+                "    async def _temperature("
+                'ctx: dict[str, Any], services: "TestUtils") -> Verdict:'
+            )
+        }
+        missing = _clean_suite_with(
+            tmp_path, signature | {_CLEAN_PREDICATE: 'if ctx["missing"] <= self._limit_c:'}
+        )
+        provided_dir = tmp_path / "provided"
+        provided_dir.mkdir()
+        provided = _clean_suite_with(provided_dir, signature)
+
+        _assert_cli_matches_editor(missing, ["hilt/ctx-provenance"])
+        _assert_cli_matches_editor(provided, [])
+
+    def test_a_classmethod_leaf_keeps_cls_and_still_reads_ctx(self, tmp_path: Path) -> None:
+        signature = {
+            _CLEAN_CLAIM: (
+                "@classmethod\n"
+                "    async def _temperature("
+                'cls, ctx: dict[str, Any], services: "TestUtils") -> Verdict:'
+            )
+        }
+        missing = _clean_suite_with(
+            tmp_path, signature | {_CLEAN_PREDICATE: 'if ctx["missing"] <= self._limit_c:'}
+        )
+        provided_dir = tmp_path / "provided"
+        provided_dir.mkdir()
+        provided = _clean_suite_with(provided_dir, signature)
+
+        _assert_cli_matches_editor(missing, ["hilt/ctx-provenance"])
+        _assert_cli_matches_editor(provided, [])
+
+    def test_an_author_argument_is_not_ctx_and_the_claim_beside_it_still_is(
+        self, tmp_path: Path
+    ) -> None:
+        edited = _clean_suite_with(
+            tmp_path,
+            {
+                'self.test("temperature", self._temperature),': (
+                    'self.test("temperature", self._temperature, judge=self._below),'
+                ),
+                _CLEAN_CLAIM: (
+                    "async def _temperature("
+                    "self, ctx: dict[str, Any], utils: TestUtils, *, judge: object) -> Verdict:"
+                ),
+                _CLEAN_PREDICATE: (
+                    'if judge({"observed": ctx["reading_c"]}, self._limit_c) '
+                    'and ctx["missing"] <= self._limit_c:'
+                ),
+                "    async def _limit_declared(": (
+                    "    def _below(self, sample: dict[str, float], limit: float) -> bool:\n"
+                    '        return sample["observed"] <= limit\n'
+                    "\n"
+                    "    async def _limit_declared("
+                ),
+            },
+        )
+
+        violations = _assert_cli_matches_editor(edited, ["hilt/ctx-provenance"])
+
+        assert "missing" in str(violations[0]["message"])
+        assert "observed" not in str(violations[0]["message"])
+
+
+def _assert_cli_matches_editor(path: Path, codes: list[str]) -> list[dict[str, object]]:
+    """The CLI and the editor report ``codes``, at the same character."""
+    out = io.StringIO()
+    status = HiltCheckCommand(stdout=out, stderr=io.StringIO()).run(["--format", "json", str(path)])
+    payload = json.loads(out.getvalue())
+    violations = payload["violations"]
+    diagnostics = HiltLsp().diagnostics(path, path.read_text(encoding="utf-8"))
+
+    assert status == (EXIT_CLEAN if not codes else EXIT_VIOLATIONS)
+    assert [violation["code"] for violation in violations] == codes
+    editor = [(item.code, item.start_line, item.start_character) for item in diagnostics]
+    cli = [
+        (violation["code"], violation["line"] - 1, violation["column"] - 1)
+        for violation in violations
+    ]
+    assert editor == cli
+    return violations
