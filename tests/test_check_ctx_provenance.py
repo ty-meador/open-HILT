@@ -32,8 +32,8 @@ class TestCtxProvenanceFiresOnReads:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"present": 1}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["absent"] > 0:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["absent"] > 0:
                         return PASS
                     raise TestFailure("no", "> 0", "0")
         """
@@ -43,27 +43,31 @@ class TestCtxProvenanceFiresOnReads:
         assert '"absent" is read here but configure() does not provide it' in violations[0].message
         assert "read it with .get() if it is optional" in violations[0].message
 
-    def test_explicit_context_and_legacy_parameterized_claim_point_at_the_missing_key(self) -> None:
+    def test_ctx_is_the_first_framework_parameter_whatever_the_signature_calls_it(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _explicit(self, data, services: TestUtils[RailCtx]) -> Verdict:
+                async def _renamed(self, data, services: TestUtils[RailCtx]) -> Verdict:
                     return data["missing"]
-                async def _legacy(self, services: TestUtils, rail: str) -> Verdict:
-                    return services.ctx["missing"]
+                async def _quoted(self, data: "RailCtx", services: "TestUtils") -> Verdict:
+                    return data["missing"]
+                async def _bare(self, data, services) -> Verdict:
+                    return data["missing"]
+                async def _parameterized(self, data, services, rail: str) -> Verdict:
+                    return data["missing"]
         """
-        assert [(v.line, v.column) for v in _check(source)] == [(4, 16), (6, 16)]
+        assert [(v.line, v.column) for v in _check(source)] == [(4, 16), (6, 16), (8, 16), (10, 16)]
 
     def test_class_without_configure_provides_nothing(self) -> None:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
                     return self.test("x", self._claim)
-                async def _claim(self, utils):
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx, utils):
+                    return ctx["ip"]
         """
         assert _lines(source) == [6]
 
-    def test_cleanup_and_hooks_and_configure_are_readers(self) -> None:
+    def test_cleanup_and_hooks_are_readers(self) -> None:
         source = """
             class Suite(TestComponent):
                 def __init__(self, *, name: str) -> None:
@@ -71,32 +75,31 @@ class TestCtxProvenanceFiresOnReads:
                     self.use_survey(self._snapshot)
                     self.use_audit(1.0, fn=self._watch)
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
-                    rail = utils.ctx["rail"]
-                    return {"rail": rail}
-                async def cleanup(self, utils: TestUtils) -> None:
-                    utils.ctx["shell"].close()
-                async def _snapshot(self, utils: TestUtils) -> object:
-                    return utils.ctx["temperature_c"]
-                async def _watch(self, utils: TestUtils) -> None:
-                    utils.ctx["attempts"]
+                    return {"rail": "on"}
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
+                    ctx["shell"].close()
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
+                    return ctx["temperature_c"]
+                async def _watch(self, ctx: dict[str, Any], utils: TestUtils) -> None:
+                    ctx["attempts"]
         """
-        assert _lines(source) == [8, 11, 13, 15]
+        assert _lines(source) == [10, 12, 14]
 
     def test_alias_through_cast_is_still_ctx(self) -> None:
         source = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"rail": "on"}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    ctx = cast("_Device", utils.ctx)
-                    plain = utils.ctx
-                    if ctx["rail"] == "on" and plain["missing"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    device = cast("_Device", ctx)
+                    plain = ctx
+                    if device["rail"] == "on" and plain["missing"]:
                         return PASS
                     raise TestFailure("no", "on", "off")
         """
         violations = _check(source)
 
-        assert [(v.line, v.column) for v in violations] == [(8, 36)]
+        assert [(v.line, v.column) for v in violations] == [(8, 39)]
         assert '"missing"' in violations[0].message
 
     def test_inherited_configure_from_a_same_module_base(self) -> None:
@@ -105,8 +108,8 @@ class TestCtxProvenanceFiresOnReads:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"serial": "SN-1"}
             class Suite(Base):
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["serial"] and utils.ctx["firmware"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["serial"] and ctx["firmware"]:
                         return PASS
                     raise TestFailure("no", "fw", "none")
         """
@@ -120,10 +123,10 @@ class TestCtxProvenanceFiresOnReads:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict[_Shape]:
-                    return utils.ctx["ip"]
-                async def _other(self, utils: TestUtils) -> "hilt.Verdict[_Shape]":
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict[_Shape]:
+                    return ctx["ip"]
+                async def _other(self, ctx: _Ctx, utils: TestUtils) -> "hilt.Verdict[_Shape]":
+                    return ctx["ip"]
         """
         assert _lines(source) == [6, 8]
 
@@ -134,22 +137,23 @@ class TestCtxProvenanceFiresOnWrites:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"n": 0, "m": 0}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    utils.ctx["reading"] = 1.0
-                    utils.ctx["n"] = utils.ctx["n"] + 1
-                    utils.ctx["m"] += 1
-                    utils.ctx.update(attempts=1)
-                    utils.ctx.setdefault("samples", [])
-                    utils.ctx.pop("n")
-                    utils.ctx.popitem()
-                    utils.ctx.clear()
-                    utils.ctx |= {"o": 1}
-                    utils.ctx[name] = 1
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    ctx["reading"] = 1.0
+                    ctx["n"] = ctx["n"] + 1
+                    ctx["m"] += 1
+                    ctx.update(attempts=1)
+                    ctx.setdefault("samples", [])
+                    ctx.pop("n")
+                    ctx.popitem()
+                    ctx.clear()
+                    ctx |= {"o": 1}
+                    ctx[name] = 1
+                    ctx.pop(name)
                     return PASS
         """
         violations = _check(source)
 
-        assert [v.line for v in violations] == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        assert [v.line for v in violations] == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         written = [v.message.split(": ", 1)[1].split(" is written")[0] for v in violations]
         assert written == [
             "'reading'",
@@ -162,6 +166,7 @@ class TestCtxProvenanceFiresOnWrites:
             "clear(...)",
             "ctx |= ...",
             "a computed key",
+            "pop(...)",
         ]
         assert all("ctx is read-only after configure()" in v.message for v in violations)
         assert all("carry it as evidence on PASS" in v.message for v in violations)
@@ -171,32 +176,31 @@ class TestCtxProvenanceFiresOnWrites:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    ctx = cast("_Device", utils.ctx)
-                    ctx["reading"] = 1.0
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    device = cast("_Device", ctx)
+                    device["reading"] = 1.0
                     return PASS
         """
         assert _lines(source) == [7]
 
-    def test_configure_and_cleanup_writes_are_flagged_too(self) -> None:
+    def test_a_cleanup_write_is_flagged_too(self) -> None:
         source = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
-                    utils.ctx["early"] = 1
                     return {"rail": "on"}
-                async def cleanup(self, utils: TestUtils) -> None:
-                    utils.ctx["restored"] = True
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
+                    ctx["restored"] = True
         """
-        assert _lines(source) == [4, 7]
+        assert _lines(source) == [6]
 
     def test_writes_are_flagged_even_when_configure_is_unreadable(self) -> None:
         source = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return self._build()
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    utils.ctx["reading"] = 1.0
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    ctx["reading"] = 1.0
+                    return ctx["ip"]
         """
         assert _lines(source) == [6]
 
@@ -213,8 +217,8 @@ class TestCtxProvenanceStaysQuiet:
                     built["temperature_c"] = 40.0
                     built.update(attempts=0)
                     return built
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["rail"] and utils.ctx["temperature_c"] and utils.ctx["attempts"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["rail"] and ctx["temperature_c"] and ctx["attempts"]:
                         return PASS
                     raise TestFailure("no", "on", "off")
         """
@@ -227,8 +231,8 @@ class TestCtxProvenanceStaysQuiet:
                     if utils.env.get("FAST"):
                         return dict(mode="fast")
                     return cast(dict[str, Any], {"mode": "slow"})
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["mode"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["mode"]:
                         return PASS
                     raise TestFailure("no", "mode", "none")
         """
@@ -239,13 +243,13 @@ class TestCtxProvenanceStaysQuiet:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"samples": [], "rail": rail}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    optional = utils.ctx.get("optional")
-                    present = "flag" in utils.ctx
-                    utils.ctx["samples"].append(1)
-                    utils.ctx["rail"].drop()
-                    if utils.ctx["samples"]:
-                        return PASS({"count": len(utils.ctx["samples"])})
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    optional = ctx.get("optional")
+                    present = "flag" in ctx
+                    ctx["samples"].append(1)
+                    ctx["rail"].drop()
+                    if ctx["samples"]:
+                        return PASS({"count": len(ctx["samples"])})
                     raise TestFailure("no", str(optional), str(present))
         """
         assert _lines(source) == []
@@ -256,27 +260,27 @@ class TestCtxProvenanceStaysQuiet:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     resolved = await utils.get_arp_resolver().resolve("aa:bb")
                     return {**resolved, "arp": True}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["ip"]
         """
         computed = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {self.own_key: True}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["ip"]
         """
         helper = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return self._build()
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["ip"]
         """
         foreign_base = """
             class Suite(Imported):
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["ip"]
         """
         for source in (spread, computed, helper):
             assert _lines(source) == [], source
@@ -287,19 +291,31 @@ class TestCtxProvenanceStaysQuiet:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     name = "x"
-                    if utils.ctx[name]:
+                    if ctx[name]:
                         return PASS
                     raise TestFailure("no", "x", "none")
             class Helper:
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    utils.ctx["ip"] = 1
-                    return utils.ctx["ip"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    ctx["ip"] = 1
+                    return ctx["ip"]
         """
         assert _lines(source) == []
 
-    def test_methods_without_a_utils_parameter_are_not_readers(self) -> None:
+    def test_configure_receives_no_ctx_and_a_dict_it_builds_is_not_one(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    ctx = {"rail": "on"}
+                    ctx["limit"] = ctx["rail"] and ctx["unset"]
+                    return ctx
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["rail"] and ctx["limit"]
+        """
+        assert _lines(source) == []
+
+    def test_a_method_that_cannot_take_both_framework_arguments_has_no_ctx(self) -> None:
         source = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
@@ -309,8 +325,23 @@ class TestCtxProvenanceStaysQuiet:
                 @property
                 def run_data(self) -> JsonObject:
                     return {**super().run_data, "extra": self._ctx["x"]}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return PASS
+                async def _claim(self, ctx: dict[str, Any]) -> Verdict:
+                    return ctx["x"]
+                async def cleanup(self) -> None:
+                    return None
+        """
+        assert _lines(source) == []
+
+    def test_the_retired_attribute_is_left_to_the_retired_names_rule(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                    utils.ctx["early"] = 1
+                    return {}
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return utils.ctx["missing"]
+                async def _legacy(self, utils: TestUtils, rail: str) -> Verdict:
+                    return utils.ctx["missing"]
         """
         assert _lines(source) == []
 
@@ -331,11 +362,11 @@ class TestCtxProvenanceEdges:
                     return None
                 def _helper() -> None:
                     return None
-                async def _claim(self, utils: TestUtils) -> "Verdict":
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> "Verdict":
                     count: int
                     other["k"] = 1
                     other.update(k=1)
-                    if utils.ctx.get("literal"):
+                    if ctx.get("literal"):
                         return PASS
                     raise TestFailure("no", "1", "0")
         """
@@ -348,8 +379,8 @@ class TestCtxProvenanceEdges:
                     if utils.env.get("SKIP"):
                         return
                     return {"rail": "on"}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["rail"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["rail"]
         """
         assert _lines(bare_return) == []
         local_edges = """
@@ -364,8 +395,8 @@ class TestCtxProvenanceEdges:
                     built = {"rail": "on"}
                     built[utils.env["KEY"]] = 1
                     return built
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["anything"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["anything"]
         """
         assert _lines(local_edges) == []
         wildcard_update = """
@@ -374,32 +405,32 @@ class TestCtxProvenanceEdges:
                     built = {"rail": "on"}
                     built.update(await self._probe())
                     return built
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["anything"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["anything"]
         """
         assert _lines(wildcard_update) == []
         non_string_key = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {1: "one"}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["anything"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["anything"]
         """
         assert _lines(non_string_key) == []
         dict_call_positional = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return dict(await self._probe())
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["anything"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["anything"]
         """
         assert _lines(dict_call_positional) == []
         dict_call_splat = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return dict(**await self._probe())
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["anything"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["anything"]
         """
         assert _lines(dict_call_splat) == []
         local_setdefault = """
@@ -411,8 +442,8 @@ class TestCtxProvenanceEdges:
                     built.update({"limit": 1})
                     built.update(**extra)
                     return built
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["rail"] and utils.ctx["limit"] and utils.ctx["other"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["rail"] and ctx["limit"] and ctx["other"]
         """
         assert _lines(local_setdefault) == [11]
 
@@ -425,8 +456,8 @@ class TestCtxProvenanceEdges:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> "_Ctx":
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["rail"] and utils.ctx["temperature_c"]:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["rail"] and ctx["temperature_c"]:
                         return PASS
                     raise TestFailure("no", "on", "off")
         """
@@ -437,16 +468,16 @@ class TestCtxProvenanceEdges:
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> _Plain:
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["rail"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["rail"]
         """
         assert _lines(not_a_typed_dict) == [8]
         imported_annotation = """
             class Suite(TestComponent):
                 async def configure(self, utils: TestUtils) -> Imported:
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["rail"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["rail"]
         """
         assert _lines(imported_annotation) == [6]
 
@@ -456,11 +487,11 @@ class TestCtxProvenanceEdges:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     return {"serial": "SN-1"}
             class Suite(Base, Mixin):
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["firmware"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["firmware"]
             class Grandchild(Suite):
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["firmware"]
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    return ctx["firmware"]
         """
         assert _lines(source) == []
 
@@ -472,8 +503,8 @@ class TestCtxProvenanceEdges:
                     return {}
                 def build_suite(*args) -> TestComponent:
                     return args[0].test("x")
-                async def _snapshot(self, utils: TestUtils) -> object:
-                    return utils.ctx.get("x")
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
+                    return ctx.get("x")
         """
         assert _lines(source) == []
 
