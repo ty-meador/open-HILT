@@ -1,9 +1,9 @@
 """``hilt/immutable-self`` — ``self`` is written only in ``__init__``.
 
 After construction a ``TestComponent`` is identity, and identity does not change while a
-run is in flight. Runtime state flows out of ``configure()`` into ``utils.ctx``, where
-``run_data`` captures it as evidence for free; state hidden on ``self`` is invisible to
-that trail and couples lifecycle phases through a side channel.
+run is in flight. Runtime state flows out of ``configure()`` into the ``ctx`` argument,
+where ``run_data`` captures it as evidence for free; state hidden on ``self`` is invisible
+to that trail and couples lifecycle phases through a side channel.
 
 Flagged, inside any statically known ``TestComponent`` subclass, for every write whose
 target is the enclosing method's receiver parameter, unless that method is ``__init__``
@@ -66,7 +66,7 @@ class ImmutableSelfRule(Rule):
             target,
             self.code,
             f"self.{attribute} written outside __init__: self is frozen after construction; "
-            "return runtime state from configure() and read it from utils.ctx",
+            "return runtime state from configure() and read it from the ctx argument",
         )
 
 

@@ -43,8 +43,8 @@ class TestEvidenceShadowsCtxFires:
                     return {"kernel": "6.1.0", "limit_c": 70.0}
 
                 @evidence("kernel", "machine")
-                async def _identity(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["kernel"]:
+                async def _identity(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["kernel"]:
                         return PASS({"kernel": "6.1.0", "machine": "x86_64"})
                     raise TestFailure("no")
         """
@@ -61,8 +61,8 @@ class TestEvidenceShadowsCtxFires:
                     return dict(domain="ads.example", probe="probe.example")
 
                 @evidence("probe", "answer", "domain")
-                async def _blocked(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["probe"]:
+                async def _blocked(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["probe"]:
                         return PASS({"probe": "", "answer": "", "domain": ""})
                     raise TestFailure("no")
         """
@@ -75,8 +75,8 @@ class TestEvidenceShadowsCtxFires:
                     return self._discover()
 
                 @evidence("measurements")
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx.get("ok"):
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx.get("ok"):
                         return PASS({"measurements": []})
                     raise TestFailure("no")
         """
@@ -99,8 +99,8 @@ class TestEvidenceShadowsCtxFires:
                     return {"rail_v": 3.3}
 
                 @evidence(_Reading)
-                async def _rail(self, utils: TestUtils) -> Verdict[_Reading]:
-                    if utils.ctx["rail_v"]:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict[_Reading]:
+                    if ctx["rail_v"]:
                         return PASS({"rail_v": 3.3, "ripple_mv": 1.0})
                     raise TestFailure("no")
         """
@@ -119,8 +119,10 @@ class TestEvidenceShadowsCtxFires:
                     return {"kernel": "6.1.0"}
 
                 @evidence(_Reading)
-                async def _identity(self, utils: TestUtils) -> Verdict[_Reading]:
-                    if utils.ctx["kernel"]:
+                async def _identity(
+                    self, ctx: dict[str, Any], utils: TestUtils
+                ) -> Verdict[_Reading]:
+                    if ctx["kernel"]:
                         return PASS({"kernel": "6.1.0", "machine": "x86_64"})
                     raise TestFailure("no")
         """
@@ -134,8 +136,8 @@ class TestEvidenceShadowsCtxFires:
 
             class Child(Base):
                 @evidence("domain")
-                async def _resolves(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["domain"]:
+                async def _resolves(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["domain"]:
                         return PASS({"domain": "ads.example"})
                     raise TestFailure("no")
         """
@@ -150,8 +152,8 @@ class TestEvidenceShadowsCtxFires:
                     return ctx
 
                 @evidence("kernel")
-                async def _identity(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["kernel"]:
+                async def _identity(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["kernel"]:
                         return PASS({"kernel": "6.1.0"})
                     raise TestFailure("no")
         """
@@ -169,14 +171,14 @@ class TestEvidenceShadowsCtxStaysQuiet:
                     return {"kernel": "6.1.0", "domain": "ads.example"}
 
                 @evidence("kernel_running", "machine")
-                async def _identity(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["kernel"]:
+                async def _identity(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["kernel"]:
                         return PASS({"kernel_running": "6.1.0", "machine": "x86_64"})
                     raise TestFailure("no")
 
                 @evidence(_Reading)
-                async def _typed(self, utils: TestUtils) -> Verdict[_Reading]:
-                    if utils.ctx["kernel"]:
+                async def _typed(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict[_Reading]:
+                    if ctx["kernel"]:
                         return PASS({"kernel_running": "6.1.0"})
                     raise TestFailure("no")
         """
@@ -189,8 +191,8 @@ class TestEvidenceShadowsCtxStaysQuiet:
                     return await self._discover(utils)
 
                 @evidence("kernel")
-                async def _identity(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx["kernel"]:
+                async def _identity(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx["kernel"]:
                         return PASS({"kernel": "6.1.0"})
                     raise TestFailure("no")
         """
@@ -203,14 +205,14 @@ class TestEvidenceShadowsCtxStaysQuiet:
                     return {"kernel": "6.1.0"}
 
                 @evidence(KEY)
-                async def _computed(self, utils: TestUtils) -> Verdict:
+                async def _computed(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({"kernel": "6.1.0"})
 
                 @evidence(ImportedShape)
-                async def _imported(self, utils: TestUtils) -> Verdict:
+                async def _imported(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({"kernel": "6.1.0"})
 
-                async def _plain(self, utils: TestUtils) -> Verdict:
+                async def _plain(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({"kernel": "6.1.0"})
 
             class Helper:
@@ -218,7 +220,7 @@ class TestEvidenceShadowsCtxStaysQuiet:
                     return {"kernel": "6.1.0"}
 
                 @evidence("kernel")
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     return PASS({"kernel": "6.1.0"})
         """
         assert _found(source) == []
@@ -236,8 +238,8 @@ class TestEvidenceShadowsCtxStaysQuiet:
                     return {}
 
                 @evidence("domain")
-                async def _resolves(self, utils: TestUtils) -> Verdict:
-                    if utils.ctx.get("domain"):
+                async def _resolves(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+                    if ctx.get("domain"):
                         return PASS({"domain": "ads.example"})
                     raise TestFailure("no")
         """

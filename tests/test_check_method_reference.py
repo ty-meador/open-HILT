@@ -2,7 +2,7 @@
 
 The cases mirror the legacy language server's ``arrow-mandate`` suite, translated to
 Python (``lambda`` and nested ``def`` in place of arrow functions). The port flags
-every wrapper, not only the trivial ``lambda u: self._foo(u)`` shape: extra logic
+every wrapper, not only the trivial ``lambda c, u: self._foo(c, u)`` shape: extra logic
 belongs in a real method.
 """
 
@@ -42,7 +42,7 @@ class TestMethodReferenceFires:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(u))
+                    return self.test("x", lambda c, u: self._run(c, u))
         """
         assert _lines(source) == [4]
 
@@ -50,7 +50,7 @@ class TestMethodReferenceFires:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", lambda u: self._run(u, 42))
+                    return self.test("x", lambda c, u: self._run(c, u, 42))
         """
         assert _lines(source) == [4]
 
@@ -58,7 +58,7 @@ class TestMethodReferenceFires:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    return self.test("x", fn=lambda u: self._run(u))
+                    return self.test("x", fn=lambda c, u: self._run(c, u))
         """
         assert _lines(source) == [4]
 
@@ -66,7 +66,7 @@ class TestMethodReferenceFires:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    async def _inner(utils: TestUtils) -> Verdict:
+                    async def _inner(ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                         if True:
                             return PASS
                         raise TestFailure("no")
@@ -81,7 +81,7 @@ class TestMethodReferenceStaysQuiet:
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
                     return self.test("x", self._run)
-                async def _run(self, utils: TestUtils) -> Verdict:
+                async def _run(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if True:
                         return PASS
                     raise TestFailure("no")
@@ -90,7 +90,7 @@ class TestMethodReferenceStaysQuiet:
 
     def test_module_level_function_and_non_case_calls_are_ignored(self) -> None:
         source = """
-            async def helper(utils: TestUtils) -> Verdict:
+            async def helper(ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                 if True:
                     return PASS
                 raise TestFailure("no")

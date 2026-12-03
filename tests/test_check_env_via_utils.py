@@ -70,7 +70,7 @@ class TestEnvViaUtilsFire:
             import os
 
             class Suite(TestComponent):
-                async def _leaf(self, utils: TestUtils) -> Verdict:
+                async def _leaf(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if "DEBUG" in os.environ:
                         return PASS
                     raise TestFailure("no", "yes", "no")

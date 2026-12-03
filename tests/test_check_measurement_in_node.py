@@ -28,7 +28,7 @@ class TestMeasurementInNodeFires:
     def test_inside_cleanup(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     utils.measure("rail_v", 0.0)
         """
         violations = _check(source)
@@ -43,9 +43,9 @@ class TestMeasurementInNodeFires:
                     super().__init__(name=name)
                     self.use_survey(self._snapshot)
                     self.use_audit(interval=1.0, fn=self._watch)
-                async def _snapshot(self, utils: TestUtils) -> object:
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
                     return utils.measure("temp_c", 40.0)
-                async def _watch(self, utils: TestUtils) -> object:
+                async def _watch(self, ctx: dict[str, Any], utils: TestUtils) -> object:
                     return measure("temp_c", 41.0)
         """
         violations = _check(source)
@@ -96,7 +96,7 @@ class TestMeasurementInNodeFires:
                     measure("hook_ms", 1.0)
                 later()
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     def restore() -> None:
                         utils.measure("rail_v", 0.0)
                     restore()
@@ -119,9 +119,9 @@ class TestMeasurementInNodeStaysQuiet:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     utils.measure("boot_s", 1.0)
                     return {}
-                async def _rail(self, utils: TestUtils) -> Verdict:
+                async def _rail(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     measure("rail_v", 3.3)
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no")
         """
@@ -130,9 +130,9 @@ class TestMeasurementInNodeStaysQuiet:
     def test_helpers_are_left_to_the_runtime_guard(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     await self._restore(utils)
-                async def _restore(self, utils: TestUtils) -> None:
+                async def _restore(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     utils.measure("rail_v", 0.0)
         """
         assert _lines(source) == []
@@ -140,7 +140,7 @@ class TestMeasurementInNodeStaysQuiet:
     def test_cleanup_on_a_class_that_is_not_a_test_component(self) -> None:
         source = """
             class Plain:
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     utils.measure("rail_v", 0.0)
         """
         assert _lines(source) == []
@@ -148,7 +148,7 @@ class TestMeasurementInNodeStaysQuiet:
     def test_an_unregistered_method_is_not_a_hook(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _snapshot(self, utils: TestUtils) -> object:
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
                     return utils.measure("temp_c", 40.0)
         """
         assert _lines(source) == []

@@ -204,7 +204,7 @@ class TestNoInputFallbackStaysQuiet:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     mac = self._mac or utils.env.require("DUT_MAC")
                     host = self._host if self._host else utils.env["DUT_HOST"]
-                    return {"mac": mac, "host": host, "ctx": self._x or utils.ctx["x"]}
+                    return {"mac": mac, "host": host, "ctx": self._x or ctx["x"]}
         """
         assert _lines(source) == []
 
@@ -232,10 +232,10 @@ class TestNoInputFallbackStaysQuiet:
                     async def resolve() -> str:
                         return self._ip or (await utils.get_arp_resolver(mac=m).resolve())["ip"]
                     return {"ip": await resolve()}
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     shell = self._shell or await utils.get_shell()
                     await shell.close()
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     if self._ip or await utils.get_shell():
                         return PASS
                     raise TestFailure("no", "ip", "none")

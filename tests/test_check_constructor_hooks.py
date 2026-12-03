@@ -41,9 +41,9 @@ class TestConstructorHooksFire:
     def test_use_audit_inside_a_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     self.use_audit(interval=1.0, fn=self._thermals)
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no")
         """
@@ -84,7 +84,7 @@ class TestConstructorHooksFire:
         source = """
             class Base(TestComponent): ...
             class Suite(Base):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     self.use_survey(self._snapshot)
         """
         assert _lines(source) == [5]

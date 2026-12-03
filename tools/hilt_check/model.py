@@ -112,12 +112,16 @@ class SuiteModule:
                 yield node
 
     def registered_methods(self, klass: ast.ClassDef, registrars: Iterable[str]) -> frozenset[str]:
-        """Names of ``self.<method>`` handed to ``self.<registrar>(...)`` inside ``klass``.
+        """Names of ``self.<method>`` passed as the callback to ``self.<registrar>(...)``.
 
         Surveys, audits, and leaves are identity: a method becomes one by being passed
-        to ``use_survey``, ``use_audit``, or ``test`` by reference. A rule that treats a
-        hook differently from a test method, or a leaf differently from a helper, finds
-        them here rather than by naming convention.
+        to ``use_survey``, ``use_audit``, or ``test`` as the callback. Other arguments
+        are the author's. ``self.test(name, leaf, judge=helper)`` calls ``leaf`` with
+        ``(ctx, utils)`` and passes ``helper`` through untouched, so ``helper`` is not
+        registered. ``test`` takes its callback positional-only, so ``fn=helper`` is an
+        author argument the same way. ``use_survey`` and ``use_audit`` do take ``fn=``.
+        A rule that treats a hook differently from a test method, or a leaf differently
+        from a helper, finds them here rather than by naming convention.
         """
         wanted = frozenset(registrars)
         names: set[str] = set()
@@ -138,7 +142,7 @@ class SuiteModule:
                 and func.value.id == receiver
             ):
                 continue
-            for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
+            for argument in _callback_arguments(node, func.attr):
                 if (
                     isinstance(argument, ast.Attribute)
                     and isinstance(argument.value, ast.Name)
@@ -168,6 +172,28 @@ class SuiteModule:
                     known.add(node.name)
                     changed = True
         return frozenset(resolved)
+
+
+# Positional index of the callback.
+# ``test(self, name, fn, /)`` takes that argument positional-only, so a ``fn=``
+# keyword lands in ``**kwargs`` and is the author's. ``use_survey`` takes ``fn``
+# by position or by keyword. ``use_audit(*, interval, fn)`` takes it by keyword only.
+_POSITIONAL_CALLBACK: dict[str, int] = {"test": 1, "use_survey": 0}
+_KEYWORD_FN: frozenset[str] = frozenset({"use_survey", "use_audit"})
+
+
+def _callback_arguments(call: ast.Call, registrar: str) -> list[ast.expr]:
+    """The callback of ``registrar``: its positional slot, and ``fn=`` where that is one."""
+    arguments: list[ast.expr] = []
+    slot = _POSITIONAL_CALLBACK.get(registrar)
+    if slot is not None and len(call.args) > slot:
+        arguments.append(call.args[slot])
+    if registrar not in _KEYWORD_FN:
+        return arguments
+    for keyword in call.keywords:
+        if keyword.arg == "fn":
+            arguments.append(keyword.value)
+    return arguments
 
 
 def _first_parameter(function: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:

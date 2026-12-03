@@ -29,9 +29,9 @@ class TestShellInConfigureFires:
     def test_declaration_inside_a_test_method(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     await utils.use_shell(host="dut", username="root")
-                    if utils.ctx["ok"]:
+                    if ctx["ok"]:
                         return PASS
                     raise TestFailure("no")
         """
@@ -43,7 +43,7 @@ class TestShellInConfigureFires:
     def test_policy_only_declaration_inside_cleanup(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     await utils.use_shell(inherit=False)
         """
         assert _lines(source) == [4]
@@ -51,7 +51,7 @@ class TestShellInConfigureFires:
     def test_declaration_inside_a_survey(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _snapshot(self, utils: TestUtils) -> object:
+                async def _snapshot(self, ctx: dict[str, Any], utils: TestUtils) -> object:
                     shell = await utils.use_shell(propagate=False)
                     return shell
         """
@@ -91,7 +91,7 @@ class TestShellInConfigureFires:
     def test_positional_argument_is_still_a_declaration(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     await utils.use_shell(jump)
                     return PASS
         """
@@ -100,7 +100,7 @@ class TestShellInConfigureFires:
     def test_use_serial_is_the_same_declaration(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     await utils.use_serial(device="/dev/ttyUSB0")
                     return PASS
         """
@@ -114,7 +114,7 @@ class TestShellInConfigureFires:
         source = """
             class Base(TestComponent): ...
             class Suite(Base):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     await utils.use_shell(host="dut", username="root")
                     return PASS
         """
@@ -136,12 +136,12 @@ class TestShellInConfigureStaysQuiet:
     def test_bare_read_anywhere(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     shell = await utils.use_shell()
                     if shell.ssh is None:
                         return PASS
                     raise TestFailure("routed")
-                async def cleanup(self, utils: TestUtils) -> None:
+                async def cleanup(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     await utils.use_shell()
         """
         assert _lines(source) == []
@@ -149,7 +149,7 @@ class TestShellInConfigureStaysQuiet:
     def test_get_shell_is_not_a_declaration(self) -> None:
         source = """
             class Suite(TestComponent):
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     extra = await utils.get_shell(host="aux", username="root")
                     if extra:
                         return PASS
@@ -163,7 +163,7 @@ class TestShellInConfigureStaysQuiet:
                 async def configure(self, utils: TestUtils) -> dict[str, Any]:
                     await utils.use_serial(device="/dev/ttyUSB0", baud=9600)
                     return {}
-                async def _claim(self, utils: TestUtils) -> Verdict:
+                async def _claim(self, ctx: dict[str, Any], utils: TestUtils) -> Verdict:
                     console = await utils.use_serial()
                     aux = await utils.get_serial(device="/dev/ttyUSB1")
                     if console and aux:
@@ -175,7 +175,7 @@ class TestShellInConfigureStaysQuiet:
     def test_classes_that_are_not_test_components(self) -> None:
         source = """
             class Plain:
-                async def method(self, utils: TestUtils) -> None:
+                async def method(self, ctx: dict[str, Any], utils: TestUtils) -> None:
                     await utils.use_shell(host="dut", username="root")
         """
         assert _lines(source) == []

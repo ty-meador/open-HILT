@@ -1,27 +1,33 @@
 """``hilt/ctx-provenance`` — ctx keys come from ``configure()`` and are never written.
 
-A test method that reads ``utils.ctx["k"]`` relies on ``configure()`` having returned
-``k``. Nothing else may be relied on: ctx is what ``configure()`` provided and it is
-read-only from the moment configure returns (issue #118). A reading belongs on the
-verdict, ``PASS({...})`` or ``TestFailure(..., evidence=...)``; a value cleanup must
-restore is captured in ``configure()``. A placeholder seeded so a key exists fabricates
-evidence (issue #112).
+A test method that reads ``ctx["k"]`` relies on ``configure()`` having returned ``k``.
+Nothing else may be relied on: ctx is what ``configure()`` provided and it is read-only
+from the moment configure returns (issue #118). A reading belongs on the verdict,
+``PASS({...})`` or ``TestFailure(..., evidence=...)``; a value cleanup must restore is
+captured in ``configure()``. A placeholder seeded so a key exists fabricates evidence
+(issue #112).
 
-Flagged, as a read: a subscript **read** ``utils.ctx["k"]`` with a string-literal key —
-directly or through a local alias such as ``ctx = cast(_Ctx, utils.ctx)`` — inside
-``configure``, ``cleanup``, a test method, or a survey/audit hook of a statically known
+Ctx is the argument the runtime passes first, ``fn(ctx, utils)``, so the rule follows
+the parameter in that position whatever the author named it (see
+``hilt_check.calling_convention``). A staticmethod has no receiver, so that parameter
+is its first. A classmethod keeps ``cls``, and ctx is the next parameter.
+
+Flagged, as a read: a subscript **read** ``ctx["k"]`` with a string-literal key — on the
+ctx parameter or on a local alias such as ``device = cast(_Ctx, ctx)`` — inside
+``cleanup``, a test method, or a survey/audit hook of a statically known
 ``TestComponent``, when ``k`` is not a key of the dict literal ``configure()`` returns (or a
 field of the ``TypedDict`` it is annotated to return).
 
-Flagged, as a write: any assignment to ``utils.ctx["k"]``, an augmented assignment, ``|=``,
-or a call to ``update``, ``setdefault``, ``pop``, ``popitem``, or ``clear`` on ctx, in any of
-those methods including ``configure`` itself, which returns its context rather than
-writing it.
+Flagged, as a write: any assignment to ``ctx["k"]``, an augmented assignment, ``|=``, or a
+call to ``update``, ``setdefault``, ``pop``, ``popitem``, or ``clear`` on ctx, in any of
+those methods.
 
-Not flagged: ``utils.ctx.get("k")``, ``"k" in utils.ctx``, a computed key, and — for reads
-only — any class whose ``configure()`` return cannot be read statically: a ``**spread``, a
-computed key, a call, a name bound outside the method. The rule stays silent on such a
-class's reads rather than guess; tier 3 is skippable by design and tier 1 is the guard.
+Not flagged: ``ctx.get("k")``, ``"k" in ctx``, a computed key, and — for reads only — any
+class whose ``configure()`` return cannot be read statically: a ``**spread``, a computed
+key, a call, a name bound outside the method. The rule stays silent on such a class's
+reads rather than guess; tier 3 is skippable by design and tier 1 is the guard. Not
+flagged here either: ``configure`` itself, which receives no ctx and returns one, and a
+read of the retired ``utils.ctx``, which ``hilt/retired-names`` reports.
 
 Tier-1 counterpart: a ``[]`` read of a missing key raises ``ContractViolation`` naming
 the test and the key; a write after ``configure()`` raises ``ContractViolation`` naming
@@ -34,29 +40,25 @@ import ast
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
+from hilt_check.calling_convention import context_aware_methods, context_parameter
 from hilt_check.model import Rule, SuiteModule, Violation
 
 type FunctionDef = ast.FunctionDef | ast.AsyncFunctionDef
 
 _CONFIGURE = "configure"
-_CLEANUP = "cleanup"
-_NON_READERS = frozenset({"__init__", "build_suite"})
-_REGISTRARS = frozenset({"use_survey", "use_audit"})
 _MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
-_VERDICT = "Verdict"
 _TYPED_DICT = "TypedDict"
 _BASE_CLASS = "TestComponent"
-_CTX = "ctx"
 _CAST = "cast"
 _DICT = "dict"
 _WILDCARD = "*"
 
 
 class CtxProvenanceRule(Rule):
-    """Flag a ``utils.ctx["k"]`` read that ``configure()`` does not provide, and any write."""
+    """Flag a ``ctx["k"]`` read that ``configure()`` does not provide, and any write."""
 
     code = "hilt/ctx-provenance"
-    summary = "every utils.ctx[key] read is provided by configure(); ctx is never written"
+    summary = "every ctx[key] read is provided by configure(); ctx is never written"
 
     def check(self, module: SuiteModule) -> Iterable[Violation]:
         """Report ctx reads ``configure()`` did not provide, and any write.
@@ -65,7 +67,7 @@ class CtxProvenanceRule(Rule):
         """
         for klass in module.hilt_classes():
             provided = _provided_keys(module, klass)
-            for method in _reader_methods(module, klass):
+            for method in context_aware_methods(module, klass):
                 yield from self._check_method(module, method, provided)
 
     def _check_method(
@@ -74,13 +76,10 @@ class CtxProvenanceRule(Rule):
         method: FunctionDef,
         provided: frozenset[str] | None,
     ) -> Iterator[Violation]:
-        utils = _utils_parameter(method)
-        if utils is None:
+        ctx = context_parameter(method)
+        if ctx is None:
             return
-        available: frozenset[str] = frozenset()
-        if method.name != _CONFIGURE and provided is not None:
-            available = provided
-        for event in _events(method, utils):
+        for event in _events(method, ctx):
             if event.write:
                 yield module.violation(
                     event.node,
@@ -89,9 +88,7 @@ class CtxProvenanceRule(Rule):
                     "return it from configure(), or carry it as evidence on PASS",
                 )
                 continue
-            if provided is None and method.name != _CONFIGURE:
-                continue
-            if event.key in available or _WILDCARD in available:
+            if provided is None or event.key in provided or _WILDCARD in provided:
                 continue
             yield module.violation(
                 event.node,
@@ -111,7 +108,7 @@ class _Event:
     node: ast.AST
 
 
-def _events(method: FunctionDef, utils: str) -> list[_Event]:
+def _events(method: FunctionDef, ctx: str) -> list[_Event]:
     """Every literal-key read and every write of ctx in ``method``, in source order.
 
     A read is keyed by its literal. A write is keyed by the text the violation names:
@@ -119,18 +116,18 @@ def _events(method: FunctionDef, utils: str) -> list[_Event]:
     mutator call (``update(...)``). An augmented assignment is reported once, as the
     write.
     """
-    aliases = _ctx_aliases(method, utils)
+    names = _ctx_names(method, ctx)
     events: list[_Event] = []
     for node in ast.walk(method):
         if isinstance(node, ast.Subscript):
-            if isinstance(node.ctx, ast.Load) and _is_ctx(node.value, utils, aliases):
+            if isinstance(node.ctx, ast.Load) and _is_ctx(node.value, names):
                 key = _literal_key(node.slice)
                 if key is not None:
                     events.append(_Event(_start(node), False, key, node))
         elif isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign):
-            events.extend(_assignment_events(node, utils, aliases))
+            events.extend(_assignment_events(node, names))
         elif isinstance(node, ast.Call):
-            label = _mutator_label(node, utils, aliases)
+            label = _mutator_label(node, names)
             if label is not None:
                 events.append(_Event(_start(node), True, label, node))
     events.sort(key=lambda event: (event.position, event.write))
@@ -138,31 +135,29 @@ def _events(method: FunctionDef, utils: str) -> list[_Event]:
 
 
 def _assignment_events(
-    node: ast.Assign | ast.AnnAssign | ast.AugAssign, utils: str, aliases: frozenset[str]
+    node: ast.Assign | ast.AnnAssign | ast.AugAssign, names: frozenset[str]
 ) -> Iterator[_Event]:
     if node.value is None:
         return
     if isinstance(node, ast.AugAssign):
         targets: list[ast.expr] = [node.target]
-        if _is_ctx(node.target, utils, aliases):
-            # ``utils.ctx |= {...}`` writes the whole mapping.
+        if _is_ctx(node.target, names):
+            # ``ctx |= {...}`` writes the whole mapping.
             yield _Event(_start(node), True, "ctx |= ...", node)
             return
     else:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
     for target in targets:
-        if not isinstance(target, ast.Subscript) or not _is_ctx(target.value, utils, aliases):
+        if not isinstance(target, ast.Subscript) or not _is_ctx(target.value, names):
             continue
         key = _literal_key(target.slice)
         yield _Event(_start(node), True, "a computed key" if key is None else repr(key), node)
 
 
-def _mutator_keys(call: ast.Call, utils: str, aliases: frozenset[str]) -> Iterator[str]:
+def _mutator_keys(call: ast.Call) -> Iterator[str]:
     """Keys written by ``update(...)`` or ``setdefault(...)`` on a local dict configure builds."""
     func = call.func
     if not isinstance(func, ast.Attribute) or func.attr not in ("update", "setdefault"):
-        return
-    if not _is_ctx(func.value, utils, aliases):
         return
     if func.attr == "setdefault":
         if call.args:
@@ -183,12 +178,12 @@ def _mutator_keys(call: ast.Call, utils: str, aliases: frozenset[str]) -> Iterat
     yield from literal
 
 
-def _mutator_label(call: ast.Call, utils: str, aliases: frozenset[str]) -> str | None:
+def _mutator_label(call: ast.Call, names: frozenset[str]) -> str | None:
     """What a mutating call on ctx wrote, for the violation message; ``None`` otherwise."""
     func = call.func
     if not isinstance(func, ast.Attribute) or func.attr not in _MUTATORS:
         return None
-    if not _is_ctx(func.value, utils, aliases):
+    if not _is_ctx(func.value, names):
         return None
     if func.attr in ("setdefault", "pop") and call.args:
         key = _literal_key(call.args[0])
@@ -197,21 +192,18 @@ def _mutator_label(call: ast.Call, utils: str, aliases: frozenset[str]) -> str |
     return f"{func.attr}(...)"
 
 
-def _ctx_aliases(method: FunctionDef, utils: str) -> frozenset[str]:
-    """Local names bound to ``utils.ctx`` directly or through ``cast(..., utils.ctx)``."""
-    aliases: set[str] = set()
-    positional = method.args.posonlyargs + method.args.args
-    if method.name != _CONFIGURE and len(positional) >= 3 and positional[2].arg == utils:
-        aliases.add(positional[1].arg)
+def _ctx_names(method: FunctionDef, ctx: str) -> frozenset[str]:
+    """The ctx parameter and every local bound to it, directly or through ``cast(..., ctx)``."""
+    names = {ctx}
     for node in ast.walk(method):
         if not isinstance(node, ast.Assign | ast.AnnAssign) or node.value is None:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         if len(targets) != 1 or not isinstance(targets[0], ast.Name):
             continue
-        if _is_ctx(_uncast(node.value), utils, frozenset(aliases)):
-            aliases.add(targets[0].id)
-    return frozenset(aliases)
+        if _is_ctx(_uncast(node.value), frozenset(names)):
+            names.add(targets[0].id)
+    return frozenset(names)
 
 
 def _uncast(node: ast.expr) -> ast.expr:
@@ -225,15 +217,8 @@ def _uncast(node: ast.expr) -> ast.expr:
     return node
 
 
-def _is_ctx(node: ast.expr, utils: str, aliases: frozenset[str]) -> bool:
-    if isinstance(node, ast.Name):
-        return node.id in aliases
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == _CTX
-        and isinstance(node.value, ast.Name)
-        and node.value.id == utils
-    )
+def _is_ctx(node: ast.expr, names: frozenset[str]) -> bool:
+    return isinstance(node, ast.Name) and node.id in names
 
 
 def _literal_key(node: ast.expr) -> str | None:
@@ -244,52 +229,6 @@ def _literal_key(node: ast.expr) -> str | None:
 
 def _start(node: ast.expr | ast.stmt) -> tuple[int, int]:
     return (node.lineno, node.col_offset)
-
-
-# --- which methods read ctx ---------------------------------------------------------
-
-
-def _reader_methods(module: SuiteModule, klass: ast.ClassDef) -> list[FunctionDef]:
-    """``configure``, ``cleanup``, test methods, and registered survey/audit hooks."""
-    leaves = module.registered_methods(klass, {"test"})
-    hooks = module.registered_methods(klass, _REGISTRARS)
-    readers: list[FunctionDef] = []
-    for member in klass.body:
-        if not isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        if member.name in _NON_READERS:
-            continue
-        if (
-            member.name in (_CONFIGURE, _CLEANUP)
-            or member.name in leaves
-            or member.name in hooks
-            or _is_verdict(member.returns)
-        ):
-            readers.append(member)
-    return readers
-
-
-def _utils_parameter(function: FunctionDef) -> str | None:
-    positional = function.args.posonlyargs + function.args.args
-    if len(positional) < 2:
-        return None
-    if len(positional) >= 3 and function.name != _CONFIGURE:
-        services = positional[2]
-        annotation = services.annotation
-        if isinstance(annotation, ast.Subscript):
-            annotation = annotation.value
-        if _simple_name(annotation) == "TestUtils" or services.arg == "utils":
-            return services.arg
-    return positional[1].arg
-
-
-def _is_verdict(annotation: ast.expr | None) -> bool:
-    if isinstance(annotation, ast.Subscript):
-        annotation = annotation.value
-    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
-        bare = annotation.value.split("[", 1)[0]
-        return bare.rsplit(".", maxsplit=1)[-1] == _VERDICT
-    return _simple_name(annotation) == _VERDICT
 
 
 def _simple_name(node: ast.expr | None) -> str | None:
@@ -363,7 +302,7 @@ def _local_dicts(configure: FunctionDef) -> dict[str, set[str] | None]:
             name = func.value.id
             if name not in found:
                 continue
-            for key in _mutator_keys(node, "", frozenset({name})):
+            for key in _mutator_keys(node):
                 _add_local_key(found, name, key)
     return found
 
