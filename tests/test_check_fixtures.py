@@ -151,6 +151,82 @@ class TestCleanFixture:
         assert "missing" in str(violations[0]["message"])
         assert "observed" not in str(violations[0]["message"])
 
+    def test_an_fn_keyword_on_test_is_an_author_argument(self, tmp_path: Path) -> None:
+        edited = _clean_suite_with(
+            tmp_path,
+            {
+                'self.test("temperature", self._temperature),': (
+                    'self.test("temperature", self._temperature, fn=self._below),'
+                ),
+                _CLEAN_CLAIM: (
+                    "async def _temperature("
+                    "self, ctx: dict[str, Any], utils: TestUtils, *, fn: object) -> Verdict:"
+                ),
+                _CLEAN_PREDICATE: (
+                    'if fn({"observed": ctx["reading_c"]}, self._limit_c) '
+                    'and ctx["missing"] <= self._limit_c:'
+                ),
+                "    async def _limit_declared(": (
+                    "    def _below(self, sample: dict[str, float], limit: float) -> bool:\n"
+                    '        return sample["observed"] <= limit\n'
+                    "\n"
+                    "    async def _limit_declared("
+                ),
+            },
+        )
+
+        violations = _assert_cli_matches_editor(edited, ["hilt/ctx-provenance"])
+
+        assert "missing" in str(violations[0]["message"])
+        assert "observed" not in str(violations[0]["message"])
+
+    def test_a_staticmethod_claim_another_class_registers_reports_its_missing_key(
+        self, tmp_path: Path
+    ) -> None:
+        source = '''\
+"""A static claim registered from another class."""
+
+from typing import Any
+
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+
+
+class Blade(TestComponent):
+    """The claim lives here. Rack registers it, so this class never names it."""
+
+    def __init__(self, *, name: str) -> None:
+        super().__init__(name=name)
+
+    async def configure(self, utils: TestUtils) -> dict[str, Any]:
+        return {"reading_c": 40.0}
+
+    @staticmethod
+    async def _temperature(ctx: dict[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["missing"] <= 70:
+            return PASS
+        raise TestFailure("over limit", "<= 70", "hot")
+
+
+class Rack(TestComponent):
+    """Registers Blade's static claim and does not define one of its own."""
+
+    def __init__(self, *, name: str) -> None:
+        super().__init__(name=name)
+        self._blade = Blade(name="blade")
+
+    async def configure(self, utils: TestUtils) -> dict[str, Any]:
+        return {"reading_c": 40.0}
+
+    def build_suite(self) -> TestComponent:
+        return self.test("temperature", self._blade._temperature)
+'''
+        path = tmp_path / "cross_class.py"
+        path.write_text(source)
+
+        violations = _assert_cli_matches_editor(path, ["hilt/ctx-provenance"])
+
+        assert "missing" in str(violations[0]["message"])
+
 
 def _assert_cli_matches_editor(path: Path, codes: list[str]) -> list[dict[str, object]]:
     """The CLI and the editor report ``codes``, at the same character."""

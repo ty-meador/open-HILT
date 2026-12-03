@@ -30,11 +30,10 @@ _HOOK_REGISTRARS = frozenset({"use_survey", "use_audit"})
 _VERDICT = "Verdict"
 _SERVICES_TYPE = "TestUtils"
 _SERVICES_NAME = "utils"
-# Slots for a method this class did not register, counted with a receiver at 0.
-# A method the class does register takes its slots from the descriptor instead.
+# ``configure`` is always an instance method, so its services parameter is slot 1.
+# A callback's slots, including a claim this class did not register, come from
+# ``_framework_offset``: a staticmethod counts from 0, every other descriptor from 1.
 _SETUP_SERVICES_SLOT = 1
-_CALLBACK_CONTEXT_SLOT = 1
-_CALLBACK_SERVICES_SLOT = 2
 
 
 def context_aware_methods(module: SuiteModule, klass: ast.ClassDef) -> list[FunctionDef]:
@@ -42,10 +41,12 @@ def context_aware_methods(module: SuiteModule, klass: ast.ClassDef) -> list[Func
 
     ``cleanup`` and a method registered by reference as the callback of a leaf or a
     survey/audit hook are called that way whatever their parameters are named. An
-    author argument (``judge=self._below``) is not. A claim that another class
-    registers is recognised by what it declares: it returns ``Verdict`` and takes the
-    services object where the runtime passes it. A ``Verdict`` helper that takes other
-    arguments is not a claim, and its first argument is not ctx.
+    author argument (``judge=self._below``, or ``fn=`` on ``test``) is not. A claim
+    that another class registers is recognised by what it declares: it returns
+    ``Verdict`` and takes the services object where the runtime passes it. On a
+    ``staticmethod`` that is the second parameter; on an instance method or a
+    ``classmethod`` it is the third. A ``Verdict`` helper that takes other arguments
+    is not a claim, and its first argument is not ctx.
     """
     registered = module.registered_methods(klass, _LEAF_REGISTRARS | _HOOK_REGISTRARS)
     return [
@@ -57,11 +58,18 @@ def context_aware_methods(module: SuiteModule, klass: ast.ClassDef) -> list[Func
 
 
 def _declares_a_claim(method: FunctionDef) -> bool:
+    """A ``-> Verdict`` method this class did not register, shaped like a callback.
+
+    The services object sits where the runtime would pass it. ``_framework_offset``
+    is that index for ctx, so utils is the next parameter: slot 1 of a
+    ``staticmethod``, slot 2 of an instance method or a ``classmethod``.
+    """
     positional = _positional(method)
+    services = _framework_offset(method) + 1
     return (
         _annotation_names(method.returns, _VERDICT)
-        and len(positional) > _CALLBACK_SERVICES_SLOT
-        and _declares_services(positional[_CALLBACK_SERVICES_SLOT])
+        and len(positional) > services
+        and _declares_services(positional[services])
     )
 
 
