@@ -17,6 +17,7 @@ appears, not only under the key that declared it.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, cast, final
@@ -138,4 +139,29 @@ class Redactions:
                 )
                 for key, item in items
             }
+        return value
+
+    def redact_encoded_scalars(self, value: Any) -> Any:
+        """Replace a non-string scalar whose JSON text still contains a secret.
+
+        :meth:`mask_json` leaves numbers alone. The scoped logger then replaces a
+        short numeric credential such as ``200`` inside ``"code": 200`` and the
+        line is no longer JSON. Sealing that scalar to :data:`REDACTED` before
+        either surface is written keeps the record and the log line the same
+        object, and keeps the needle off both. Strings stay as :meth:`mask_json`
+        wrote them. Call it on that method's output. An empty registry returns
+        ``value`` unchanged.
+        """
+        if not self._values:
+            return value
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list | tuple):
+            return [self.redact_encoded_scalars(item) for item in cast("Sequence[object]", value)]
+        if isinstance(value, Mapping):
+            items = cast("Mapping[object, object]", value).items()
+            return {key: self.redact_encoded_scalars(item) for key, item in items}
+        encoded = json.dumps(value, allow_nan=False)
+        if any(secret in encoded for secret in self._values):
+            return REDACTED
         return value

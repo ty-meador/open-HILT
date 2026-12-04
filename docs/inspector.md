@@ -526,7 +526,9 @@ full reading procedure.
 ## The timeline and its owner
 
 The log header shows the highlighted node's `ctx` beside the log path: the same
-object `result.json` stored for that node. `{}` is a declared-form node, a node that
+object `result.json` stored for that node. On Re-Run that object is the bench
+record, and the field is omitted until the bench has one. The archive's `ctx`
+stays on Inspect. `{}` is a declared-form node, a node that
 read nothing, or a node that never composed. A redacted key reads `<REDACTED>`.
 Result records are `format_version` 2. A version-1 result is refused with the
 reader's `unsupported-version` diagnostic, which cites the version found. It is not

@@ -73,7 +73,8 @@ class SummaryTreeNode:
     ``ctx`` is the redacted keys ``build_suite(self, ctx)`` read, with the values the
     node's log line printed. A declared-form node, a node that read nothing, and a
     node that never composed write an empty object, so a reader does not ask which
-    form produced the node (issue #176).
+    form produced the node (issue #176). The field is keyword-only, so a positional
+    ``children`` argument keeps the place it had before ``ctx`` existed.
     """
 
     name: str
@@ -82,7 +83,7 @@ class SummaryTreeNode:
     failure: Failure | None = None
     timeout: TimeoutEvidence | None = None
     log_path: str | None = None
-    ctx: JsonObject = field(default_factory=_empty_ctx)
+    ctx: JsonObject = field(default_factory=_empty_ctx, kw_only=True)
     children: tuple[SummaryTreeNode, ...] = ()
     evidence: JsonObject | None = None
     evidence_declared: tuple[str, ...] | None = None

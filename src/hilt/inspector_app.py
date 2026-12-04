@@ -620,12 +620,8 @@ class InspectorApp(App[None]):
             owner.append(f"re-run unavailable: {self.session.unavailable}", "yellow")
         else:
             owner.append("not re-run yet: press Enter on a node to execute it", "dim")
-        record = (
-            self.saved_tree.rows[running].record
-            if running is not None
-            else self.saved_tree.selected.record
-        )
-        owner.append("  ctx " + _recorded_ctx(record))
+        # The bench has no record for this node yet. Its own ctx is drawn with
+        # the view once a re-run adopts one. The archive's ctx stays on Inspect.
         return owner, Text()
 
     def _visible_rows(self) -> tuple[TreeLine, ...]:

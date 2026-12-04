@@ -273,3 +273,37 @@ class TestRuntimeComposition:
         result = await Station(name="station").run()
         assert result.state is State.PASS
         assert result.summary_tree.children[0].name == "bridge"
+
+    async def test_a_short_numeric_credential_keeps_the_log_and_the_node_one_object(
+        self,
+    ) -> None:
+        seen: list[object] = []
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, int]:
+                utils.register_secret("200")
+                return {"code": 200}
+
+            def build_suite(self, ctx: Mapping[str, int]) -> TestComponent:
+                seen.append(ctx["code"])
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, int], utils: TestUtils) -> Verdict:
+                utils.logger.info("code is %s", ctx["code"])
+                return PASS
+
+        station = Station(name="station")
+        result = await station.run()
+        assert result.state is State.PASS
+        assert seen == [200]
+        assert station.log_path is not None
+        messages = [
+            json.loads(line)["message"] for line in station.log_path.read_text().splitlines()
+        ]
+        (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
+        logged = json.loads(line.removeprefix("build_suite ctx = "))
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert logged == {"code": "<REDACTED>"}
+        assert recorded["summary_tree"]["ctx"] == logged
+        assert "code is <REDACTED>" in messages
+        assert "200" not in line

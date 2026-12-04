@@ -39,6 +39,11 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- A short numeric credential such as `200` no longer splits the `build_suite ctx`
+  line from the node's `ctx`: both stay one JSON object, and the needle stays off
+  both. The Re-Run header omits `ctx` until the bench has its own record.
+  `SummaryTreeNode.ctx` is keyword-only, so a positional `children` argument still
+  binds (#176).
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.

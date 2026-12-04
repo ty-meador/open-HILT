@@ -285,6 +285,19 @@ class TestRedactions:
         untouched = {"a": "plain"}
         assert Redactions().mask_json(untouched) is untouched
 
+    def test_an_encoded_number_that_contains_a_secret_seals_to_redacted(self) -> None:
+        redactions = Redactions()
+        redactions.register("200")
+        masked = redactions.mask_json({"code": 200, "sid": "200", "other": 20, "banks": [200, 20]})
+        assert redactions.redact_encoded_scalars(masked) == {
+            "code": REDACTED,
+            "sid": REDACTED,
+            "other": 20,
+            "banks": [REDACTED, 20],
+        }
+        plain = {"code": 200}
+        assert Redactions().redact_encoded_scalars(plain) is plain
+
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:

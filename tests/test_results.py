@@ -412,3 +412,21 @@ class TestInspectorJsonContract:
             "operator": True,
             "signal": "SIGINT",
         }
+
+    def test_a_positional_children_argument_does_not_bind_to_ctx(self) -> None:
+        leaf = SummaryTreeNode("leaf", NodeType.TEST, State.PASS)
+        parent = SummaryTreeNode(
+            "rack",
+            NodeType.SUITE,
+            State.PASS,
+            None,
+            None,
+            None,
+            (leaf,),
+        )
+
+        assert parent.children == (leaf,)
+        assert parent.ctx == {}
+        payload = parent.to_json()
+        assert payload["ctx"] == {}
+        assert payload["children"] == [leaf.to_json()]

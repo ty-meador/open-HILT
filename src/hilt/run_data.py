@@ -153,10 +153,13 @@ class CompositionContext(Mapping[str, object]):
 
         The object is what ``json.loads`` yields from the JSON object on the
         ``build_suite ctx`` line. Absent keys stay on that line's suffix: a lookup
-        that missed is not a value the suite read.
+        that missed is not a value the suite read. A non-string scalar whose JSON
+        text contains a registered secret is :data:`REDACTED`, so a short numeric
+        credential cannot leave the record and the line as two different objects.
         """
         masked = redactions.mask_json(self._reads, mask_keys=True)
-        return cast(JsonObject, json.loads(json.dumps(masked)))
+        sealed = redactions.redact_encoded_scalars(masked)
+        return cast(JsonObject, json.loads(json.dumps(sealed)))
 
     def log_inputs(self, redactions: Redactions) -> str:
         """Render one line, masking registered secrets before JSON escapes them."""

@@ -30,6 +30,7 @@ from textual.events import Key
 from textual.widgets import Footer
 from textual.widgets._footer import FooterKey
 
+from hilt import PASS, TestComponent, TestUtils, Verdict
 from hilt.inspector_app import (
     LOG_FLOOR_LINES,
     LOG_HEADER_LINES,
@@ -378,7 +379,7 @@ class TestRerunTab:
             assert [_row_name(line) for line in app.tree_lines] == list(MIXED_ROWS)
             assert all(line.endswith("not re-run") for line in app.tree_lines)
             assert app.log_lines == (
-                "log: not re-run yet: press Enter on a node to execute it  ctx {}",
+                "log: not re-run yet: press Enter on a node to execute it",
                 "",
             )
 
@@ -402,10 +403,7 @@ class TestRerunTab:
             await pilot.press("down", "down")
             await pilot.pause()
             assert _selected(app) == "volts"
-            assert (
-                app.log_lines[0]
-                == "log: not re-run yet: press Enter on a node to execute it  ctx {}"
-            )
+            assert app.log_lines[0] == "log: not re-run yet: press Enter on a node to execute it"
 
             await pilot.press("tab")
             await pilot.pause()
@@ -433,9 +431,50 @@ class TestRerunTab:
             assert app.tab == "rerun"
             assert app.session.available is False
             assert app.log_lines[0] == (
-                "log: re-run unavailable: no suite was supplied to this Inspector  ctx {}"
+                "log: re-run unavailable: no suite was supplied to this Inspector"
             )
             assert app.session.scratch_root is None
+
+    async def test_re_run_without_a_suite_omits_a_nonempty_archived_ctx(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class Firmware(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, str]:
+                return {"incoming": "1.02"}
+
+            def build_suite(self, ctx: dict[str, str]) -> TestComponent:
+                assert ctx["incoming"] == "1.02"
+                return self.test("flash", self._flash)
+
+            async def _flash(self, ctx: dict[str, str], utils: TestUtils) -> Verdict:
+                return PASS
+
+        firmware = Firmware(name="firmware")
+        await firmware.run()
+        assert firmware.log_path is not None
+        moved = tmp_path / "moved"
+        firmware.log_path.parent.parent.rename(moved)
+
+        def refuse_execution(*args: object, **kwargs: object) -> None:
+            raise AssertionError("an Inspector test attempted suite execution")
+
+        monkeypatch.setattr(TestComponent, "run", refuse_execution)
+        saved = await SavedRunReader().read(moved / "result.json")
+        assert isinstance(saved, SavedRun), saved
+        assert saved.tree.rows[0].record["ctx"] == {"incoming": "1.02"}
+        app = InspectorApp(saved)
+
+        async with app.run_test(size=SIZE) as pilot:
+            assert "1.02" in app.log_lines[0]
+            await pilot.press("tab")
+            await pilot.pause()
+
+            assert app.tab == "rerun"
+            assert app.session.available is False
+            assert app.log_lines[0] == (
+                "log: re-run unavailable: no suite was supplied to this Inspector"
+            )
+            assert "1.02" not in app.log_lines[0]
 
     async def test_tab_is_held_during_a_live_re_run_and_q_interrupts_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -465,7 +504,7 @@ class TestRerunTab:
             await pilot.pause()
             assert session.running == 1
             assert "Running" in app.tree_lines[1]
-            assert app.log_lines[0] == "log: running bench/wait  ctx {}"
+            assert app.log_lines[0] == "log: running bench/wait"
 
             # Tab is disabled while hardware is live, and a second Enter starts nothing.
             await pilot.press("tab", "enter")
