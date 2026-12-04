@@ -113,11 +113,12 @@ class Redactions:
                 text = text.replace(value, REDACTED)
         return text
 
-    def mask_json(self, value: Any) -> Any:
+    def mask_json(self, value: Any, *, mask_keys: bool = False) -> Any:
         """Return a copy of a JSON-shaped value with every secret string masked.
 
         Strings are masked wherever they sit: as values, inside lists, inside nested
-        mappings. Keys and non-string scalars pass through untouched, as does any
+        mappings. Set ``mask_keys`` when rendering author-supplied keys in a log.
+        Non-string scalars pass through untouched, as does any
         object that is not a list, tuple, mapping, or string.
         """
         if not self._values:
@@ -125,8 +126,16 @@ class Redactions:
         if isinstance(value, str):
             return self.mask(value)
         if isinstance(value, list | tuple):
-            return [self.mask_json(item) for item in cast("Sequence[object]", value)]
+            return [
+                self.mask_json(item, mask_keys=mask_keys)
+                for item in cast("Sequence[object]", value)
+            ]
         if isinstance(value, Mapping):
             items = cast("Mapping[object, object]", value).items()
-            return {key: self.mask_json(item) for key, item in items}
+            return {
+                self.mask(key) if mask_keys and isinstance(key, str) else key: self.mask_json(
+                    item, mask_keys=mask_keys
+                )
+                for key, item in items
+            }
         return value

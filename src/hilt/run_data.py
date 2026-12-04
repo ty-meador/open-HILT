@@ -1,10 +1,13 @@
 """JSON-safe run-data snapshots: the ctx view and the evidence a verdict carries."""
 
+import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from copy import deepcopy
 from typing import cast
 
-from hilt.redaction import REDACTED
+from hilt.errors import ContextImmutable, ContextInsufficient, ContractViolation
+from hilt.redaction import REDACTED, Redactions
 
 type JsonScalar = bool | int | float | str | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -73,6 +76,85 @@ def _json_snapshot(
         return copied_dict
     finally:
         active_containers.remove(container_id)
+
+
+class CompositionContext(Mapping[str, object]):
+    """The data a runtime suite can read, with a record of the keys used to compose it.
+
+    Snapshot each complete entry before handing the mapping to suite code. Keep a
+    refusal marker for an unreadable entry so an unused session can coexist with a
+    firmware revision. A container read returns a detached JSON value, preserving
+    its Python type without giving the author a write path into setup or the record.
+    """
+
+    def __init__(
+        self, node: str, provided: Mapping[str, object], redacted: Callable[[str], bool]
+    ) -> None:
+        self._node = node
+        self._values: dict[str, JsonValue | _Unserializable] = {}
+        self._secret_keys: set[str] = set()
+        self._reads: JsonObject = {}
+        self._absent: dict[str, None] = {}
+        for key, value in provided.items():
+            if type(key) is not str:
+                raise ContractViolation(node, "build_suite ctx requires plain string keys")
+            self._values[key] = _json_snapshot(value, set())
+            if redacted(key):
+                self._secret_keys.add(key)
+
+    def _read(self, key: str) -> JsonValue:
+        if key not in self._values:
+            raise ContextInsufficient(self._node, key=key)
+        value = self._values[key]
+        if isinstance(value, _Unserializable):
+            raise ContractViolation(
+                self._node,
+                f"build_suite cannot read ctx key {key!r}: provide plain JSON data "
+                "from configure() and use live handles in a claim",
+            )
+        self._reads[key] = REDACTED if key in self._secret_keys else value
+        return value
+
+    def __getitem__(self, key: str) -> JsonValue:
+        return deepcopy(self._read(key))
+
+    def __setitem__(self, key: str, value: object) -> None:
+        raise ContextImmutable(self._node, key=key)
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        if key not in self._values:
+            self._absent[key] = None
+            return False
+        self._read(key)
+        return True
+
+    def get(self, key: str, default: object = None) -> object:
+        """An optional read records the missing key when the default decides the tree."""
+        if key not in self._values:
+            self._absent[key] = None
+            return default
+        return self[key]
+
+    def __iter__(self) -> Iterator[str]:
+        for key in self._values:
+            self._read(key)
+            yield key
+
+    def __len__(self) -> int:
+        # A choice based on size depends on the whole input, including handle keys.
+        for key in self._values:
+            self._read(key)
+        return len(self._values)
+
+    def log_inputs(self, redactions: Redactions) -> str:
+        """Render one line, masking registered secrets before JSON escapes them."""
+        values = json.dumps(redactions.mask_json(self._reads, mask_keys=True))
+        if self._absent:
+            missing = json.dumps([redactions.mask(key) for key in self._absent])
+            return f"{values} (absent keys {missing})"
+        return values
 
 
 def snapshot_run_data(
