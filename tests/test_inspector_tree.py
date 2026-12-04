@@ -27,6 +27,7 @@ def _node(name: str, **changes: JsonValue) -> JsonObject:
         "evidence": None,
         "evidence_declared": None,
         "measurements": [],
+        "ctx": {},
         **changes,
     }
 
@@ -36,7 +37,7 @@ def _save(root: Path, node: JsonObject) -> Path:
     path.write_text(
         json.dumps(
             {
-                "format_version": 1,
+                "format_version": 2,
                 "state": "Aborted",
                 "failure": None,
                 "timeout": None,
@@ -281,7 +282,7 @@ class TestInspectorTree:
         [
             ("{}", "unsupported-version"),
             ("[]", "invalid-record"),
-            ('{"format_version":1}', "invalid-record"),
+            ('{"format_version":1}', "unsupported-version"),
         ],
     )
     async def test_invalid_result_is_a_diagnostic_without_a_fabricated_tree(
@@ -293,6 +294,37 @@ class TestInspectorTree:
         assert isinstance(result, ArtifactDiagnostic)
         assert result.kind == kind
         assert path.read_text() == raw
+
+    async def test_a_version_one_result_is_refused_and_not_read_as_a_tree(
+        self, tmp_path: Path
+    ) -> None:
+        """A 1.x result that used to validate is not a tree this reader will open."""
+        path = tmp_path / "result.json"
+        node = _node("rack")
+        del node["ctx"]
+        path.write_text(
+            json.dumps(
+                {
+                    "format_version": 1,
+                    "state": "Pass",
+                    "failure": None,
+                    "timeout": None,
+                    "test_case": "rack",
+                    "type": "suite",
+                    "ancestor_names": ["rack"],
+                    "bread_crumbs": "rack",
+                    "summary_tree": node,
+                    "physical_location": "unknown",
+                    "env": {},
+                    "run_data": {"measurements": []},
+                }
+            )
+        )
+        result = await TreeReader().read(path)
+        assert isinstance(result, ArtifactDiagnostic)
+        assert result.kind == "unsupported-version"
+        assert "format_version 1" in result.message
+        assert "reader accepts integer 2" in result.message
 
     async def test_missing_result_is_unavailable(self, tmp_path: Path) -> None:
         result = await TreeReader().read(tmp_path / "result.json")

@@ -394,6 +394,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         "_inherits_name",
         "_log_path",
         "_name",
+        "_recorded_ctx",
         "_run_position",
         "_summary_tree",
         "_surveys",
@@ -455,6 +456,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         self._evidence_declared: tuple[str, ...] | None = None
         self._children: tuple[TestComponent[Any], ...] | None = None
         self._ctx: Mapping[str, Any] = {}
+        self._recorded_ctx: JsonObject = {}
         self._summary_tree: SummaryTreeNode | None = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -1238,6 +1240,13 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         if type(self)._runtime_composition:
                             snapshot = cast(CompositionContext, configured.value)
                             suite = self.build_suite(snapshot)
+                            # Seal the same object the log line prints. A later read of
+                            # the snapshot must not change the record.
+                            object.__setattr__(
+                                self,
+                                "_recorded_ctx",
+                                snapshot.recorded_ctx(runtime.redactions),
+                            )
                             utils.logger.info(
                                 "build_suite ctx = %s", snapshot.log_inputs(runtime.redactions)
                             )
@@ -1944,6 +1953,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             failure=outcome.failure,
             timeout=outcome.timeout,
             log_path=node_runtime(utils).owned_log_reference(),
+            ctx=dict(self._recorded_ctx),
             children=children,
             evidence=outcome.evidence,
             evidence_declared=self._evidence_declared,

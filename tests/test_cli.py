@@ -419,14 +419,14 @@ class TestSelection:
 class TestRecords:
     """``--json``, ``--junit``, and ``--artifact-root`` publish the run's evidence."""
 
-    def test_json_prints_the_format_version_one_record_to_stdout(self, tmp_path: Path) -> None:
+    def test_json_prints_the_format_version_two_record_to_stdout(self, tmp_path: Path) -> None:
         suite = _write(tmp_path, "passing.py", _PASSING)
 
         status, out, err = _run("run", "--json", str(suite))
         record = json.loads(out)
 
         assert status == EXIT_PASS
-        assert record["format_version"] == 1
+        assert record["format_version"] == 2
         assert record["test_case"] == "Passing"
         assert record["summary_tree"]["name"] == "Passing"
         assert record["state"] == "Pass"

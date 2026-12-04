@@ -15,7 +15,7 @@ uv run hilt run suite.py --junit report.xml
 ## What is public
 
 Two things are promised (`docs/api-stability.md`): the **exit status contract** below,
-and the **`--json` record**, which is the same `format_version` 1 result the framework
+and the **`--json` record**, which is the same `format_version` 2 result the framework
 writes as `result.json`, governed by the policy in `docs/inspector-json.md`. The
 Python module behind the command is private.
 
@@ -82,7 +82,7 @@ published as evidence in the same motion (`docs/idioms.md`, TestUtils Injection)
   `HILT_ARTIFACT_ROOT`. Without it, the variable applies, then `./artifacts`.
   The run directory, the per-node timelines, and `result.json` land beneath it as
   `docs/inspector-json.md` describes.
-- **`--json`** prints the `format_version` 1 result record to **stdout** and nothing
+- **`--json`** prints the `format_version` 2 result record to **stdout** and nothing
   else goes there, so `> result.json` captures exactly the record.
 - **`--junit PATH`** also writes the run as JUnit XML through `hilt.junit.JunitXml`
   (`docs/junit-xml.md`). The runner owns the reporter; a harness that imports the

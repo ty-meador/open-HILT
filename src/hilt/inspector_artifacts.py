@@ -14,6 +14,7 @@ from typing import Literal
 from jsonschema.exceptions import ValidationError
 
 from hilt.inspector_json import JsonDecoder, RecordSchema
+from hilt.results import FORMAT_VERSION
 from hilt.run_data import JsonObject
 
 type RecordKind = Literal["artifact", "result"]
@@ -97,11 +98,15 @@ class ArtifactReader:
         if not isinstance(data, dict):
             return ArtifactDiagnostic(reference, "invalid-record", f"{kind} must be an object")
         version = data.get("format_version", "missing")
-        if type(version) is not int or version != 1:
+        # The result record bumped to format_version 2 with the ctx field. Artifact
+        # envelopes stay at 1. A 1.x result is refused here, before the schema, so it
+        # cannot be misread as a tree (issue #176).
+        accepted = FORMAT_VERSION if kind == "result" else 1
+        if type(version) is not int or version != accepted:
             return ArtifactDiagnostic(
                 reference,
                 "unsupported-version",
-                f"{kind} format_version {version!r}; reader accepts integer 1",
+                f"{kind} format_version {version!r}; reader accepts integer {accepted}",
             )
         try:
             validator.validate(data)  # pyright: ignore[reportUnknownMemberType]

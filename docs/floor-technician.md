@@ -113,7 +113,7 @@ the screen are worth knowing before you need them:
 
 | Field | What you do with it |
 |---|---|
-| `format_version` | Read this first. Version `1` is this page. A number you do not know is not a result you can guess at — refuse it and get a decoder that names the versions it accepts. |
+| `format_version` | Read this first. Version `2` is this page. A number you do not know, including `1`, is not a result you can guess at — refuse it and get a decoder that names the versions it accepts. |
 | `state` | The root verdict: `Pass`, `Fail`, or `Aborted`. This is the first word of the recovery protocol. |
 | `failure` | Why this node is not Pass, or `null`. Shape below. |
 | `timeout` | `null` unless a time budget determined or contributed to this state. Shape below. |
@@ -136,7 +136,8 @@ the screen are worth knowing before you need them:
 | `state` | Terminal state, or `null` if this step did not run. |
 | `failure` | Failure for **this** node, or `null`. A parent can be Fail because a child is; look at the child that actually failed. |
 | `timeout` | Time-budget evidence for **this** node, or `null`. |
-| `log_path` | POSIX path of this node's `timeline.jsonl`, relative to the run directory. `null` means the records rolled up into an ancestor, or the node never ran. Resolve it against the run directory you opened. The root always has one. |
+| `log_path` | POSIX path of this node's `timeline.jsonl`, relative to the run directory. `null` means the records rolled up into an ancestor, or the node never ran. Resolve it against the run directory you opened. The root always has one. The Inspector shows `ctx` beside this link. |
+| `ctx` | The keys `build_suite(self, ctx)` read, with the values the node's log printed. A redacted key reads `<REDACTED>`. `{}` means the node used the declared form, read nothing, or never composed. The field is always there. |
 | `children` | Ordered children. Groups keep declaration order after settlement. |
 | `evidence` | The readings this claim handed back with its verdict, or `null`. Read it beside the failure: a Fail with `evidence` shows you what the unit measured. |
 | `evidence_declared` | The readings this claim promised to take on a pass, or `null`. A name listed here that is missing from `evidence` is a reading that was **not taken**: the claim failed, aborted, or never ran before it got there. It is not a reading of zero. |
@@ -242,7 +243,7 @@ may still change in place under version 1.
 
 The published schemas live next to this guide:
 
-- [`docs/schema/result-v1.schema.json`](schema/result-v1.schema.json)
+- [`docs/schema/result-v2.schema.json`](schema/result-v2.schema.json)
 - [`docs/schema/timeline-v1.schema.json`](schema/timeline-v1.schema.json)
 
 You do not have to validate against them on the station. They exist so a

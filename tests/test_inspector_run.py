@@ -31,7 +31,7 @@ def _publication(**changes: JsonValue) -> JsonObject:
 
 def _save(root: Path, *, log_path: str | None = "rack/timeline.jsonl") -> Path:
     result: JsonObject = {
-        "format_version": 1,
+        "format_version": 2,
         "state": "Pass",
         "failure": None,
         "timeout": None,
@@ -53,6 +53,7 @@ def _save(root: Path, *, log_path: str | None = "rack/timeline.jsonl") -> Path:
             "evidence": None,
             "evidence_declared": None,
             "measurements": [],
+            "ctx": {},
         },
     }
     path = root / "result.json"
@@ -181,7 +182,7 @@ class TestSavedRunReader:
         assert loaded.data == saved.tree.result
         assert loaded.path == path
 
-    @pytest.mark.parametrize("raw", [None, "{}", '{"format_version": 2}'])
+    @pytest.mark.parametrize("raw", [None, "{}", '{"format_version": 1}'])
     async def test_missing_or_invalid_result_returns_its_diagnostic_before_reading_logs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str | None
     ) -> None:

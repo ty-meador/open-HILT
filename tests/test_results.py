@@ -336,7 +336,7 @@ class TestInspectorJsonContract:
         result = await suite.run(env={"LOT": "42"})
         payload = json.loads(json.dumps(result.to_json()))
 
-        assert payload["format_version"] == 1
+        assert payload["format_version"] == 2
         assert payload["state"] == "Fail"
         assert payload["failure"]["received"] == "ssh://fixture"
         assert payload["ancestor_names"] == ["power"]

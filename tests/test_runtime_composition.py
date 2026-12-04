@@ -8,6 +8,7 @@ import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.lifecycle import State
+from hilt.run_data import JsonObject
 
 HANDLE_READS: list[Callable[[Mapping[str, Any]], object]] = [
     lambda ctx: ctx["session"],
@@ -71,10 +72,16 @@ class TestRuntimeComposition:
             json.loads(line)["message"] for line in firmware.log_path.read_text().splitlines()
         ]
         (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
-        assert json.loads(line.removeprefix("build_suite ctx = ")) == {
-            "incoming": "<REDACTED>" if secret else incoming
-        }
+        logged = json.loads(line.removeprefix("build_suite ctx = "))
+        assert logged == {"incoming": "<REDACTED>" if secret else incoming}
         assert station.log_path is not None
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert recorded["format_version"] == 2
+        firmware_node = recorded["summary_tree"]["children"][0]
+        assert firmware_node["name"] == "firmware"
+        assert firmware_node["ctx"] == logged
+        assert recorded["summary_tree"]["ctx"] == {}
+        assert firmware_node["children"][0]["ctx"] == {}
         assert "build_suite ctx = " not in station.log_path.read_text()
         assert messages.index(line) > next(i for i, m in enumerate(messages) if "exec routing" in m)
 
@@ -140,6 +147,8 @@ class TestRuntimeComposition:
         inputs, absent = line.removeprefix("build_suite ctx = ").split(" (absent keys ")
         assert json.loads(inputs) == {"layout": data, "alias": {"<REDACTED>": ["<REDACTED>"]}}
         assert json.loads(absent.removesuffix(")")) == ["seed", "optional"]
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert recorded["summary_tree"]["ctx"] == json.loads(inputs)
 
     @pytest.mark.parametrize("write", [False, True])
     async def test_writes_and_missing_required_reads_name_the_node_and_key(
@@ -197,6 +206,15 @@ class TestRuntimeComposition:
         ]
         assert memory.log_path is not None
         assert "build_suite ctx = " not in memory.log_path.read_text()
+        recorded = json.loads((memory.log_path.parent.parent / "result.json").read_text())
+        assert recorded["format_version"] == 2
+
+        def empty(node: JsonObject) -> None:
+            assert node["ctx"] == {}
+            for child in cast(list[JsonObject], node["children"]):
+                empty(child)
+
+        empty(cast(JsonObject, recorded["summary_tree"]))
 
     async def test_failed_setup_never_calls_the_runtime_form_to_name_pending_children(self) -> None:
         class Station(TestComponent):

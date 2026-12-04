@@ -21,6 +21,7 @@ are asyncio-native, and its headless pilot lets these screens be driven by tests
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal
@@ -42,6 +43,7 @@ from hilt.inspector_selection import InspectorSelection, SelectionView
 from hilt.inspector_timeline import TimelineDiagnostic
 from hilt.inspector_timeline_view import TimelineEntry, TimelineView
 from hilt.inspector_tree import InspectorTree, TreeLine, TreeRow, readings_not_taken
+from hilt.run_data import JsonObject
 
 type Tab = Literal["inspect", "rerun"]
 
@@ -258,13 +260,22 @@ def _pinned_window(
     return (), plain
 
 
+def _recorded_ctx(record: JsonObject) -> str:
+    """The node's ctx as one JSON object, empty when the record has none."""
+    ctx = record.get("ctx", {})
+    if not isinstance(ctx, dict):
+        ctx = {}
+    return json.dumps(ctx)
+
+
 def _log_header(
     view: SelectionView, timeline: TimelineView | None, tree: InspectorTree
 ) -> tuple[Text, Text]:
     """The two lines above the chronology: whose log this is, and where the page is.
 
     The owner is named by its drawn path, the names the tree shows from the root down,
-    so a folded component is not spelled twice.
+    so a folded component is not spelled twice. The highlighted node's ``ctx`` sits
+    on the same line as that log, the object ``result.json`` stored for the node.
     """
     owner = Text("log: ")
     if view.status == "ready" and view.owner is not None:
@@ -280,6 +291,7 @@ def _log_header(
         owner.append("not run: the node never executed", "dim")
     else:
         owner.append(f"{view.status}: {view.message or 'no chronology'}", "yellow")
+    owner.append("  ctx " + _recorded_ctx(view.selected.record))
     page = Text()
     if timeline is not None:
         page.append(f"page {timeline.page_index + 1}/{timeline.page_count}")
@@ -608,6 +620,12 @@ class InspectorApp(App[None]):
             owner.append(f"re-run unavailable: {self.session.unavailable}", "yellow")
         else:
             owner.append("not re-run yet: press Enter on a node to execute it", "dim")
+        record = (
+            self.saved_tree.rows[running].record
+            if running is not None
+            else self.saved_tree.selected.record
+        )
+        owner.append("  ctx " + _recorded_ctx(record))
         return owner, Text()
 
     def _visible_rows(self) -> tuple[TreeLine, ...]:

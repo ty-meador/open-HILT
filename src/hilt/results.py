@@ -12,10 +12,14 @@ from hilt.errors import Failure
 from hilt.lifecycle import Slot, State, TimeoutEvidence
 from hilt.run_data import JsonObject, default_run_data
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def _empty_env() -> Mapping[str, str]:
+    return {}
+
+
+def _empty_ctx() -> JsonObject:
     return {}
 
 
@@ -65,6 +69,11 @@ class SummaryTreeNode:
     ``run_data`` never reaches the file the Floor Technician and the SPC consumer open
     (issue #86). An empty tuple means the node ran and measured nothing; ``None`` means
     the node never ran, matching ``state``.
+
+    ``ctx`` is the redacted keys ``build_suite(self, ctx)`` read, with the values the
+    node's log line printed. A declared-form node, a node that read nothing, and a
+    node that never composed write an empty object, so a reader does not ask which
+    form produced the node (issue #176).
     """
 
     name: str
@@ -73,6 +82,7 @@ class SummaryTreeNode:
     failure: Failure | None = None
     timeout: TimeoutEvidence | None = None
     log_path: str | None = None
+    ctx: JsonObject = field(default_factory=_empty_ctx)
     children: tuple[SummaryTreeNode, ...] = ()
     evidence: JsonObject | None = None
     evidence_declared: tuple[str, ...] | None = None
@@ -87,6 +97,7 @@ class SummaryTreeNode:
             "failure": _failure_json(self.failure),
             "timeout": None if self.timeout is None else self.timeout.to_json(),
             "log_path": self.log_path,
+            "ctx": dict(self.ctx),
             "children": [child.to_json() for child in self.children],
             "evidence": None if self.evidence is None else dict(self.evidence),
             "evidence_declared": (

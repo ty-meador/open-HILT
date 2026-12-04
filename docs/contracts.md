@@ -231,6 +231,14 @@ is self-contained and cannot overwrite a neighboring run.
   path relative to the run directory, so the structural record reaches the temporal
   record without the live objects. It is `null` for pending nodes and nodes whose
   records roll up; the nearest ancestor with a link holds their chronology.
+- Every `summary_tree` node also carries `ctx`: the keys `build_suite(self, ctx)`
+  read, with the redacted values that node's log line printed. A redacted key's value
+  is `<REDACTED>`. A declared-form node, a node that read nothing, and a node that
+  never composed write `{}`, so a reader does not ask which form produced the node.
+  Absent keys named on the log line stay on that line. The result `format_version` is
+  `2` on every run, declared-form suites included. A version-1 `result.json` is
+  refused with an error that names the version; it is not read as data. Timeline
+  records stay at `format_version` 1.
 - On Pass, Fail, and Aborted, root `run()` atomically publishes the root
   `RunResult.to_json()` as `result.json` at the run-directory root before returning.
   The root timeline's final entry points to that file; a failed publication cannot

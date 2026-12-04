@@ -148,9 +148,19 @@ class CompositionContext(Mapping[str, object]):
             self._read(key)
         return len(self._values)
 
+    def recorded_ctx(self, redactions: Redactions) -> JsonObject:
+        """The keys this composition read, masked exactly as the log line masks them.
+
+        The object is what ``json.loads`` yields from the JSON object on the
+        ``build_suite ctx`` line. Absent keys stay on that line's suffix: a lookup
+        that missed is not a value the suite read.
+        """
+        masked = redactions.mask_json(self._reads, mask_keys=True)
+        return cast(JsonObject, json.loads(json.dumps(masked)))
+
     def log_inputs(self, redactions: Redactions) -> str:
         """Render one line, masking registered secrets before JSON escapes them."""
-        values = json.dumps(redactions.mask_json(self._reads, mask_keys=True))
+        values = json.dumps(self.recorded_ctx(redactions))
         if self._absent:
             missing = json.dumps([redactions.mask(key) for key in self._absent])
             return f"{values} (absent keys {missing})"

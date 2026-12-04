@@ -104,7 +104,7 @@ class InspectorTree:
     """Own a mutable cursor over a validated, saved root result's fixed preorder rows.
 
     Construct through ``TreeReader`` at the file boundary. The supplied result must
-    already satisfy the version-1 schema. Result and row records are retained intact
+    already satisfy the version-2 result schema. Result and row records are retained intact
     and treated as read-only; cursor operations never edit them or touch the filesystem.
 
     ``rows`` is the record, one row per saved node. ``lines`` is what a screen draws:

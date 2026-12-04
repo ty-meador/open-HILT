@@ -18,6 +18,13 @@ leave a fresh Unreleased section above it. Use the
 
 ### Changed
 
+- Every run writes one result record, `format_version` 2, declared-form suites
+  included. Each `summary_tree` node carries `ctx`: the redacted keys
+  `build_suite(self, ctx)` read, with the values that node's log line printed, or
+  `{}` when the node did not compose from ctx. The Inspector shows that object
+  beside the node's log. A version-1 `result.json` is refused with
+  `unsupported-version`, and the error cites the version. There is no 1.x reader
+  beside this one. Timeline and artifact records stay at `format_version` 1 (#176).
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
   Setup still takes only `utils`. Read instance data through the context argument
   and call `utils.register_secret(value)` to mask a credential before setup returns

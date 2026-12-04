@@ -16,11 +16,16 @@ file is present for Pass, Fail, and Aborted outcomes. Its absolute path is publi
 the final entry in the root node's timeline, with artifact name `result` and artifact
 type `run-result`; consumers do not need to derive the run directory name.
 
-## Version 1 result
+## Version 2 result
+
+2.0.0 writes this record on every run, declared-form suites included. The version-1
+schema file remains as the record of what 1.x wrote. This release does not ship a
+reader for it. A version-1 `result.json` given to the 2.0.0 reader is an
+`unsupported-version` error that cites the version; it is not decoded as a tree.
 
 | Field | JSON type | Meaning |
 |---|---|---|
-| `format_version` | integer | Schema version; currently `1`. |
+| `format_version` | integer | Schema version; currently `2`. |
 | `state` | string | One terminal state: `Pass`, `Fail`, or `Aborted`. |
 | `failure` | object or null | JSON-safe framework failure, including nested causes. |
 | `timeout` | object or null | Structured time-budget evidence when a deadline determined or contributed to this state. |
@@ -41,7 +46,7 @@ to take the reading and could not (issue #159; a hole in the series, never a zer
 `in_limits` is `true`, `false` (always `false` for a `null` value against a window), or
 `null` when no window was given, and `timestamp` is UTC ending in `Z`. `in_limits` is
 evidence, never a verdict;
-version 1 defines no aggregation, SPC, or Cpk, and an integrator must not infer them
+the record defines no aggregation, SPC, or Cpk, and an integrator must not infer them
 from the entries. Because `result.json` is the root's record, the entries a leaf
 recorded reach the file through `measurements` on its `summary_tree` node, not
 through this `run_data`.
@@ -52,7 +57,7 @@ decoder by `format_version` (see [Versioning policy](#versioning-policy)).
 
 ### The `env` snapshot is filtered by the run, not by the schema
 
-Version 1 publishes the run environment as the run declared it. `TestComponent.run()` and
+The record publishes the run environment as the run declared it. `TestComponent.run()` and
 `TestUtils` accept **either** `env_allow` **or** `env_deny` (both is a `ValueError`): a
 list of regular expressions matched with `re.search` against each variable's *name*.
 `TOKEN` therefore matches `GITLAB_TOKEN`; anchor as `^HOME$` for an exact name. With an
@@ -125,8 +130,9 @@ A run therefore produces two versioned records, and each carries its own
 
 The two version numbers move independently. The summary tree links the structural view
 to the temporal view through each node's `log_path` (ruling on issue #106, 2026-09-04:
-the link is additive within result version 1). An Inspector selects a node in the tree,
-resolves `log_path` against the run directory, and reads that node's chronology.
+the link was additive within result version 1, and it remains on version 2). An
+Inspector selects a node in the tree, resolves `log_path` against the run directory,
+and reads that node's chronology.
 
 ## Versioning policy
 
@@ -153,13 +159,14 @@ One rule governs all of them.
 4. **The records version independently.** Bumping the result does not bump the
    timeline, and the reverse. The per-node `log_path` link is additive within result
    version 1 (ruling on issue #106, 2026-09-04).
-5. **Every change amends the schema in the same MR.** A field added within version 1
-   appears in the version-1 schema and in this document before the framework emits it.
+5. **Every change amends the schema in the same MR.** A field added within a version
+   appears in that version's schema and in this document before the framework emits it.
    The self-tests close every framework-owned object against its schema, so an emitted
    field the schema does not name is a red gate, not a silent contract change. A bump
-   publishes a new schema file and leaves the previous one in place: a run directory
-   written under version 1 stays readable by a version-1 consumer for as long as the
-   record exists.
+   publishes a new schema file and leaves the previous one in place. 2.0.0 is the
+   exception Ty named for the result record: one format every run, and no 1.x reader
+   kept alongside. The version-1 result schema stays in the tree. The reader in this
+   release accepts result `format_version` 2 only.
 
 Before 1.0.0 the record may change in place under version 1, because no consumer
 exists to break; the `type` vocabulary was renamed this way to match the composition
@@ -171,7 +178,7 @@ nullable this way for a reading not taken (ruling on issue #159, 2026-10-20). Fr
 
 | Record | Schema | Draft |
 |---|---|---|
-| Result | [`docs/schema/result-v1.schema.json`](schema/result-v1.schema.json) | JSON Schema 2020-12 |
+| Result | [`docs/schema/result-v2.schema.json`](schema/result-v2.schema.json) | JSON Schema 2020-12 |
 | Timeline | [`docs/schema/timeline-v1.schema.json`](schema/timeline-v1.schema.json) | JSON Schema 2020-12 |
 | Artifact envelope | [`docs/schema/artifact-v1.schema.json`](schema/artifact-v1.schema.json) | JSON Schema 2020-12 |
 
@@ -196,7 +203,7 @@ The root `run-result` pointer instead uses the result schema; it is not an envel
 
 ## Summary tree node
 
-Every `summary_tree` node contains exactly these version-1 fields:
+Every `summary_tree` node contains exactly these version-2 fields:
 
 | Field | JSON type | Meaning |
 |---|---|---|
@@ -206,6 +213,7 @@ Every `summary_tree` node contains exactly these version-1 fields:
 | `failure` | object or null | JSON-safe failure for this exact node. |
 | `timeout` | object or null | Structured time-budget evidence for this exact node. |
 | `log_path` | string or null | POSIX path of this node's `timeline.jsonl`, relative to the run directory. Null when the node never ran or when its records rolled up into an ancestor. |
+| `ctx` | object | The keys `build_suite(self, ctx)` read, with the redacted values the node's log line printed. A redacted key's value is `<REDACTED>`. An empty object when the node used the declared form, read nothing, or never composed. Always present. Keys are the suite's, so the object stays open. |
 | `children` | array | Ordered child nodes. Groups retain declaration order after settlement. |
 | `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})` or `TestFailure(..., evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none. |
 | `evidence_declared` | array of string or null | The keys the leaf's `@evidence` declaration promised on `PASS`, in declaration order. A declared key absent from `evidence` is a reading that was not taken; show it by name. Null when the node is not a leaf or declared nothing. |
