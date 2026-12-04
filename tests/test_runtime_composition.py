@@ -1,7 +1,7 @@
 """Runtime composition records the setup data that determined the procedure."""
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypedDict, cast
 
 import pytest
@@ -223,3 +223,35 @@ class TestRuntimeComposition:
         result = await Station(name="station").run()
         assert isinstance(result.failure, ContractViolation)
         assert "build_suite ctx requires plain string keys" in result.failure.fail_message
+
+    async def test_setup_mapping_is_sampled_once_for_composition_and_the_claim(self) -> None:
+        readings = iter(["bridge", "direct"])
+
+        class Setup(Mapping[str, str]):
+            def __iter__(self) -> Iterator[str]:
+                yield "incoming"
+
+            def __len__(self) -> int:
+                return 1
+
+            def __getitem__(self, key: str) -> str:
+                if key != "incoming":
+                    raise KeyError(key)
+                return next(readings)
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> Mapping[str, str]:
+                return Setup()
+
+            def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                return self.test(ctx["incoming"], self._claim, ctx["incoming"])
+
+            async def _claim(
+                self, ctx: Mapping[str, str], utils: TestUtils, chosen: str
+            ) -> Verdict:
+                assert chosen == ctx["incoming"]
+                return PASS
+
+        result = await Station(name="station").run()
+        assert result.state is State.PASS
+        assert result.summary_tree.children[0].name == "bridge"

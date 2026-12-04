@@ -2013,11 +2013,13 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # TestUtils; CtxT only exists for the suite author's own annotations, so
             # the framework narrows here rather than asking user code to cast (#75).
             configured = await self.configure(cast("TestUtils[CtxT]", utils))
-            runtime.merge_context(configured)
             if type(self)._runtime_composition:
-                # Capture what this setup supplied before post-configure observers run.
-                # A root seed and a later mutation of setup's dict are not its return.
-                return CompositionContext(self.name, configured, runtime.ctx.redacted)
+                # Materialize setup's return once. A live Mapping could otherwise
+                # choose one procedure and give its claims a different reading.
+                provided = dict(configured.items())
+                runtime.merge_context(provided)
+                return CompositionContext(self.name, provided, runtime.ctx.redacted)
+            runtime.merge_context(configured)
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()
