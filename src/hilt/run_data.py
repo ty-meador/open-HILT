@@ -162,10 +162,19 @@ class CompositionContext(Mapping[str, object]):
         return cast(JsonObject, json.loads(json.dumps(sealed)))
 
     def log_inputs(self, redactions: Redactions) -> str:
-        """Render one line, masking registered secrets before JSON escapes them."""
-        values = json.dumps(self.recorded_ctx(redactions))
+        """Render one line, masking registered secrets before JSON escapes them.
+
+        Non-ASCII stays a character. An ASCII hex escape of U+2009 contains the
+        digits of a short credential, and the logger's text mask would split the
+        line so it no longer parses or matches the node's ``ctx``.
+        """
+        values = json.dumps(self.recorded_ctx(redactions), allow_nan=False, ensure_ascii=False)
         if self._absent:
-            missing = json.dumps([redactions.mask(key) for key in self._absent])
+            missing = json.dumps(
+                [redactions.mask(key) for key in self._absent],
+                allow_nan=False,
+                ensure_ascii=False,
+            )
             return f"{values} (absent keys {missing})"
         return values
 

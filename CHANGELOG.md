@@ -41,7 +41,9 @@ leave a fresh Unreleased section above it. Use the
 
 - A short numeric credential such as `200` no longer splits the `build_suite ctx`
   line from the node's `ctx`: both stay one JSON object, and the needle stays off
-  both. The Re-Run header omits `ctx` until the bench has its own record.
+  both. A character whose ASCII escape would contain that credential, such as
+  U+2009, stays the character on the line and on the node. The Re-Run header omits
+  `ctx` until the bench has its own record.
   `SummaryTreeNode.ctx` is keyword-only, so a positional `children` argument still
   binds (#176).
 - A failed `configure()` records the declared children as pending. A technician can

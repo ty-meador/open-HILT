@@ -307,3 +307,37 @@ class TestRuntimeComposition:
         assert recorded["summary_tree"]["ctx"] == logged
         assert "code is <REDACTED>" in messages
         assert "200" not in line
+
+    async def test_a_thin_space_beside_a_numeric_credential_keeps_one_object(
+        self,
+    ) -> None:
+        incoming = "1\u2009V"
+        seen: list[object] = []
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, str]:
+                utils.register_secret("200")
+                return {"incoming": incoming}
+
+            def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                seen.append(ctx["incoming"])
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, str], utils: TestUtils) -> Verdict:
+                utils.logger.info("incoming is %s", ctx["incoming"])
+                return PASS
+
+        station = Station(name="station")
+        result = await station.run()
+        assert result.state is State.PASS
+        assert seen == [incoming]
+        assert station.log_path is not None
+        timeline = station.log_path.read_text()
+        messages = [json.loads(line)["message"] for line in timeline.splitlines()]
+        (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
+        logged = json.loads(line.removeprefix("build_suite ctx = "))
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert logged == {"incoming": incoming}
+        assert recorded["summary_tree"]["ctx"] == logged
+        assert f"incoming is {incoming}" in messages
+        assert "200" not in line
