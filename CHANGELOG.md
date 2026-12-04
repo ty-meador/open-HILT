@@ -10,6 +10,12 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+### Added
+
+- `build_suite(self, ctx)` can choose a procedure from the node’s setup data. The
+  node timeline names the inputs used and masks secrets. Reads that reach a live
+  handle raise a contract violation before a child runs (#175).
+
 ### Changed
 
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.

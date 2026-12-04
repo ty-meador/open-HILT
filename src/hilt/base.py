@@ -53,7 +53,7 @@ from hilt.lifecycle import (
 from hilt.measurement import current_utils
 from hilt.redaction import compile_redact_ctx
 from hilt.results import NodeType, RunResult, SummaryTreeNode
-from hilt.run_data import MEASUREMENTS_KEY, JsonObject, snapshot_run_data
+from hilt.run_data import MEASUREMENTS_KEY, CompositionContext, JsonObject, snapshot_run_data
 from hilt.utils import NodeRuntime, RunContext, TestUtils, node_runtime
 from hilt.verdict import Verdict
 
@@ -415,6 +415,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     Evidence Contract). An invalid declaration is a ``TypeError`` at class definition.
     """
 
+    _runtime_composition: ClassVar[bool] = False
     _redact_ctx_patterns: ClassVar[tuple[re.Pattern[str], ...]] = ()
 
     def __init__(
@@ -523,6 +524,19 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "build_suite is a pure table of contents and must not await"
             )
             raise TypeError(msg)
+
+        parameters = inspect.signature(
+            build_suite_function, annotation_format=Format.STRING
+        ).parameters.values()
+        if len(parameters) not in (1, 2) or any(
+            p.kind not in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) or p.default is not p.empty
+            for p in parameters
+        ):
+            raise TypeError(
+                f"{cls.__name__}.build_suite must take (self) or (self, ctx) "
+                "as required positional parameters"
+            )
+        cls._runtime_composition = len(parameters) == 2
 
     def __setattr__(self, name: str, value: object) -> None:
         """Permit author state only while the most-derived constructor is running."""
@@ -801,10 +815,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         """
         return cast(CtxT, {})
 
-    def build_suite(self) -> TestComponent[Any]:
+    def build_suite(self, *args: Any, **kwargs: Any) -> TestComponent[Any]:
         """Return this node's authored composition.
 
-        Subclasses provide a pure table of contents assembled with ``self.test()``,
+        Subclasses declare ``build_suite(self)`` or ``build_suite(self, ctx: CtxT)``.
+        The second form reads a data-only snapshot of its own setup return.
+        Both provide a table of contents assembled with ``self.test()``,
         ``self.sequence()``, and ``self.parallel()``.
         """
         detail = (
@@ -1219,7 +1235,14 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             return configured
                         runtime.log_exec_routing()
                         await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
-                        suite = self.build_suite()
+                        if type(self)._runtime_composition:
+                            snapshot = cast(CompositionContext, configured.value)
+                            suite = self.build_suite(snapshot)
+                            utils.logger.info(
+                                "build_suite ctx = %s", snapshot.log_inputs(runtime.redactions)
+                            )
+                        else:
+                            suite = self.build_suite()
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)
                     # The authored suite is this node's only child, position 0; the
                     # selection was checked against the declared tree in ``run``.
@@ -1869,6 +1892,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             child_trees = ()
         else:
             try:
+                if type(self)._runtime_composition:
+                    raise ContractViolation(
+                        self.name, "build_suite ctx is available only after configure()"
+                    )
                 child_trees = (self.build_suite()._pending_summary_tree(on_declaration_error),)
             except Exception as error:
                 if on_declaration_error is None:
@@ -1987,6 +2014,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # the framework narrows here rather than asking user code to cast (#75).
             configured = await self.configure(cast("TestUtils[CtxT]", utils))
             runtime.merge_context(configured)
+            if type(self)._runtime_composition:
+                # Capture what this setup supplied before post-configure observers run.
+                # A root seed and a later mutation of setup's dict are not its return.
+                return CompositionContext(self.name, configured, runtime.ctx.redacted)
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()

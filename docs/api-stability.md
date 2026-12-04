@@ -27,6 +27,15 @@ The utility accepts a string and masks subsequent records run-wide, including a 
 before setup returns. Returning a value under a declared redacted key still registers it.
 Integration hooks retain their separate before/after context objects.
 
+A declared `build_suite(self)` still builds from construction inputs. A suite can
+now declare `build_suite(self, ctx: MyCtx)` to choose its procedure after setup.
+The snapshot contains this instance's setup return. Read entries as plain JSON
+data. Lists and dictionaries come back as detached copies. An entry containing
+a handle raises a named `ContractViolation` when read, including through mapping
+helpers. Redacted entries retain their real values during composition. The node
+timeline masks them on its single `build_suite ctx` line. An optional lookup that
+takes a default records the missing key separately.
+
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse
 the 1.x call with those same arguments. A 1.x callback that takes one framework
