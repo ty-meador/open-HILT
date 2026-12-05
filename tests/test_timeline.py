@@ -32,11 +32,11 @@ class TestPersistedTimeline:
             def build_suite(self) -> TestComponent:
                 return self.test("read banner", self._read)
 
-            async def _read(self, utils: TestUtils) -> Verdict:
-                message = f"{banner} {utils.ctx['session']}"
+            async def _read(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                message = f"{banner} {ctx['session']}"
                 utils.logger.info("%s", message)
                 await utils.capture_artifact(Artifact(name="banner", type="survey", data=message))
-                if utils.ctx["session"] == secret:
+                if ctx["session"] == secret:
                     return PASS
                 raise TestFailure("session changed during capture")
 
