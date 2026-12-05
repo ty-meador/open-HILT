@@ -1369,6 +1369,10 @@ class TestLogHeader:
         owner, page = _log_header(SelectionView(row, None, "idle"), None, tree)
         assert (owner.plain, page.plain) == ("log: idle: no chronology  ctx {}", "")
 
+        row.record["composition"] = "runtime"
+        owner, _ = _log_header(SelectionView(row, None, "not-run"), None, tree)
+        assert "children require runtime setup" in owner.plain
+
 
 class TestArtifactScreen:
     async def test_a_digit_opens_the_numbered_capture_and_b_returns_to_the_log(

@@ -14,8 +14,9 @@ from pathlib import Path
 import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
+from hilt.base import SubtreePath
 from hilt.lifecycle import State
-from hilt.results import RunResult, SummaryTreeNode
+from hilt.results import NodeType, RunResult, SummaryTreeNode
 
 
 def _states(result: RunResult) -> dict[str, State | None]:
@@ -177,5 +178,14 @@ async def test_position_below_runtime_setup_is_checked_as_the_unit_composes(
     assert trace == (["compose", "write"] if expected is State.PASS else ["compose"])
     if expected is State.ABORTED:
         assert result.failure is not None
+        assert result.is_bug is False
         assert f"position {position}" in result.failure.fail_message
         assert result.summary_tree.children[0].children[0].state is None
+
+
+async def test_incomplete_saved_identity_path_is_refused_before_setup() -> None:
+    trace: list[str] = []
+    selected = SubtreePath((0, 1), (("bench", NodeType.SUITE),))
+    with pytest.raises(ContractViolation, match="one identity per node"):
+        await _Bench("bench", trace).run(subtree=selected)
+    assert trace == []

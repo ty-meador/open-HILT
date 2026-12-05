@@ -477,3 +477,39 @@ async def test_fresh_factory_must_match_saved_ancestors_before_setup(
     assert session.scratch_root is not None
     assert list(session.scratch_root.rglob("result.json")) == []
     session.close()
+
+
+async def test_equal_sized_declared_trees_refuse_a_claim_under_a_different_parent(
+    tmp_path: Path,
+) -> None:
+    moved = False
+
+    class Rack(TestComponent):
+        def build_suite(self) -> TestComponent:
+            left = [self.test("read", self._read)]
+            right = [self.test("read", self._read)]
+            (right if moved else left).append(self.test("calibrate", self._read))
+            return self.sequence([self.sequence("left", left), self.sequence("right", right)])
+
+        async def _read(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            return PASS
+
+    def factory() -> TestComponent:
+        return Rack(name="rack")
+
+    unit = factory()
+    await unit.run()
+    assert unit.log_path is not None
+    saved = await SavedRunReader().read(unit.log_path.parent.parent / "result.json")
+    assert isinstance(saved, SavedRun)
+    session = RerunSession(saved, factory, scratch_parent=tmp_path)
+    await session.prepare()
+    moved = True
+    mismatch = first_mismatch(saved.tree.rows, declared_tree(factory()))
+    assert mismatch is not None
+    assert "child positions (0, 1, 1)" in mismatch
+    await session.run(3)
+    assert session.diagnostic is not None
+    assert "changed shape" in session.diagnostic
+    assert session.record(3) is None
+    session.close()
