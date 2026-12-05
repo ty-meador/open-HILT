@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import cast
 
 from hilt.errors import ContextImmutable, ContextInsufficient, ContractViolation
-from hilt.redaction import REDACTED, Redactions, json_line
+from hilt.redaction import REDACTED, Redactions
 
 type JsonScalar = bool | int | float | str | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -148,34 +148,36 @@ class CompositionContext(Mapping[str, object]):
             self._read(key)
         return len(self._values)
 
-    def recorded_ctx(self, redactions: Redactions) -> JsonObject:
-        """The keys this composition read, masked exactly as the log line masks them.
+    def record(self, redactions: Redactions) -> tuple[JsonObject, str]:
+        """Return the reads as the node records them, and the log text that prints them.
 
-        The object is what ``json.loads`` yields from the JSON object on the
-        ``build_suite ctx`` line. Absent keys stay on that line's suffix: a lookup
-        that missed is not a value the suite read. The object is sealed against the
-        logger's own text mask (:meth:`Redactions.seal_json`), so the line that
-        carries it is not rewritten and the record and the line stay one object.
+        The reads are redacted once, as a value. A redacted key shows
+        :data:`REDACTED` by name, and every other string, keys included, is masked
+        against the run's registry. That one object is the node's ``ctx`` and the
+        JSON in the text, so the record and its log line cannot disagree (issue #176).
 
-        The record is always an object. When the reads taken together still spell a
-        secret, there is no smaller part left to seal, and the record says only that
-        something was read and none of it is shown.
+        The text is final: the caller writes it without masking it again. A text
+        mask matches the encoding where the value mask matched the value (the digits
+        of an escape or of a number, the letters of the marker itself), so a second
+        pass would rewrite a line that already hides every secret, and the line would
+        stop parsing to the record.
+
+        Absent keys follow the object in the text and stay out of the record. A
+        lookup that missed is not a value the suite read.
         """
-        sealed = redactions.seal_json(self._reads)
-        if not isinstance(sealed, dict):
-            sealed = {REDACTED: REDACTED}
-        return cast(JsonObject, json.loads(json.dumps(sealed)))
-
-    def log_inputs(self, redactions: Redactions) -> str:
-        """Render the sealed reads, and the sealed absent keys, as one line.
-
-        Both parts are rendered by :func:`json_line`, the text the seal judged.
-        """
-        values = json_line(self.recorded_ctx(redactions))
+        reads: JsonObject = {
+            redactions.mask(key): (
+                REDACTED
+                if key in self._secret_keys
+                else cast(JsonValue, deepcopy(redactions.mask_json(value, mask_keys=True)))
+            )
+            for key, value in self._reads.items()
+        }
+        text = json.dumps(reads)
         if self._absent:
-            missing = json_line(redactions.seal_json(list(self._absent)))
-            return f"{values} (absent keys {missing})"
-        return values
+            missing = json.dumps([redactions.mask(key) for key in self._absent])
+            text = f"{text} (absent keys {missing})"
+        return reads, text
 
 
 def snapshot_run_data(

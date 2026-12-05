@@ -17,7 +17,6 @@ appears, not only under the key that declared it.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, cast, final
@@ -108,18 +107,11 @@ class Redactions:
         self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
 
     def mask(self, text: str) -> str:
-        """Return ``text`` with every registered secret replaced by :data:`REDACTED`.
-
-        A marker is never searched. One already in ``text`` is left whole, and so is
-        one this call wrote for a longer secret. A secret spelled inside the marker,
-        such as ``RED``, would otherwise rewrite it, and a record masked where it is
-        built and again where it is logged would stop agreeing with itself. Masking
-        a masked text returns it unchanged.
-        """
-        parts = text.split(REDACTED)
+        """Return ``text`` with every registered secret replaced by :data:`REDACTED`."""
         for value in self._values:
-            parts = [piece for part in parts for piece in part.split(value)]
-        return REDACTED.join(parts)
+            if value in text:
+                text = text.replace(value, REDACTED)
+        return text
 
     def mask_json(self, value: Any, *, mask_keys: bool = False) -> Any:
         """Return a copy of a JSON-shaped value with every secret string masked.
@@ -147,46 +139,3 @@ class Redactions:
                 for key, item in items
             }
         return value
-
-    def seal_json(self, value: Any) -> Any:
-        """Return a masked copy of a JSON value whose line text :meth:`mask` leaves alone.
-
-        The scoped logger masks every rendered line as text, and the text of a JSON
-        value is not the value. A control character is written as an escape, a number
-        as its digits, a mapping with its punctuation, and a secret can match any of
-        them: ``001`` inside the escape JSON writes for the ESC of a console banner,
-        ``200`` inside ``"code": 200``. The logger would then cut into the encoding,
-        and the line would no longer parse to the object the record holds.
-
-        So each part is judged by the test the logger will apply, on the text the
-        line will carry (:func:`json_line`). A string, a key, a scalar, or a whole
-        container that :meth:`mask` would still rewrite becomes :data:`REDACTED`.
-        The result is one object for the record and the line. Sealing by the mask
-        itself, and not by a list of encodings, is what keeps a new escape from
-        reopening the gap. An empty registry returns ``value`` unchanged.
-        """
-        if not self._values:
-            return value
-        sealed: Any = value
-        if isinstance(value, str):
-            sealed = self.mask(value)
-        elif isinstance(value, list | tuple):
-            sealed = [self.seal_json(item) for item in cast("Sequence[object]", value)]
-        elif isinstance(value, Mapping):
-            items = cast("Mapping[object, object]", value).items()
-            sealed = {
-                self.seal_json(key) if isinstance(key, str) else key: self.seal_json(item)
-                for key, item in items
-            }
-        line = json_line(sealed)
-        return sealed if self.mask(line) == line else REDACTED
-
-
-def json_line(value: Any) -> str:
-    """Render a JSON value as the scoped log prints it on one line.
-
-    Non-ASCII stays a character, so a thin space is not spelled with the digits of
-    its code point and sealed for a credential it never held. :meth:`Redactions.seal_json`
-    judges this exact text; a line rendered any other way is not the text it judged.
-    """
-    return json.dumps(value, allow_nan=False, ensure_ascii=False)

@@ -33,12 +33,10 @@ The snapshot contains this instance's setup return. Read entries as plain JSON
 data. Lists and dictionaries come back as detached copies. An entry containing
 a handle raises a named `ContractViolation` when read, including through mapping
 helpers. Redacted entries retain their real values during composition. The node
-timeline and the node's `ctx` are one sealed object. The marker `<REDACTED>`
-is never rewritten, and a reading whose JSON text holds a secret is sealed
-whole, on that line and in the record. A secret that is JSON punctuation
-(a lone `"`, `{`, or `: `) can still mask the line's own framing, so the
-line does not parse; nothing leaks. An optional lookup that takes a default
-records the missing key separately, sealed the same way. Every run writes result `format_version` 2, including
+timeline masks them on its single `build_suite ctx` line, and the node's `ctx` in
+`result.json` is the object that line prints. An optional lookup that takes a
+default records the missing key on the line, not in `ctx`. Every run writes
+result `format_version` 2, including
 a declared-form suite, whose nodes carry `{}`. The 2.0.0 reader accepts only that
 version. A version-1 `result.json` is an `unsupported-version` error that cites the
 version; it is not read as a tree. Timeline and artifact envelopes stay at

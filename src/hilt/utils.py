@@ -450,6 +450,27 @@ class ScopedLogger(logging.LoggerAdapter[logging.Logger]):
                 )
         super().log(level, msg, *args, **kwargs)
 
+    def _record_redacted(self, level: int, message: str) -> None:
+        """Write a line the framework rendered from a value it has already redacted.
+
+        :meth:`log` masks its message as text, which is the only mask an authored
+        line can be given. A JSON value the framework masked string by string must
+        not take that second pass. Text matches where the value did not (the digits
+        of an escape or of a number, the letters of the marker), and the line would
+        stop parsing to the object the record holds (issue #176). The caller answers
+        for ``message``; nothing here inspects it. Private, so authored code has no
+        unmasked path to the record.
+        """
+        if self._timeline is not None and self._timeline_paths is not None:
+            self._timeline.write(
+                self._timeline_paths,
+                scope=self._scope,
+                level=level,
+                message=message,
+                extra=None,
+            )
+        super().log(level, message)
+
     @property
     def scope(self) -> tuple[str, ...]:
         """Root-to-current-node path attached to every emitted record."""
@@ -980,6 +1001,17 @@ class NodeRuntime:
         and the route is not final until it returns.
         """
         self.logger.info("exec routing: %s", self.routing.routing_line())
+
+    def log_composition(self, inputs: str) -> None:
+        """Record the ctx ``build_suite`` read, once, when the tree is composed.
+
+        ``inputs`` is the text :meth:`CompositionContext.record` rendered from the
+        node's redacted ``ctx``. It is written as rendered, so the line parses to the
+        object ``result.json`` holds for this node.
+        """
+        self.logger._record_redacted(  # pyright: ignore[reportPrivateUsage]
+            logging.INFO, f"build_suite ctx = {inputs}"
+        )
 
     async def disconnect_opened(self) -> None:
         """Close remotes and device-API sessions this node opened."""

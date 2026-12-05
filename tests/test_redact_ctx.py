@@ -285,27 +285,6 @@ class TestRedactions:
         untouched = {"a": "plain"}
         assert Redactions().mask_json(untouched) is untouched
 
-    def test_an_encoded_number_that_contains_a_secret_seals_to_redacted(self) -> None:
-        redactions = Redactions()
-        redactions.register("200")
-        payload = {"code": 200, "sid": "200", "other": 20, "banks": [200, 20]}
-        assert redactions.seal_json(payload) == {
-            "code": REDACTED,
-            "sid": REDACTED,
-            "other": 20,
-            "banks": [REDACTED, 20],
-        }
-        plain = {"code": 200}
-        assert Redactions().seal_json(plain) is plain
-
-    def test_a_marker_is_never_rewritten_and_masking_twice_changes_nothing(self) -> None:
-        redactions = Redactions()
-        redactions.register("hunter2")
-        redactions.register("RED")
-        once = redactions.mask("pw=hunter2 lamp=RED seen=<REDACTED>")
-        assert once == f"pw={REDACTED} lamp={REDACTED} seen={REDACTED}"
-        assert redactions.mask(once) == once
-
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:
@@ -538,6 +517,30 @@ class TestRecordContainment:
         assert suite.log_path is not None
         assert f"checking session {REDACTED}" in suite.log_path.read_text()
         assert _SID.encode() not in _evidence(result, tmp_path / "artifacts", caplog)
+
+    async def test_a_secret_that_contains_the_marker_is_masked_whole(self) -> None:
+        # A mask that set existing markers aside before it searched would split this
+        # credential at the marker, match neither half, and write it back verbatim.
+        secret = f"hilt-176-{REDACTED}-credential"
+
+        class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                utils.register_secret(secret)
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                utils.logger.info("session %s opened", secret)
+                return PASS
+
+        suite = Suite(name="pihole")
+        assert (await suite.run()).state is State.PASS
+        assert suite.log_path is not None
+        timeline = suite.log_path.read_text()
+        assert f"session {REDACTED} opened" in timeline
+        assert secret not in timeline
 
     async def test_returned_secret_masks_claims_without_early_registration(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

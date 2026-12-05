@@ -1240,16 +1240,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         if type(self)._runtime_composition:
                             snapshot = cast(CompositionContext, configured.value)
                             suite = self.build_suite(snapshot)
-                            # Seal the same object the log line prints. A later read of
-                            # the snapshot must not change the record.
-                            object.__setattr__(
-                                self,
-                                "_recorded_ctx",
-                                snapshot.recorded_ctx(runtime.redactions),
-                            )
-                            utils.logger.info(
-                                "build_suite ctx = %s", snapshot.log_inputs(runtime.redactions)
-                            )
+                            # Taken once, when composition returns: a later read of the
+                            # snapshot must not change the record, and the line must
+                            # print the object the node carries, not a second rendering.
+                            recorded, inputs = snapshot.record(runtime.redactions)
+                            object.__setattr__(self, "_recorded_ctx", recorded)
+                            runtime.log_composition(inputs)
                         else:
                             suite = self.build_suite()
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)

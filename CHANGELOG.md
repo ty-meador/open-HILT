@@ -21,7 +21,9 @@ leave a fresh Unreleased section above it. Use the
 - Every run writes one result record, `format_version` 2, declared-form suites
   included. Each `summary_tree` node carries `ctx`: the redacted keys
   `build_suite(self, ctx)` read, with the values that node's log line printed, or
-  `{}` when the node did not compose from ctx. The Inspector shows that object
+  `{}` when the node did not compose from ctx. The line is rendered from that
+  object, which is redacted once as a value, so it always parses to the node's
+  `ctx`, whatever a registered secret spells. The Inspector shows the object
   beside the node's log. A version-1 `result.json` is refused with
   `unsupported-version`, and the error cites the version. There is no 1.x reader
   beside this one. Timeline and artifact records stay at `format_version` 1 (#176).
@@ -39,15 +41,6 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
-- A reading whose JSON text contains a registered secret no longer splits the
-  `build_suite ctx` line from the node's `ctx`. Strings, keys, scalars, and whole
-  containers are sealed by the logger's own mask, and `<REDACTED>` is never
-  rewritten, so both surfaces stay one object and the needle stays off both.
-  A character such as U+2009 stays the character. A secret that is JSON
-  punctuation (a lone `"`, `{`, or `: `) can still mask the line's framing, so
-  that line does not parse; nothing leaks. The Re-Run header omits `ctx` until
-  the bench has its own record. `SummaryTreeNode.ctx` is keyword-only, so a
-  positional `children` argument still binds (#176).
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.
