@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import json
 import logging
 import math
 import os
@@ -18,7 +17,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn, cast, final, overload
 
 from hilt.arp import ArpResolver
-from hilt.artifacts import ENVELOPE_FIELDS, Artifact
+from hilt.artifacts import ENVELOPE_FIELDS, Artifact, record_json
 from hilt.device_api import CoapInterface, DeviceApi, DeviceApiInterface, HttpInterface
 from hilt.errors import (
     ContextImmutable,
@@ -233,7 +232,7 @@ class _ArtifactStore:
         payload = artifact.to_json()
         if self._redactions is not None:
             payload = self._redactions.mask_record(payload, framework=ENVELOPE_FIELDS)
-        serialized = self._serialize(payload)
+        serialized = record_json(payload, indent=2) + "\n"
         temporary = self._write_temporary(serialized, kind="artifact")
         try:
             timestamp = artifact.timestamp.strftime("%Y%m%dT%H%M%S.%fZ")
@@ -257,7 +256,7 @@ class _ArtifactStore:
 
     def _persist_result_sync(self, result: RunResult) -> Path:
         """Serialize and atomically publish the root result from an executor thread."""
-        serialized = self._serialize(result.to_json())
+        serialized = record_json(result.to_json(), indent=2) + "\n"
         temporary = self._write_temporary(serialized, kind="result")
         destination = self._root / "result.json"
         try:
@@ -265,17 +264,6 @@ class _ArtifactStore:
             return destination
         finally:
             temporary.unlink(missing_ok=True)
-
-    @staticmethod
-    def _serialize(payload: object) -> str:
-        serialized = json.dumps(
-            payload,
-            allow_nan=False,
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
-        return f"{serialized}\n"
 
     def _write_temporary(self, serialized: str, *, kind: str) -> Path:
         """Write and fsync one private file for a later atomic publication."""

@@ -67,6 +67,9 @@ leave a fresh Unreleased section above it. Use the
   framework's artifact pointer is logged as made. A suite's own values are redacted
   as before, including a field a `TestFailure` subclass adds or rewrites under one
   of those names (#176).
+- A stray byte preserved by `surrogateescape` can now be recorded in setup data,
+  an authored log, or a captured artifact. The run keeps its verdict and the saved
+  record keeps the escaped reading (#179).
 
 ## [1.1.0] - 2026-11-22
 

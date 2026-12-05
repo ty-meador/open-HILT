@@ -16,6 +16,11 @@ file is present for Pass, Fail, and Aborted outcomes. Its absolute path is publi
 the final entry in the root node's timeline, with artifact name `result` and artifact
 type `run-result`; consumers do not need to derive the run directory name.
 
+The result, artifact envelopes, and both timelines are UTF-8. When a bench returns
+text decoded with Python's `surrogateescape`, a byte such as `0x80` appears on disk
+as `\udc80`. Reading the JSON restores that lone surrogate. An authored literal
+backslash is escaped separately, so the two readings remain distinguishable.
+
 ## Version 2 result
 
 2.0.0 writes this record on every run, declared-form suites included. The version-1

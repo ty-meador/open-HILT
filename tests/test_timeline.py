@@ -17,6 +17,52 @@ def _records(path: Path) -> list[dict[str, object]]:
 
 
 class TestPersistedTimeline:
+    async def test_bench_bytes_survive_logging_and_capture_after_redaction(
+        self, tmp_path: Path
+    ) -> None:
+        banner = "µV " + b"fw\x80".decode("utf-8", errors="surrogateescape")
+        secret = "private\udcffreading"
+
+        class Suite(TestComponent):
+            redact_ctx = ("session",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, str]:
+                return {"session": secret}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("read banner", self._read)
+
+            async def _read(self, utils: TestUtils) -> Verdict:
+                message = f"{banner} {utils.ctx['session']}"
+                utils.logger.info("%s", message)
+                await utils.capture_artifact(Artifact(name="banner", type="survey", data=message))
+                if utils.ctx["session"] == secret:
+                    return PASS
+                raise TestFailure("session changed during capture")
+
+        suite = Suite(name="serial")
+        result = await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+
+        assert result.state is State.PASS
+        assert suite.log_path is not None
+        expected = f"{banner} <REDACTED>"
+        records = _records(suite.log_path)
+        assert any(record["message"] == expected for record in records)
+        pointer = next(record for record in records if record.get("artifact_name") == "banner")
+        capture_path = Path(str(pointer["artifact_path"]))
+        capture = await asyncio.to_thread(capture_path.read_text, encoding="utf-8")
+        assert json.loads(capture)["data"] == expected
+        human = suite.log_path.with_name("timeline.log").read_text(encoding="utf-8")
+        assert "[INFO]: µV fw\\udc80 <REDACTED>\n" in human
+
+    def test_timeline_directory_accepts_a_scope_with_a_lone_surrogate(self, tmp_path: Path) -> None:
+        timeline = RunTimeline(tmp_path)
+        scope = ("probe\ud800",)
+        paths = timeline.register(scope)
+        timeline.write(paths, scope=scope, level=20, message="ready", extra=None)
+        timeline.close(paths)
+        assert _records(paths.json_lines)[0]["scope"] == list(scope)
+
     async def test_run_streams_per_owner_logs_and_artifact_pointers(self, tmp_path: Path) -> None:
         captured: list[Path] = []
 
