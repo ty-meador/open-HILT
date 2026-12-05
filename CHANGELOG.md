@@ -17,6 +17,9 @@ leave a fresh Unreleased section above it. Use the
 - A configure timeout or integration halt records unexecuted children as pending.
   Each verdict and log link belongs to the position that ran. A broken declaration
   is logged beside the original cause (#172).
+- A stray byte preserved by `surrogateescape` can now be recorded in setup data,
+  an authored log, or a captured artifact. The run keeps its verdict and the saved
+  record keeps the escaped reading (#179).
 
 ## [1.1.0] - 2026-11-22
 

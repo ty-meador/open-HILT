@@ -39,7 +39,6 @@ import argparse
 import asyncio
 import importlib
 import importlib.util
-import json
 import logging
 import os
 import sys
@@ -48,6 +47,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, NoReturn, TextIO, cast, final
 
+from hilt.artifacts import record_json
 from hilt.base import TestComponent
 from hilt.errors import HiltError
 from hilt.inspector_app import InspectorApp
@@ -519,13 +519,7 @@ class HiltCommand:
                 self._stderr.write(f"hilt run: junit report written to {junit}\n")
         if json_out:
             # The same serialization as the framework's own ``result.json``.
-            record = json.dumps(
-                result.to_json(),
-                allow_nan=False,
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-            )
+            record = record_json(result.to_json(), indent=2)
             self._stdout.write(f"{record}\n")
 
 
