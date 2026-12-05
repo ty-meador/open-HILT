@@ -52,6 +52,14 @@ leave a fresh Unreleased section above it. Use the
 - A configure timeout or integration halt records unexecuted children as pending.
   Each verdict and log link belongs to the position that ran. A broken declaration
   is logged beside the original cause (#172).
+- Redaction no longer rewrites the fields the framework writes on a record. A secret
+  that spelled part of a timestamp, a `format_version`, a state, or an artifact's
+  name or path was masked there too, and the Inspector then refused the artifact, its
+  timeline pointer, or the whole `result.json`. A PIN equal to the year did it to
+  every run. A captured artifact now has only its `data` redacted, a failure keeps
+  `name`, `state`, `banner`, `node`, `bug`, `hook`, `operator`, and `signal` as
+  written, and the framework's artifact pointer is logged as made. A suite's own
+  values are redacted as before (#176).
 
 ## [1.1.0] - 2026-11-22
 

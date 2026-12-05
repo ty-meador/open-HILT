@@ -45,6 +45,17 @@ class _Missing:
 
 MISSING = _Missing()
 
+# What a failure's ``to_json()`` carries that the framework wrote: the class name, the
+# node's name, the state, and the discriminators a reader branches on. They are names,
+# not values a suite hands the failure. Redaction leaves these as made
+# (``Redactions.mask_record``). ``state`` and ``hook`` are closed sets and ``bug`` and
+# ``operator`` are the constant ``true`` in the result schema, so one of them rewritten
+# is a ``result.json`` the Inspector refuses whole.
+# Every other field is redacted, including one a suite's own subclass adds.
+_FRAMEWORK_FIELDS = frozenset(
+    {"name", "state", "banner", "node", "bug", "hook", "operator", "signal"}
+)
+
 
 def _is_json_serializable(value: object) -> bool:
     """True if `value` is a primitive, or a list/dict built only of primitives."""
@@ -127,7 +138,7 @@ class HiltError(Exception):
         redactions = self._redactions
         if redactions is None:
             return payload
-        return cast("dict[str, Any]", redactions.mask_json(payload))
+        return redactions.mask_record(payload, framework=_FRAMEWORK_FIELDS)
 
 
 def _masking_to_json(

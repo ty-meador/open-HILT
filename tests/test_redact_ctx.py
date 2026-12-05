@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,10 @@ from hilt import (
     PASS,
     Artifact,
     ContractViolation,
+    ExternalIntegrationFailure,
     Failure,
+    MissingVerdict,
+    OperatorInterrupt,
     RunResult,
     SummaryTreeNode,
     TestComponent,
@@ -32,6 +36,10 @@ from hilt import (
     TestUtils,
     Verdict,
 )
+from hilt.errors import bind_redactions
+from hilt.inspector_artifacts import ArtifactDiagnostic, ArtifactReader
+from hilt.inspector_timeline import TimelineDiagnostic, TimelineReader
+from hilt.inspector_tree import TreeReader
 from hilt.lifecycle import ChildBoundary, Slot, State
 from hilt.redaction import REDACTED, Redactions, compile_redact_ctx, key_is_redacted
 from hilt.run_data import snapshot_run_data
@@ -323,6 +331,25 @@ class TestRedactions:
         handle = _Handle()
         assert redactions.mask_json({"session": handle})["session"] is handle
 
+    def test_mask_record_redacts_the_authors_values_and_leaves_the_frameworks_fields(self) -> None:
+        # A record the framework publishes is opened by the fields it wrote itself.
+        # The mask is text matching, so a secret that spells one of them would
+        # otherwise rewrite it. A field the framework did not claim is redacted like
+        # any value, which is what keeps one a later release adds off the record.
+        redactions = Redactions()
+        redactions.register("1")
+        redactions.register('{"user": "x"}')
+        record = {"format_version": 1, "name": "rail-1", "data": {"user": "x"}, "added": 1}
+        assert redactions.mask_record(record, framework={"format_version", "name"}) == {
+            "format_version": 1,
+            "name": "rail-1",
+            "data": REDACTED,
+            "added": REDACTED,
+        }
+        copied = Redactions().mask_record(record, framework=())
+        assert copied == record
+        assert copied is not record
+
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:
@@ -436,6 +463,53 @@ class TestFailureMasking:
         failure = TestFailure(f"refused {_SID}")
         assert str(failure) == f"refused {_SID}"
         assert failure.to_json()["fail_message"] == f"refused {_SID}"
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            TestFailure("unit refused the login"),
+            MissingVerdict("login", 42),
+            ContractViolation("login", "returned nothing"),
+            ExternalIntegrationFailure("before_each", RuntimeError("fixture down")),
+            OperatorInterrupt(2),
+        ],
+        ids=lambda failure: type(failure).__name__,
+    )
+    def test_a_failure_keeps_the_fields_the_framework_wrote(self, failure: Failure) -> None:
+        # The fields a reader branches on are the framework's, and the result schema
+        # holds them to closed sets. A secret that spells one must not rewrite it:
+        # here every such value is itself registered, which is the worst case.
+        written = failure.to_json()
+        owned = ("name", "state", "banner", "node", "bug", "hook", "operator", "signal")
+        redactions = Redactions()
+        for key in owned:
+            if key in written:
+                redactions.register(json.dumps(written[key]).strip('"'))
+        bind_redactions(failure, redactions)
+
+        masked = failure.to_json()
+        assert {key: masked[key] for key in owned if key in masked} == {
+            key: written[key] for key in owned if key in written
+        }
+        # The message is the author's text and is still masked: it names the node.
+        if "node" in written:
+            assert REDACTED in masked["fail_message"]
+
+    def test_a_field_a_suite_adds_to_its_failure_is_still_redacted(self) -> None:
+        class Refused(TestFailure):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), "session": _SID}
+
+        redactions = Redactions()
+        redactions.register(_SID)
+        failure = Refused("refused")
+        bind_redactions(failure, redactions)
+        assert failure.to_json() == {
+            "name": "Refused",
+            "fail_message": "refused",
+            "state": "Fail",
+            "session": REDACTED,
+        }
 
 
 class TestRecordContainment:
@@ -651,6 +725,118 @@ class TestRecordContainment:
         assert _SID.encode() not in haystack
         assert _TOKEN.encode() not in haystack
         assert result.run_data["parent_secret"] == REDACTED
+
+
+def _files(root: Path, pattern: str) -> list[Path]:
+    """The run's files matching ``pattern``; listed here so the readers do the only I/O."""
+    return sorted(root.rglob(pattern))
+
+
+def _names_a_file(pointer: object) -> bool:
+    return Path(str(pointer)).is_file()
+
+
+async def _refused_records(root: Path) -> list[str]:
+    """Open every record under ``root`` as the Inspector does; name what it refuses."""
+    refused: list[str] = []
+    opened = await TreeReader().read_selected(_files(root, "result.json")[0])
+    if isinstance(opened, ArtifactDiagnostic):
+        refused.append(f"result.json: {opened.message}")
+    for path in _files(root, "*.artifact"):
+        capture = await ArtifactReader(path.parent).read(str(path))
+        if isinstance(capture, ArtifactDiagnostic):
+            refused.append(f"{path.name}: {capture.message}")
+    for path in _files(root, "timeline.jsonl"):
+        for row in (await TimelineReader().read(path)).rows:
+            if isinstance(row, TimelineDiagnostic):
+                refused.append(f"timeline line {row.line_number}: {row.message}")
+            elif "artifact_path" in row.data and not _names_a_file(row.data["artifact_path"]):
+                refused.append(f"pointer names no file: {row.data['artifact_path']}")
+    return refused
+
+
+class TestTheRecordStillOpens:
+    """Redaction hides the suite's values; it never rewrites what a reader opens by.
+
+    Each secret below spells a field the framework writes on some record: a digit of
+    every timestamp and of ``format_version``, a state, the constant ``true``, an
+    artifact's name and type, a character of every path. Masked as text they made the
+    artifact, its pointer, or the whole ``result.json`` unreadable (issue #176).
+    """
+
+    @pytest.mark.parametrize("verdict", ["pass", "fail", "missing"])
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            datetime.now(UTC).strftime("%Y"),
+            "1",
+            "0",
+            "-",
+            "a",
+            "true",
+            "Fail",
+            "Aborted",
+            "posture",
+            "survey",
+        ],
+    )
+    async def test_every_record_opens_whatever_the_secret_spells(
+        self, tmp_path: Path, secret: str, verdict: str
+    ) -> None:
+        class Suite(TestComponent):
+            redact_ctx = ("pin",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pin": secret}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("survey", self._survey)
+
+            async def _survey(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                await utils.capture_artifact(
+                    Artifact(name="posture", type="survey", data={"pin": ctx["pin"]})
+                )
+                if verdict == "fail":
+                    raise TestFailure("unit refused the login", "200", ctx["pin"])
+                return PASS if verdict == "pass" else 42  # pyright: ignore[reportReturnType]
+
+        await Suite(name="rack").run(env={"PHYSICAL_LOCATION": "bench-176"})
+
+        root = tmp_path / "artifacts"
+        assert await _refused_records(root) == []
+        # The value the suite put on the record is still hidden.
+        capture = json.loads(next(root.rglob("*.artifact")).read_text())
+        assert capture["data"] == {"pin": REDACTED}
+
+    async def test_a_pointer_an_author_writes_by_hand_is_masked(self, tmp_path: Path) -> None:
+        # Only the framework's own pointer is exempt, and by its type. The same four
+        # keys in an author's ``extra`` are values like any other.
+        class Suite(TestComponent):
+            redact_ctx = ("sid",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"sid": _SID}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("forge", self._forge)
+
+            async def _forge(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                utils.logger.info(
+                    "by hand",
+                    extra={
+                        "artifact_name": ctx["sid"],
+                        "artifact_path": f"/srv/{ctx['sid']}",
+                        "artifact_timestamp": ctx["sid"],
+                        "artifact_type": ctx["sid"],
+                    },
+                )
+                return PASS
+
+        await Suite(name="rack").run(env={"PHYSICAL_LOCATION": "bench-176"})
+
+        written = _artifact_bytes(tmp_path / "artifacts")
+        assert _SID.encode() not in written
+        assert f'"artifact_path": "/srv/{REDACTED}"'.encode() in written
 
 
 class TestEarlyRegistration:

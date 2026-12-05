@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn, cast, final, overload
 
 from hilt.arp import ArpResolver
-from hilt.artifacts import Artifact
+from hilt.artifacts import ENVELOPE_FIELDS, Artifact
 from hilt.device_api import CoapInterface, DeviceApi, DeviceApiInterface, HttpInterface
 from hilt.errors import (
     ContextImmutable,
@@ -48,7 +48,7 @@ from hilt.routing import (
     require_connection_pair,
     require_console_form,
 )
-from hilt.timeline import RunTimeline, TimelinePaths
+from hilt.timeline import ArtifactPointer, RunTimeline, TimelinePaths
 
 if TYPE_CHECKING:
     from hilt.results import RunResult
@@ -230,9 +230,9 @@ class _ArtifactStore:
 
     def _capture_sync(self, artifact: Artifact) -> Path:
         """Serialize and atomically publish one artifact from an executor thread."""
-        payload: object = artifact.to_json()
+        payload = artifact.to_json()
         if self._redactions is not None:
-            payload = self._redactions.mask_json(payload)
+            payload = self._redactions.mask_record(payload, framework=ENVELOPE_FIELDS)
         serialized = self._serialize(payload)
         temporary = self._write_temporary(serialized, kind="artifact")
         try:
@@ -424,7 +424,11 @@ class ScopedLogger(logging.LoggerAdapter[logging.Logger]):
             extra = dict(cast("Mapping[str, Any]", supplied_extra))
         if self._redactions is not None and masking:
             masked = self._redactions.mask(message)
-            if extra is not None:
+            # A pointer is the framework's own record of a file it has just published.
+            # Masked, a path or timestamp that happens to spell a secret would name no
+            # file and fail the timeline schema. Only the type exempts it: the same
+            # four keys in an author's ``extra`` are masked like any other value.
+            if extra is not None and not isinstance(supplied_extra, ArtifactPointer):
                 extra = cast("dict[str, Any]", self._redactions.mask_json(extra))
                 kwargs = {**kwargs, "extra": extra}
             if masked != message:
@@ -862,12 +866,9 @@ class NodeRuntime:
         self.logger.info(
             "run result persisted -> %s",
             result_path,
-            extra={
-                "artifact_name": "result",
-                "artifact_path": str(result_path),
-                "artifact_timestamp": timestamp,
-                "artifact_type": "run-result",
-            },
+            extra=ArtifactPointer(
+                name="result", kind="run-result", path=result_path, timestamp=timestamp
+            ),
         )
         return result_path
 
@@ -1198,12 +1199,9 @@ class TestUtils[CtxT: Mapping[str, Any] = Mapping[str, Any]]:
             artifact.type,
             artifact.name,
             artifact_path,
-            extra={
-                "artifact_name": artifact.name,
-                "artifact_path": str(artifact_path),
-                "artifact_timestamp": timestamp,
-                "artifact_type": artifact.type,
-            },
+            extra=ArtifactPointer(
+                name=artifact.name, kind=artifact.type, path=artifact_path, timestamp=timestamp
+            ),
         )
         return artifact_path
 

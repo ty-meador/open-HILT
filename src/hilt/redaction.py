@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from typing import Any, cast, final
 
@@ -155,6 +155,31 @@ class Redactions:
             items = cast("Mapping[object, object]", value).items()
             return {key: REDACTED if whole else self._redacted(item) for key, item in items}
         return self._redacted(value)
+
+    def mask_record(
+        self, record: Mapping[str, Any], *, framework: Collection[str]
+    ) -> dict[str, Any]:
+        """Redact the author's values in a record whose ``framework`` fields are not theirs.
+
+        A record the framework publishes holds two kinds of field. Some carry what the
+        suite supplied: a failure's message, an artifact's ``data``. Those are redacted
+        as :meth:`mask_json` redacts a member. The rest the framework wrote itself: a
+        format version, a state, a timestamp, the name of a class or an artifact. A
+        reader opens the record by them. They are names, times, and discriminators, and
+        like a key they are not where a secret belongs. They are published as made,
+        because the mask is plain text matching: a PIN equal to the year would otherwise
+        rewrite every timestamp, and a secret ``1`` every ``format_version``, and the
+        run could no longer be opened.
+
+        ``framework`` names those fields. A field it does not name is redacted, so one
+        a subclass or a later release adds is hidden until it is named here.
+        """
+        if not self._values:
+            return dict(record)
+        return {
+            key: value if key in framework else self._redacted(value)
+            for key, value in record.items()
+        }
 
     def _redacted(self, value: object) -> Any:
         """Redact one value: a member of a record, or a record that is a single scalar."""
