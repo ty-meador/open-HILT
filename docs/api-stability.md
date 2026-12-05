@@ -32,9 +32,10 @@ now declare `build_suite(self, ctx: MyCtx)` to choose its procedure after setup.
 The snapshot contains this instance's setup return. Read entries as plain JSON
 data. Lists and dictionaries come back as detached copies. An entry containing
 a handle raises a named `ContractViolation` when read, including through mapping
-helpers. Redacted entries retain their real values during composition. The node
-timeline masks them on its single `build_suite ctx` line, and the node's `ctx` in
-`result.json` is the object that line prints. An optional lookup that takes a
+helpers. Redacted entries retain their real values during composition. The node's
+`ctx` in `result.json` records the keys as written and each value redacted, always
+as the string `<REDACTED>`. The node timeline prints that object on its single
+`build_suite ctx` line, masked like every other line. An optional lookup that takes a
 default records the missing key on the line, not in `ctx`. Every run writes
 result `format_version` 2, including
 a declared-form suite, whose nodes carry `{}`. The 2.0.0 reader accepts only that

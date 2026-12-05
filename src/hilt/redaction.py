@@ -17,8 +17,10 @@ appears, not only under the key that declared it.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from typing import Any, cast, final
 
 REDACTED = "<REDACTED>"
@@ -90,11 +92,12 @@ class Redactions:
     masked whole.
     """
 
-    __slots__ = ("_values",)
+    __slots__ = ("_data", "_values")
 
     def __init__(self) -> None:
         """Start with nothing to hide."""
         self._values: tuple[str, ...] = ()
+        self._data: tuple[list[Any] | dict[str, Any], ...] = ()
 
     def __bool__(self) -> bool:
         """True once at least one secret is registered."""
@@ -105,6 +108,14 @@ class Redactions:
         if not isinstance(value, str) or not value or value in self._values:
             return
         self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
+        # A credential kept as JSON text (a key file, a token bundle) is the same
+        # secret once a suite parses it, and no string inside the parsed data holds
+        # the whole text. Learn the data too, so a record can redact it as a value
+        # however the text was spaced or ordered.
+        with suppress(ValueError):
+            data = json.loads(value)
+            if isinstance(data, list | dict):
+                self._data = (*self._data, cast("list[Any] | dict[str, Any]", data))
 
     def mask(self, text: str) -> str:
         """Return ``text`` with every registered secret replaced by :data:`REDACTED`."""
@@ -113,29 +124,47 @@ class Redactions:
                 text = text.replace(value, REDACTED)
         return text
 
-    def mask_json(self, value: Any, *, mask_keys: bool = False) -> Any:
-        """Return a copy of a JSON-shaped value with every secret string masked.
+    def mask_json(self, value: Any) -> Any:
+        """Return a copy of a JSON-shaped record with every secret in it redacted.
 
-        Strings are masked wherever they sit: as values, inside lists, inside nested
-        mappings. Set ``mask_keys`` when rendering author-supplied keys in a log.
-        Non-string scalars pass through untouched, as does any
-        object that is not a list, tuple, mapping, or string.
+        A redacted value is always a string, so the record still parses and a reader
+        never meets half a number. A string has each secret cut out of it. Any string,
+        number, ``true``, ``false``, or ``null`` whose JSON text then still holds a
+        secret becomes :data:`REDACTED` whole: the digits of ``200``, or of the escape
+        a control character is written as, are text to whoever reads the file. A list
+        or mapping equal to the data a registered secret parses to becomes
+        :data:`REDACTED` whole.
+
+        A key is a name and is shown as written. Masking one could fold two names
+        into one and lose a reading, and a name is not where a secret belongs.
+
+        A list or mapping passed in stays one, because its caller publishes a record
+        of that shape: the rule applies to what it holds, and when the record is
+        itself a secret's data every value in it is redacted. Any object that is not
+        JSON data passes through untouched.
         """
         if not self._values:
             return value
-        if isinstance(value, str):
-            return self.mask(value)
+        whole = any(value == data for data in self._data)
         if isinstance(value, list | tuple):
             return [
-                self.mask_json(item, mask_keys=mask_keys)
+                REDACTED if whole else self._redacted(item)
                 for item in cast("Sequence[object]", value)
             ]
         if isinstance(value, Mapping):
             items = cast("Mapping[object, object]", value).items()
-            return {
-                self.mask(key) if mask_keys and isinstance(key, str) else key: self.mask_json(
-                    item, mask_keys=mask_keys
-                )
-                for key, item in items
-            }
-        return value
+            return {key: REDACTED if whole else self._redacted(item) for key, item in items}
+        return self._redacted(value)
+
+    def _redacted(self, value: object) -> Any:
+        """Redact one value: a member of a record, or a record that is a single scalar."""
+        if isinstance(value, list | tuple | Mapping):
+            if any(value == data for data in self._data):
+                return REDACTED
+            return self.mask_json(value)
+        if isinstance(value, str):
+            value = self.mask(value)
+        elif not (value is None or isinstance(value, bool | int | float)):
+            return value
+        text = json.dumps(value)
+        return REDACTED if any(secret in text for secret in self._values) else value

@@ -19,14 +19,20 @@ leave a fresh Unreleased section above it. Use the
 ### Changed
 
 - Every run writes one result record, `format_version` 2, declared-form suites
-  included. Each `summary_tree` node carries `ctx`: the redacted keys
-  `build_suite(self, ctx)` read, with the values that node's log line printed, or
-  `{}` when the node did not compose from ctx. The line is rendered from that
-  object, which is redacted once as a value, so it always parses to the node's
-  `ctx`, whatever a registered secret spells. The Inspector shows the object
-  beside the node's log. A version-1 `result.json` is refused with
+  included. Each `summary_tree` node carries `ctx`: the keys
+  `build_suite(self, ctx)` read, as written, with each value redacted, or `{}`
+  when the node did not compose from ctx. The node's log line prints that object
+  and is masked like every other line. The Inspector shows the object beside the
+  node's log. A version-1 `result.json` is refused with
   `unsupported-version`, and the error cites the version. There is no 1.x reader
   beside this one. Timeline and artifact records stay at `format_version` 1 (#176).
+- A redacted value in a JSON record is always the string `<REDACTED>`, so the record
+  still parses. Evidence, a failure's `to_json()`, a captured artifact, and a node's
+  `ctx` now also redact a number, `true`, `false`, or `null` whose JSON text spells a
+  registered secret, and a list or object equal to the data a registered secret
+  parses to. Before, only strings were searched: with `200` registered,
+  `{"code": 200}` was recorded as it stood. A key is a name and is recorded as
+  written (#176).
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
   Setup still takes only `utils`. Read instance data through the context argument
   and call `utils.register_secret(value)` to mask a credential before setup returns

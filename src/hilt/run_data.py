@@ -151,32 +151,24 @@ class CompositionContext(Mapping[str, object]):
     def record(self, redactions: Redactions) -> tuple[JsonObject, str]:
         """Return the reads as the node records them, and the log text that prints them.
 
-        The reads are redacted once, as a value. A redacted key shows
-        :data:`REDACTED` by name, and every other string, keys included, is masked
-        against the run's registry. That one object is the node's ``ctx`` and the
-        JSON in the text, so the record and its log line cannot disagree (issue #176).
+        The record is the reads with each value redacted as JSON
+        (:meth:`Redactions.mask_json`), so a redacted value is a string and the object
+        still parses. A key is the name the suite read by and is shown as written: two
+        names can never fold into one, and no reading is lost (issue #176).
 
-        The text is final: the caller writes it without masking it again. A text
-        mask matches the encoding where the value mask matched the value (the digits
-        of an escape or of a number, the letters of the marker itself), so a second
-        pass would rewrite a line that already hides every secret, and the line would
-        stop parsing to the record.
+        The text prints that object. The caller logs it through the node's logger, so
+        the timeline masks it as text like every other line. The value redaction has
+        normally left that mask nothing to find, and the line parses to the record.
+        Where a secret is spelled by a key or by the marker's own letters, the line
+        hides more than the record does and ``result.json`` is the record to read.
 
         Absent keys follow the object in the text and stay out of the record. A
         lookup that missed is not a value the suite read.
         """
-        reads: JsonObject = {
-            redactions.mask(key): (
-                REDACTED
-                if key in self._secret_keys
-                else cast(JsonValue, deepcopy(redactions.mask_json(value, mask_keys=True)))
-            )
-            for key, value in self._reads.items()
-        }
+        reads = cast(JsonObject, deepcopy(redactions.mask_json(self._reads)))
         text = json.dumps(reads)
         if self._absent:
-            missing = json.dumps([redactions.mask(key) for key in self._absent])
-            text = f"{text} (absent keys {missing})"
+            text = f"{text} (absent keys {json.dumps(list(self._absent))})"
         return reads, text
 
 

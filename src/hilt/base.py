@@ -1243,9 +1243,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             # Taken once, when composition returns: a later read of the
                             # snapshot must not change the record, and the line must
                             # print the object the node carries, not a second rendering.
+                            # The line goes through the node's logger like any other,
+                            # so the timeline's mask covers it too.
                             recorded, inputs = snapshot.record(runtime.redactions)
                             object.__setattr__(self, "_recorded_ctx", recorded)
-                            runtime.log_composition(inputs)
+                            utils.logger.info("build_suite ctx = %s", inputs)
                         else:
                             suite = self.build_suite()
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)

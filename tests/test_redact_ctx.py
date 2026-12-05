@@ -285,6 +285,44 @@ class TestRedactions:
         untouched = {"a": "plain"}
         assert Redactions().mask_json(untouched) is untouched
 
+    def test_mask_json_redacts_a_value_to_a_string_and_leaves_a_key_as_written(self) -> None:
+        # A record must still parse once it is redacted, so what replaces a value is
+        # always the marker string: half a number is not JSON. A key is a name. Two
+        # masked keys could fold into one and lose a reading.
+        redactions = Redactions()
+        redactions.register("200")
+        redactions.register('{"user": "x",\n "pass": "y"}')
+        payload = {
+            "code": 200,
+            "port": 12005,
+            "other": 404,
+            "ratio": 0.2005,
+            "creds": {"pass": "y", "user": "x"},
+            "near": {"user": "x"},
+            "sid-200": ["v"],
+        }
+        assert redactions.mask_json(payload) == {
+            "code": REDACTED,
+            "port": REDACTED,
+            "other": 404,
+            "ratio": REDACTED,
+            "creds": REDACTED,
+            "near": {"user": "x"},
+            "sid-200": ["v"],
+        }
+        # The record handed in is published as an object, so it stays one even when it
+        # is the credential itself. Every value in it is redacted.
+        assert redactions.mask_json({"user": "x", "pass": "y"}) == {
+            "user": REDACTED,
+            "pass": REDACTED,
+        }
+        # A record that is one scalar follows the same rule, and an object that is not
+        # JSON data has no text to judge.
+        assert redactions.mask_json(200) == REDACTED
+        assert redactions.mask_json("sid 200 open") == f"sid {REDACTED} open"
+        handle = _Handle()
+        assert redactions.mask_json({"session": handle})["session"] is handle
+
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:
