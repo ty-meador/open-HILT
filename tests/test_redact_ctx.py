@@ -511,6 +511,40 @@ class TestFailureMasking:
             "session": REDACTED,
         }
 
+    @pytest.mark.parametrize("field", ["banner", "node", "signal", "name"])
+    def test_a_suite_value_under_a_name_the_framework_uses_is_still_redacted(
+        self, field: str
+    ) -> None:
+        # ``banner``, ``node``, and ``signal`` are the framework's on other failures,
+        # and ``name`` is its own on this one until the suite rewrites it. Who wrote
+        # the value decides, not what the field is called.
+        class Refused(TestFailure):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), field: f"session {_SID}"}
+
+        redactions = Redactions()
+        redactions.register(_SID)
+        failure = Refused("refused")
+        bind_redactions(failure, redactions)
+        assert failure.to_json() == {
+            "name": "Refused",
+            "fail_message": "refused",
+            "state": "Fail",
+            field: f"session {REDACTED}",
+        }
+
+    def test_a_number_that_equals_the_frameworks_flag_is_not_taken_for_it(self) -> None:
+        # ``1 == True`` in Python, and ``1`` is a different text in the record.
+        class Counted(ContractViolation):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), "bug": 1}
+
+        redactions = Redactions()
+        redactions.register("1")
+        failure = Counted("login", "returned nothing")
+        bind_redactions(failure, redactions)
+        assert failure.to_json()["bug"] == REDACTED
+
 
 class TestRecordContainment:
     async def test_a_passing_run_publishes_neither_secret(
@@ -736,6 +770,20 @@ def _names_a_file(pointer: object) -> bool:
     return Path(str(pointer)).is_file()
 
 
+def _recorded_failures(root: Path) -> dict[str, dict[str, Any]]:
+    """Each settled node's failure as ``result.json`` holds it, by node name."""
+    found: dict[str, dict[str, Any]] = {}
+
+    def walk(node: dict[str, Any]) -> None:
+        if node["failure"] is not None:
+            found[node["name"]] = node["failure"]
+        for child in node["children"]:
+            walk(child)
+
+    walk(json.loads(_files(root, "result.json")[0].read_text())["summary_tree"])
+    return found
+
+
 async def _refused_records(root: Path) -> list[str]:
     """Open every record under ``root`` as the Inspector does; name what it refuses."""
     refused: list[str] = []
@@ -807,6 +855,64 @@ class TestTheRecordStillOpens:
         # The value the suite put on the record is still hidden.
         capture = json.loads(next(root.rglob("*.artifact")).read_text())
         assert capture["data"] == {"pin": REDACTED}
+
+    async def test_one_field_name_is_the_suites_on_one_failure_and_the_frameworks_on_another(
+        self, tmp_path: Path
+    ) -> None:
+        # The result schema leaves a failure open, so a suite's failure may carry a
+        # ``banner`` and a ``node`` of its own. On a missing verdict the framework
+        # writes those two fields. One secret here spells the framework's banner, and
+        # the suite's fields hold the session id.
+        banner = MissingVerdict.BANNER
+
+        class Refused(TestFailure):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), "banner": f"{banner} {_SID}", "node": _SID}
+
+        class Suite(TestComponent):
+            redact_ctx = ("sid", "word")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"sid": _SID, "word": banner}
+
+            def build_suite(self) -> TestComponent:
+                # Side by side: a sequence would stop at the first failure and leave
+                # the second claim pending.
+                return self.parallel(
+                    "claims",
+                    [
+                        self.test("refused", self._refused),
+                        self.test("unanswered", self._unanswered),
+                    ],
+                )
+
+            async def _refused(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                raise Refused("unit refused the login")
+
+            async def _unanswered(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return 42  # pyright: ignore[reportReturnType]
+
+        await Suite(name="rack").run(env={"PHYSICAL_LOCATION": "bench-176"})
+
+        root = tmp_path / "artifacts"
+        assert await _refused_records(root) == []
+        assert _SID.encode() not in _artifact_bytes(root)
+        failures = _recorded_failures(root)
+        assert failures["refused"] == {
+            "name": "Refused",
+            "fail_message": "unit refused the login",
+            "state": "Fail",
+            "banner": f"{REDACTED} {REDACTED}",
+            "node": REDACTED,
+        }
+        unanswered = failures["unanswered"]
+        assert unanswered["name"] == "MissingVerdict"
+        assert unanswered["state"] == "Aborted"
+        assert unanswered["banner"] == banner
+        assert unanswered["node"] == "unanswered"
+        assert unanswered["bug"] is True
+        # The message is text and spells the banner, so the mask still reaches it.
+        assert unanswered["fail_message"].startswith(f"{REDACTED} IN unanswered")
 
     async def test_a_pointer_an_author_writes_by_hand_is_masked(self, tmp_path: Path) -> None:
         # Only the framework's own pointer is exempt, and by its type. The same four

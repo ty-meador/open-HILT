@@ -57,9 +57,11 @@ leave a fresh Unreleased section above it. Use the
   name or path was masked there too, and the Inspector then refused the artifact, its
   timeline pointer, or the whole `result.json`. A PIN equal to the year did it to
   every run. A captured artifact now has only its `data` redacted, a failure keeps
-  `name`, `state`, `banner`, `node`, `bug`, `hook`, `operator`, and `signal` as
-  written, and the framework's artifact pointer is logged as made. A suite's own
-  values are redacted as before (#176).
+  the fields the framework wrote on it (`name` and `state`, and where it carries
+  them `banner`, `node`, `bug`, `hook`, `operator`, and `signal`), and the
+  framework's artifact pointer is logged as made. A suite's own values are redacted
+  as before, including a field a `TestFailure` subclass adds or rewrites under one
+  of those names (#176).
 
 ## [1.1.0] - 2026-11-22
 
