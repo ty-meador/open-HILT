@@ -374,6 +374,40 @@ class TestCtxView:
         }
         assert ctx["sid"] == _SID
 
+    def test_a_secret_under_a_second_key_is_redacted_from_the_view_by_value(self) -> None:
+        # ``configure()`` built three more values from the credential and returned
+        # them under keys the declaration does not name (issue #180).
+        ctx, redactions = self._context(
+            {
+                "sid": _SID,
+                "url": f"https://bench.example/?sid={_SID}",
+                "headers": {"X-Session": _SID, "Accept": "text/plain"},
+                "copy": _SID,
+                "domain": "bench.example",
+            }
+        )
+        view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
+        assert view == {
+            "measurements": [],
+            "sid": REDACTED,
+            "url": f"https://bench.example/?sid={REDACTED}",
+            "headers": {"X-Session": REDACTED, "Accept": "text/plain"},
+            "copy": REDACTED,
+            "domain": "bench.example",
+        }
+
+    def test_a_number_that_spells_the_secret_is_redacted_from_the_view_to_a_string(self) -> None:
+        ctx, redactions = self._context({"sid": "200", "status": 200, "retries": 3})
+        view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
+        assert view == {"measurements": [], "sid": REDACTED, "status": REDACTED, "retries": 3}
+
+    def test_the_measurements_slot_never_passes_the_mask(self) -> None:
+        # A credential kept as JSON text is also learned as the data it parses to.
+        # ``[]`` is the empty slot's own value, and the slot is the framework's.
+        ctx, redactions = self._context({"sid": "[]", "seen": []})
+        view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
+        assert view == {"measurements": [], "sid": REDACTED, "seen": REDACTED}
+
     def test_a_merge_registers_every_string_under_a_redacted_key(self) -> None:
         ctx, redactions = self._context({"sid": _SID, "api_n": 7, "domain": "bench.example"})
         assert redactions.mask(f"{_SID} bench.example 7") == f"{REDACTED} bench.example 7"
@@ -562,6 +596,38 @@ class TestRecordContainment:
         assert result.run_data["sid_expiry_s"] == 300
         assert result.run_data["domain"] == "bench.example"
         assert REDACTED.encode() in haystack
+
+    async def test_run_data_and_the_node_ctx_hide_the_same_secret_in_one_file(
+        self, tmp_path: Path
+    ) -> None:
+        # The reproduction of issue #180. The node's ``ctx`` already hid the note;
+        # ``run_data`` in the same ``result.json`` published the credential.
+        class Suite(TestComponent):
+            redact_ctx = ("pw",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "note": "login pw=hunter2"}
+
+            def build_suite(self, ctx: Mapping[str, Any]) -> TestComponent:
+                # Read, so the node records it; not used as a name, which is published.
+                assert ctx["note"]
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return PASS
+
+        result = await Suite(name="rack").run(env={"PHYSICAL_LOCATION": "bench-180"})
+
+        assert result.state is State.PASS
+        root = tmp_path / "artifacts"
+        assert b"hunter2" not in _artifact_bytes(root)
+        saved = json.loads(next(root.rglob("result.json")).read_text())
+        assert saved["run_data"] == {
+            "measurements": [],
+            "note": f"login pw={REDACTED}",
+            "pw": REDACTED,
+        }
+        assert saved["summary_tree"]["ctx"] == {"note": f"login pw={REDACTED}"}
 
     async def test_a_failing_run_masks_the_failure_on_every_surface(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

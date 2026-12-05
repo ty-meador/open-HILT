@@ -52,6 +52,11 @@ leave a fresh Unreleased section above it. Use the
 - A configure timeout or integration halt records unexecuted children as pending.
   Each verdict and log link belongs to the position that ran. A broken declaration
   is logged beside the original cause (#172).
+- `run_data` no longer publishes a secret that `configure()` returned under a second
+  key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
+  was written to `result.json` as it stood, while the log and the node's `ctx` showed
+  `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
+  name, as the Evidence Contract already said (#180).
 - Redaction no longer rewrites the fields the framework writes on a record. A secret
   that spelled part of a timestamp, a `format_version`, a state, or an artifact's
   name or path was masked there too, and the Inspector then refused the artifact, its
