@@ -341,3 +341,111 @@ class TestRuntimeComposition:
         assert recorded["summary_tree"]["ctx"] == logged
         assert f"incoming is {incoming}" in messages
         assert "200" not in line
+
+    # Each row is a secret that matches the JSON text of a reading and not the reading:
+    # an escape, the marker's own spelling, a container's punctuation. The logger masks
+    # the line as text, so the reading is sealed by that same mask before either
+    # surface is written (#176).
+    @pytest.mark.parametrize(
+        ("secrets", "provided", "absent", "sealed", "sealed_absent"),
+        [
+            pytest.param(
+                ("200",),
+                {"incoming": "1\u2009V"},
+                (),
+                {"incoming": "1\u2009V"},
+                [],
+                id="thin-space",
+            ),
+            pytest.param(
+                ("001",),
+                {"banner": "\x1b[32mOK"},
+                (),
+                {"banner": "<REDACTED>"},
+                [],
+                id="esc-digits",
+            ),
+            pytest.param(
+                ("001b",),
+                {"banner": "\x1b[0m ready"},
+                (),
+                {"banner": "<REDACTED>"},
+                [],
+                id="esc-whole",
+            ),
+            pytest.param(
+                ("12",), {"banner": "OK\x12"}, (), {"banner": "<REDACTED>"}, [], id="control"
+            ),
+            pytest.param(("n",), {"text": "a\nb"}, (), {"text": "<REDACTED>"}, [], id="newline"),
+            pytest.param(
+                ("RED",), {"lamp": "RED"}, (), {"lamp": "<REDACTED>"}, [], id="marker-spelling"
+            ),
+            pytest.param(
+                ("hunter2", "RED"),
+                {"pw": "pw=hunter2"},
+                (),
+                {"pw": "pw=<REDACTED>"},
+                [],
+                id="two-secrets",
+            ),
+            pytest.param(("001",), {"k\x1b": "v"}, (), {"<REDACTED>": "v"}, [], id="key-escape"),
+            pytest.param(
+                ('{"user": "x", "pass": "y"}',),
+                {"creds": {"user": "x", "pass": "y"}},
+                (),
+                {"creds": "<REDACTED>"},
+                [],
+                id="container",
+            ),
+            pytest.param(
+                ('"a": "x", "b": "y"',),
+                {"a": "x", "b": "y"},
+                (),
+                {"<REDACTED>": "<REDACTED>"},
+                [],
+                id="whole-object",
+            ),
+            pytest.param(
+                ("001",), {"a": "v"}, ("miss\x1b",), {"a": "v"}, ["<REDACTED>"], id="absent-key"
+            ),
+        ],
+    )
+    async def test_a_secret_in_the_json_text_of_a_reading_keeps_one_object(
+        self,
+        secrets: tuple[str, ...],
+        provided: dict[str, Any],
+        absent: tuple[str, ...],
+        sealed: dict[str, Any],
+        sealed_absent: list[str],
+    ) -> None:
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                for secret in secrets:
+                    utils.register_secret(secret)
+                return dict(provided)
+
+            def build_suite(self, ctx: Mapping[str, Any]) -> TestComponent:
+                for key in provided:
+                    ctx[key]
+                for key in absent:
+                    ctx.get(key)
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return PASS
+
+        station = Station(name="station")
+        result = await station.run()
+        assert result.state is State.PASS
+        assert station.log_path is not None
+        timeline = station.log_path.read_text()
+        messages = [json.loads(line)["message"] for line in timeline.splitlines()]
+        (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
+        inputs, _, suffix = line.removeprefix("build_suite ctx = ").partition(" (absent keys ")
+        logged = json.loads(inputs)
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert logged == sealed
+        assert recorded["summary_tree"]["ctx"] == logged
+        assert (json.loads(suffix.removesuffix(")")) if suffix else []) == sealed_absent
+        for secret in secrets:
+            assert secret not in line.replace("<REDACTED>", "")

@@ -288,15 +288,23 @@ class TestRedactions:
     def test_an_encoded_number_that_contains_a_secret_seals_to_redacted(self) -> None:
         redactions = Redactions()
         redactions.register("200")
-        masked = redactions.mask_json({"code": 200, "sid": "200", "other": 20, "banks": [200, 20]})
-        assert redactions.redact_encoded_scalars(masked) == {
+        payload = {"code": 200, "sid": "200", "other": 20, "banks": [200, 20]}
+        assert redactions.seal_json(payload) == {
             "code": REDACTED,
             "sid": REDACTED,
             "other": 20,
             "banks": [REDACTED, 20],
         }
         plain = {"code": 200}
-        assert Redactions().redact_encoded_scalars(plain) is plain
+        assert Redactions().seal_json(plain) is plain
+
+    def test_a_marker_is_never_rewritten_and_masking_twice_changes_nothing(self) -> None:
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        once = redactions.mask("pw=hunter2 lamp=RED seen=<REDACTED>")
+        assert once == f"pw={REDACTED} lamp={REDACTED} seen={REDACTED}"
+        assert redactions.mask(once) == once
 
 
 class TestCtxView:

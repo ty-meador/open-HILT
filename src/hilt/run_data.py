@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import cast
 
 from hilt.errors import ContextImmutable, ContextInsufficient, ContractViolation
-from hilt.redaction import REDACTED, Redactions
+from hilt.redaction import REDACTED, Redactions, json_line
 
 type JsonScalar = bool | int | float | str | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -153,28 +153,27 @@ class CompositionContext(Mapping[str, object]):
 
         The object is what ``json.loads`` yields from the JSON object on the
         ``build_suite ctx`` line. Absent keys stay on that line's suffix: a lookup
-        that missed is not a value the suite read. A non-string scalar whose JSON
-        text contains a registered secret is :data:`REDACTED`, so a short numeric
-        credential cannot leave the record and the line as two different objects.
+        that missed is not a value the suite read. The object is sealed against the
+        logger's own text mask (:meth:`Redactions.seal_json`), so the line that
+        carries it is not rewritten and the record and the line stay one object.
+
+        The record is always an object. When the reads taken together still spell a
+        secret, there is no smaller part left to seal, and the record says only that
+        something was read and none of it is shown.
         """
-        masked = redactions.mask_json(self._reads, mask_keys=True)
-        sealed = redactions.redact_encoded_scalars(masked)
+        sealed = redactions.seal_json(self._reads)
+        if not isinstance(sealed, dict):
+            sealed = {REDACTED: REDACTED}
         return cast(JsonObject, json.loads(json.dumps(sealed)))
 
     def log_inputs(self, redactions: Redactions) -> str:
-        """Render one line, masking registered secrets before JSON escapes them.
+        """Render the sealed reads, and the sealed absent keys, as one line.
 
-        Non-ASCII stays a character. An ASCII hex escape of U+2009 contains the
-        digits of a short credential, and the logger's text mask would split the
-        line so it no longer parses or matches the node's ``ctx``.
+        Both parts are rendered by :func:`json_line`, the text the seal judged.
         """
-        values = json.dumps(self.recorded_ctx(redactions), allow_nan=False, ensure_ascii=False)
+        values = json_line(self.recorded_ctx(redactions))
         if self._absent:
-            missing = json.dumps(
-                [redactions.mask(key) for key in self._absent],
-                allow_nan=False,
-                ensure_ascii=False,
-            )
+            missing = json_line(redactions.seal_json(list(self._absent)))
             return f"{values} (absent keys {missing})"
         return values
 
