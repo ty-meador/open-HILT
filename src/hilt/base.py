@@ -577,11 +577,17 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         not JSON. A leaf's ``RunResult.run_data`` is this view plus the evidence its
         verdict carried; the merge happens when the leaf settles, so an override here
         sees only the context (issue #118). A key the suite's ``redact_ctx`` claims
-        appears as ``<REDACTED>`` (issue #154).
+        appears as ``<REDACTED>`` (issue #154), and the secret under it is redacted
+        from every other entry as well (issue #180).
         """
         ctx = self._ctx
-        redacted = ctx.redacted if isinstance(ctx, RunContext) else None
-        return snapshot_run_data(ctx, redacted=redacted)
+        if not isinstance(ctx, RunContext):
+            return snapshot_run_data(ctx)
+        return snapshot_run_data(
+            ctx,
+            redacted=ctx.redacted,
+            redactions=ctx._redactions,  # pyright: ignore[reportPrivateUsage]
+        )
 
     def test(
         self,

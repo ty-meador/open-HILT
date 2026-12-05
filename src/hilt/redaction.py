@@ -8,11 +8,12 @@ scoped log, ``run_data``, ``RunResult.to_json()``, a failure's rendering, or any
 in the run directory.
 
 Two mechanisms do that work. The ctx view replaces a matching key's value with
-:data:`REDACTED` by name, without inspecting the value. Everything else is masked by
-value: a :class:`Redactions` registry, one per run, learns each secret string as it
-enters a context and replaces every occurrence of it on every record surface. The
-registry is run-wide because the record is run-wide; a secret is secret wherever it
-appears, not only under the key that declared it.
+:data:`REDACTED` by name, without inspecting the value, so a handle or a number under
+a redacted key is hidden too. Everything is then masked by value, the rest of the ctx
+view included (issue #180): a :class:`Redactions` registry, one per run, learns each
+secret string as it enters a context and replaces every occurrence of it on every
+record surface. The registry is run-wide because the record is run-wide; a secret is
+secret wherever it appears, not only under the key that declared it.
 """
 
 from __future__ import annotations
