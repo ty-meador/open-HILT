@@ -57,9 +57,12 @@ class InspectorSelection:
         *,
         reader: TimelineReader | None = None,
         layout: InspectorTree | None = None,
+        layout_indices: dict[int, int] | None = None,
     ) -> None:
         self._tree = tree
         self._layout = tree if layout is None else layout
+        self._layout_indices = layout_indices
+        self._saved_indices = {v: k for k, v in (layout_indices or {}).items()}
         self._run_root = run_root
         self._reader = reader if reader is not None else TimelineReader()
         self._view = SelectionView(tree.selected, tree.log_owner, "idle")
@@ -76,8 +79,9 @@ class InspectorSelection:
         Cancellation and reader defects propagate, returning the current load to idle;
         neither a late success nor a late error can disturb a subsequent selection.
         """
-        self._tree.select(index)
-        selected = self._tree.selected
+        live_index = index if self._layout_indices is None else self._layout_indices[index]
+        self._tree.select(live_index)
+        selected = self._display_row(self._tree.selected, index)
         if selected.state is None:
             self._view = SelectionView(selected, None, "not-run")
             return
@@ -122,12 +126,32 @@ class InspectorSelection:
         index is read alone, as the record has it.
         """
         line = self._layout.line(selected.index)
-        indices = [node.index for node in line.nodes] if line.index == selected.index else []
+        nodes = line.nodes if line.index == selected.index else (selected,)
         owners: dict[int, TreeRow] = {}
-        for node in [self._tree.rows[index] for index in indices] or [selected]:
-            if node.log_owner_index is not None:
-                owners.setdefault(node.log_owner_index, self._tree.rows[node.log_owner_index])
+        for node in nodes:
+            live = (
+                node.index if self._layout_indices is None else self._layout_indices.get(node.index)
+            )
+            if live is None:
+                continue
+            owner_index = self._tree.rows[live].log_owner_index
+            if owner_index is not None and owner_index not in owners:
+                owner = self._tree.rows[owner_index]
+                owners[owner_index] = self._display_row(
+                    owner, self._saved_indices.get(owner_index, owner_index)
+                )
         return tuple(owners.values())
+
+    def _display_row(self, live: TreeRow, index: int) -> TreeRow:
+        if self._layout_indices is None:
+            return live
+        saved = self._layout.rows[index]
+        owner = live.log_owner_index
+        return replace(
+            saved,
+            record=live.record,
+            log_owner_index=None if owner is None else self._saved_indices[owner],
+        )
 
     async def move(self, offset: int) -> None:
         """Move by a signed line count, clamp at either end, and load that selection."""

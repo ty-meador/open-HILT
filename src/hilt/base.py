@@ -11,6 +11,7 @@ import signal
 import weakref
 from annotationlib import Format, ForwardRef
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import MethodType
 from typing import Any, ClassVar, cast, final, overload
@@ -22,7 +23,9 @@ from hilt.errors import (
     ExternalIntegrationFailure,
     FrameworkContractViolation,
     OperatorInterrupt,
+    SelectionRefused,
     TestFailure,
+    bind_redactions,
 )
 from hilt.evidence import declared_evidence
 from hilt.executor import DEFAULT_EXEC_OUTPUT_BUDGET
@@ -89,6 +92,8 @@ _SEALED_METHODS = frozenset(
         "_run_sequence",
         "_node_type",
         "_pending_summary_tree",
+        "_declared_subtree",
+        "_selection_refusal",
         "_to_result",
         "_finish_result",
         "_aborted_result",
@@ -296,20 +301,24 @@ def _bind_test_arguments(
     return bound
 
 
-def _child_subtree(
-    subtree: tuple[int, ...] | None, position: int
-) -> tuple[bool, tuple[int, ...] | None]:
-    """Whether the child at ``position`` runs under ``subtree``, and what it passes down.
+@dataclass(frozen=True, slots=True)
+class SubtreePath:
+    """Remaining child positions, with root-to-target identities for a saved selection."""
 
-    ``None`` means no selection is in force, and an exhausted path means the current
-    node is the selected one: both run every child unselected. Otherwise only the child
-    at the path's head runs, carrying the rest of the path.
-    """
-    if subtree is None or not subtree:
+    positions: tuple[int, ...]
+    identities: tuple[tuple[str, NodeType], ...] = ()
+
+    def below(self) -> SubtreePath:
+        """Pass the remaining selection to the child at the first position."""
+        return SubtreePath(self.positions[1:], self.identities[1:])
+
+
+def _child_subtree(subtree: SubtreePath | None, position: int) -> tuple[bool, SubtreePath | None]:
+    if subtree is None or not subtree.positions:
         return True, None
-    if position != subtree[0]:
+    if position != subtree.positions[0]:
         return False, None
-    return True, subtree[1:]
+    return True, subtree.below()
 
 
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
@@ -853,7 +862,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         fail_after: float | None = None,
         abort_after: float | None = None,
         output_budget: int = DEFAULT_EXEC_OUTPUT_BUDGET,
-        subtree: Sequence[int] | None = None,
+        subtree: Sequence[int] | SubtreePath | None = None,
         suite_target: str | None = None,
     ) -> RunResult:
         """Execute once, fanning root-owned integration hooks across every node.
@@ -871,6 +880,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         the Inspector's Re-Run tab calls (Ty's ruling of 2026-09-10, ``docs/inspector.md``);
         it is not ancestor-configure replay, which stays prohibited. A position the
         declared tree does not have raises ``ContractViolation`` before anything runs.
+        Below a runtime frontier, the check waits for the owning configure and
+        composition. A missing position or mismatched saved identity settles Aborted.
 
         ``suite_target`` is recorded in ``result.json`` as the loader target that
         produced the run (``path.py::SuiteClass``), so ``hilt inspect`` can offer the
@@ -911,26 +922,59 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return await self._execute_run(seed, None, None)
 
     @final
-    def _declared_subtree(self, subtree: Sequence[int]) -> tuple[int, ...]:
-        """Check ``subtree`` against the declared tree before the run directory exists."""
+    def _declared_subtree(self, subtree: Sequence[int] | SubtreePath) -> SubtreePath:
+        """Validate the known path before opening the run; setup resolves the frontier."""
+        path = subtree if isinstance(subtree, SubtreePath) else SubtreePath(tuple(subtree))
+        if path.identities and len(path.identities) != len(path.positions) + 1:
+            raise ContractViolation(self.name, "a saved selection needs one identity per node")
         node = self._pending_summary_tree()
-        for depth, position in enumerate(subtree):
+        for depth in range(len(path.positions) + 1):
+            if path.identities and path.identities[depth] != (node.name, node.type):
+                raise ContractViolation(self.name, f"saved selection differs at {node.name!r}")
+            if depth == len(path.positions) or node.composition == "runtime":
+                break
+            position = path.positions[depth]
             if not 0 <= position < len(node.children):
                 raise ContractViolation(
                     self.name,
-                    f"subtree {tuple(subtree)} names child {position} of {node.name!r}, "
+                    f"subtree {path.positions} names child {position} of {node.name!r}, "
                     f"which declares {len(node.children)} children at depth {depth}; "
                     "give positions from the declared tree",
                 )
             node = node.children[position]
-        return tuple(subtree)
+        return path
+
+    @final
+    def _selection_refusal(
+        self, suite: TestComponent[Any], path: SubtreePath
+    ) -> SelectionRefused | None:
+        """Check the children just composed, down to the next authored lifecycle."""
+        parent = self
+        children: tuple[TestComponent[Any], ...] = (suite,)
+        for depth, position in enumerate(path.positions, start=1):
+            expected = path.identities[depth] if path.identities else None
+            child = children[position] if 0 <= position < len(children) else None
+            if child is None or (
+                expected is not None and expected != (child.name, child._node_type())
+            ):
+                wanted = "" if expected is None else f" for '{expected[0]}' ({expected[1]})"
+                found = "no child" if child is None else f"'{child.name}' ({child._node_type()})"
+                return SelectionRefused(
+                    f"Re-Run refused: '{self.name}' composed {found} at position {position} "
+                    f"of '{parent.name}'{wanted}"
+                )
+            if child._fn is None and child._children is None:
+                break  # The child's own configure and build_suite resolve the next segment.
+            parent = child
+            children = child._children or ()
+        return None
 
     @final
     async def _execute_run(
         self,
         seed: TestUtils,
         run_budget: TimeBudget | None,
-        subtree: tuple[int, ...] | None,
+        subtree: SubtreePath | None,
     ) -> RunResult:
         """Execute one full run with an optional root declaration from ``run()``."""
         runtime = node_runtime(seed)
@@ -1000,7 +1044,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
         extra_time_budgets: tuple[TimeBudget, ...] = (),
-        subtree: tuple[int, ...] | None = None,
+        subtree: SubtreePath | None = None,
     ) -> RunResult:
         """Execute one node while preserving the tree's shared halt signal.
 
@@ -1256,6 +1300,15 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             utils.logger.info("build_suite ctx = %s", inputs)
                         else:
                             suite = self.build_suite()
+                        if subtree is not None and subtree.positions:
+                            refusal = self._selection_refusal(suite, subtree)
+                            if refusal is not None:
+                                bind_redactions(refusal, runtime.redactions)
+                                utils.logger.warning("%s", refusal)
+                                summary_children = interrupted_children()
+                                return Outcome(
+                                    Slot.TEST_METHOD, self.name, State.ABORTED, failure=refusal
+                                )
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)
                     # The authored suite is this node's only child, position 0; the
                     # selection was checked against the declared tree in ``run``.
@@ -1729,7 +1782,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         *,
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
-        subtree: tuple[int, ...] | None = None,
+        subtree: SubtreePath | None = None,
     ) -> RunResult:
         """Run every selected child to settlement unless a harness-level halt escapes.
 
@@ -1817,7 +1870,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         *,
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
-        subtree: tuple[int, ...] | None = None,
+        subtree: SubtreePath | None = None,
         on_declaration_error: Callable[[str, Exception], None] | None = None,
     ) -> RunResult:
         """Run dependent children in order and stop at the first non-pass verdict.
@@ -1901,14 +1954,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             child_trees = tuple(
                 child._pending_summary_tree(on_declaration_error) for child in children
             )
-        elif self._fn is not None:
+        elif self._fn is not None or type(self)._runtime_composition:
             child_trees = ()
         else:
             try:
-                if type(self)._runtime_composition:
-                    raise ContractViolation(
-                        self.name, "build_suite ctx is available only after configure()"
-                    )
                 child_trees = (self.build_suite()._pending_summary_tree(on_declaration_error),)
             except Exception as error:
                 if on_declaration_error is None:
@@ -1919,6 +1968,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             name=self.name,
             type=self._node_type(),
             state=None,
+            composition="runtime" if type(self)._runtime_composition else None,
             children=child_trees,
             evidence_declared=self._evidence_declared,
         )
@@ -1957,6 +2007,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             failure=outcome.failure,
             timeout=outcome.timeout,
             log_path=node_runtime(utils).owned_log_reference(),
+            composition="runtime" if type(self)._runtime_composition and not children else None,
             ctx=dict(self._recorded_ctx),
             children=children,
             evidence=outcome.evidence,
@@ -2156,7 +2207,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         audit_signal: AuditSignal,
         *,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
-        subtree: tuple[int, ...] | None = None,
+        subtree: SubtreePath | None = None,
     ) -> tuple[RunResult | None, Outcome | None]:
         """Race the authored suite against independent framework-owned audit loops."""
         suite_task = asyncio.create_task(

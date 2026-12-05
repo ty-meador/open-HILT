@@ -32,12 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from hilt.base import TestComponent, declared_tree
+from hilt.base import SubtreePath, TestComponent, declared_tree
+from hilt.errors import SelectionRefused
 from hilt.inspector_artifacts import ArtifactDiagnostic
 from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.inspector_selection import InspectorSelection, SelectionView
 from hilt.inspector_tree import TreeRow
-from hilt.results import SummaryTreeNode
+from hilt.results import NodeType, SummaryTreeNode
 
 type SuiteFactory = Callable[[], TestComponent[Any]]
 """Construct a fresh suite instance; a ``TestComponent`` runs once, so every re-run needs one.
@@ -56,8 +57,8 @@ class RerunRecord:
 
     ``source`` is the row the technician pressed Enter on; when that row is re-run
     again, every record it produced is dropped together with its evidence. ``row`` is
-    the node's row in that re-run's own tree, which has the same indices as the saved
-    tree because the two were matched before the run.
+    the node's row in the scratch tree. Its index can differ from the archive's
+    when runtime composition changes another branch.
 
     ``partial`` marks a node above the pressed one. Its lifecycle ran, so it has a
     chronology worth reading, but its state was rolled up over only the one child the
@@ -90,6 +91,8 @@ class RerunSession:
         scratch_parent: Path | None = None,
     ) -> None:
         self._saved = saved
+        self._paths = _row_paths(saved.tree.rows)
+        self._declared: SummaryTreeNode | None = None
         self._factory: SuiteFactory | None = None
         self.unavailable: str | None = None
         if callable(factory):
@@ -146,6 +149,7 @@ class RerunSession:
         except Exception as error:
             self.unavailable = _describe(error)
             return
+        self._declared = declared
         self.unavailable = first_mismatch(self._saved.tree.rows, declared)
 
     async def run(self, index: int, *, on_start: Callable[[], None] | None = None) -> None:
@@ -173,7 +177,10 @@ class RerunSession:
             suite = await asyncio.to_thread(self._factory)
             recorded = cast(dict[str, str], self._saved.tree.result.get("env") or {})
             env = {**recorded, **os.environ, _ARTIFACT_ROOT_VARIABLE: str(node_root)}
-            await suite.run(env=env, subtree=subtree_of(self._saved.tree.rows, index))
+            result = await suite.run(env=env, subtree=self._paths[index])
+            if isinstance(result.failure, SelectionRefused):
+                self._records.pop(index, None)
+                self.diagnostic = f"Aborted: {result.failure}"
             await self._adopt(index, node_root)
         except Exception as error:
             name = "/".join(self._saved.tree.line(row.index).path)
@@ -238,38 +245,50 @@ class RerunSession:
             self.diagnostic = f"re-run result unreadable: {rerun.message}"
             return
         saved_rows = self._saved.tree.rows
-        if len(rerun.tree.rows) != len(saved_rows):
-            self.diagnostic = (
-                f"re-run recorded {len(rerun.tree.rows)} nodes where the saved run has "
-                f"{len(saved_rows)}; the suite changed shape while the Inspector was open"
-            )
-            return
-        executed = subtree_indices(saved_rows, source)
-        # The tab draws the saved run's lines, so the bench folds what the archive folds
-        # even when this re-run's own states would have drawn the pair apart.
-        self._selections[source] = InspectorSelection(
-            rerun.tree, rerun.run_root, layout=self._saved.tree
-        )
-        for row in rerun.tree.rows:
-            if row.state is not None:
-                self._records[row.index] = RerunRecord(
-                    source, row, partial=row.index not in executed
+        live_paths = {path: index for index, path in enumerate(_row_paths(rerun.tree.rows))}
+        matches = {
+            saved: live_paths[path] for saved, path in enumerate(self._paths) if path in live_paths
+        }
+        if len(matches) != len(saved_rows) or len(matches) != len(live_paths):
+            # Only a runtime frontier can account for a different scratch tree.
+            # A changed declared branch still invalidates the comparison at prepare.
+            assert self._declared is not None
+            mismatch = first_mismatch(rerun.tree.rows, self._declared)
+            if mismatch is not None:
+                self.diagnostic = (
+                    f"the suite changed shape while the Inspector was open: {mismatch}"
                 )
+                return
+        executed = subtree_indices(saved_rows, source)
+        self._selections[source] = InspectorSelection(
+            rerun.tree, rerun.run_root, layout=self._saved.tree, layout_indices=matches
+        )
+        for saved, live in matches.items():
+            row = rerun.tree.rows[live]
+            if row.state is not None:
+                self._records[saved] = RerunRecord(source, row, partial=saved not in executed)
+
+
+def _row_paths(rows: Sequence[TreeRow]) -> list[SubtreePath]:
+    """Identify a row by every child position, name and kind from the root."""
+    paths: list[SubtreePath] = []
+    counts: dict[int, int] = {}
+    for row in rows:
+        identity = (row.ancestor_names[-1], NodeType(row.record["type"]))
+        parent = row.parent_index
+        if parent is None:
+            paths.append(SubtreePath((), (identity,)))
+        else:
+            position = counts.get(parent, 0)
+            counts[parent] = position + 1
+            path = paths[parent]
+            paths.append(SubtreePath((*path.positions, position), (*path.identities, identity)))
+    return paths
 
 
 def subtree_of(rows: Sequence[TreeRow], index: int) -> tuple[int, ...]:
-    """The child positions from the root that select ``rows[index]`` for ``run(subtree=)``.
-
-    Positions, not names, because two siblings may share a name and the technician
-    pressed Enter on one of them.
-    """
-    path: list[int] = []
-    row = rows[index]
-    while row.parent_index is not None:
-        parent = row.parent_index
-        path.append(sum(1 for other in rows[: row.index] if other.parent_index == parent))
-        row = rows[parent]
-    return tuple(reversed(path))
+    """The child positions from the root to the saved row."""
+    return _row_paths(rows)[index].positions
 
 
 def subtree_indices(rows: Sequence[TreeRow], index: int) -> range:
@@ -288,25 +307,39 @@ def first_mismatch(rows: Sequence[TreeRow], declared: SummaryTreeNode) -> str | 
     The first difference is reported by saved path so the technician can see which
     node the supplied suite would have run instead.
     """
-    flat: list[tuple[str, str]] = []
-    frontier = [declared]
+    paths = _row_paths(rows)
+    saved = {path.positions: row for path, row in zip(paths, rows, strict=True)}
+    frontier: list[tuple[tuple[int, ...], SummaryTreeNode]] = [((), declared)]
+    declared_count = 0
+    extra_position: tuple[int, ...] | None = None
     while frontier:
-        node = frontier.pop()
-        flat.append((node.name, node.type.value))
-        frontier.extend(reversed(node.children))
-    for row, (name, node_type) in zip(rows, flat, strict=False):
-        saved = (cast(str, row.record["name"]), cast(str, row.record["type"]))
-        if saved != (name, node_type):
+        positions, node = frontier.pop()
+        declared_count += 1
+        row = saved.get(positions)
+        if row is None:
+            extra_position = positions
+        elif (row.record["name"], row.record["type"]) != (node.name, node.type):
             path = "/".join(row.ancestor_names)
             return (
                 f"the supplied suite differs from the saved run at {path}: saved "
-                f"{saved[0]!r} ({saved[1]}), suite {name!r} ({node_type}); reopen with "
-                "--suite naming the suite that produced this run"
+                f"{row.record['name']!r} ({row.record['type']}), suite {node.name!r} "
+                f"({node.type}); reopen with --suite naming the suite that produced this run"
             )
-    if len(rows) != len(flat):
+        if node.composition == "runtime" and row is not None:
+            declared_count += len(subtree_indices(rows, row.index)) - 1
+        else:
+            frontier.extend(
+                ((*positions, i), node.children[i]) for i in reversed(range(len(node.children)))
+            )
+    if len(rows) != declared_count:
         return (
-            f"the supplied suite declares {len(flat)} nodes where the saved run has "
+            f"the supplied suite declares {declared_count} nodes where the saved run has "
             f"{len(rows)}; reopen with --suite naming the suite that produced this run"
+        )
+    if extra_position is not None:
+        return (
+            f"the supplied suite differs from the saved run at child positions {extra_position}; "
+            "reopen with --suite naming the suite that produced this run"
         )
     return None
 

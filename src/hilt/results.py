@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
-from typing import cast, final
+from typing import Literal, cast, final
 
 from hilt.errors import Failure
 from hilt.lifecycle import Slot, State, TimeoutEvidence
@@ -84,6 +84,7 @@ class SummaryTreeNode:
     timeout: TimeoutEvidence | None = None
     log_path: str | None = None
     ctx: JsonObject = field(default_factory=_empty_ctx, kw_only=True)
+    composition: Literal["runtime"] | None = field(default=None, kw_only=True)
     children: tuple[SummaryTreeNode, ...] = ()
     evidence: JsonObject | None = None
     evidence_declared: tuple[str, ...] | None = None
@@ -99,6 +100,7 @@ class SummaryTreeNode:
             "timeout": None if self.timeout is None else self.timeout.to_json(),
             "log_path": self.log_path,
             "ctx": dict(self.ctx),
+            **({"composition": self.composition} if self.composition is not None else {}),
             "children": [child.to_json() for child in self.children],
             "evidence": None if self.evidence is None else dict(self.evidence),
             "evidence_declared": (

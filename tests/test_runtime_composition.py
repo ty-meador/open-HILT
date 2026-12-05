@@ -7,6 +7,7 @@ from typing import Any, TypedDict, cast
 import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
+from hilt.base import declared_tree
 from hilt.lifecycle import State
 from hilt.run_data import JsonObject
 
@@ -460,3 +461,39 @@ def _persisted(suite: TestComponent) -> tuple[str, dict[str, Any]]:
     messages = [json.loads(line)["message"] for line in suite.log_path.read_text().splitlines()]
     (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
     return line, json.loads((suite.log_path.parent.parent / "result.json").read_text())
+
+
+@pytest.mark.parametrize("setup_fails", [True, False])
+async def test_uncomposed_runtime_suite_is_a_quiet_frontier(setup_fails: bool) -> None:
+    class Firmware(TestComponent):
+        async def configure(self, utils: TestUtils) -> dict[str, str]:
+            raise TestFailure("firmware unavailable")
+
+        def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+            raise AssertionError("dry composition")
+
+    class Rack(TestComponent):
+        def build_suite(self) -> TestComponent:
+            return self.sequence([self.test("prepare", self._prepare), Firmware(name="firmware")])
+
+        async def _prepare(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            if setup_fails:
+                return PASS
+            raise TestFailure("earlier claim failed")
+
+    rack = Rack(name="rack")
+    frontier = declared_tree(rack).children[0].children[1]
+    assert frontier.composition == "runtime"
+    assert not frontier.children
+    result = await rack.run()
+    assert result.state is State.FAIL
+    node = result.summary_tree.children[0].children[1]
+    assert node.state is (State.FAIL if setup_fails else None)
+    assert node.to_json()["composition"] == "runtime"
+    assert node.children == ()
+    assert rack.log_path is not None
+    for path in rack.log_path.parent.parent.rglob("timeline.jsonl"):
+        for line in path.read_text().splitlines():
+            entry = json.loads(line)
+            assert "Could not declare" not in entry["message"]
+            assert entry["level"] != "error"

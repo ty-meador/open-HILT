@@ -231,6 +231,10 @@ is self-contained and cannot overwrite a neighboring run.
   path relative to the run directory, so the structural record reaches the temporal
   record without the live objects. It is `null` for pending nodes and nodes whose
   records roll up; the nearest ancestor with a link holds their chronology.
+- A ctx-form suite whose setup never reached composition records `composition: "runtime"`
+  and empty children. A preview stops at that same boundary. Re-Run compares the saved
+  parent, position, name and kind before dispatch along the selected path. A missing
+  or replaced claim leaves the run Aborted with a refusal reason and receives no call.
 - Every `summary_tree` node also carries `ctx`: the keys `build_suite(self, ctx)`
   read, as written, with each value redacted as the Evidence Contract describes. A
   redacted key's value is `<REDACTED>`. The node's `build_suite ctx` log line prints

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
@@ -358,3 +359,121 @@ class TestPositions:
         assert subtree_indices(rows, 0) == range(0, 7)
         assert subtree_indices(rows, CHECKS) == range(3, 6)
         assert subtree_indices(rows, LATER) == range(6, 7)
+
+
+@pytest.mark.parametrize(
+    ("selection", "replacement", "reason"),
+    [(2, "short", "position 0"), (3, "short", "position 1"), (2, "new kind", "(parallel)")],
+)
+async def test_changed_firmware_path_aborts_before_any_flash(
+    tmp_path: Path, selection: int, replacement: str, reason: str
+) -> None:
+    procedure = "bridge"
+    events: list[str] = []
+
+    class Firmware(TestComponent):
+        async def configure(self, utils: TestUtils) -> dict[str, str]:
+            events.append("configure")
+            return {"procedure": procedure}
+
+        def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+            target = self.test("flash-target", self._flash)
+            bridge = self.test("flash-bridge", self._flash)
+            if ctx["procedure"] == "new kind":
+                bridge = self.parallel("flash-bridge", [self.test("write", self._flash)])
+            return self.sequence([target] if ctx["procedure"] == "short" else [bridge, target])
+
+        async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            events.append("flash")
+            return PASS
+
+        async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+            events.append("cleanup")
+
+    def factory() -> TestComponent:
+        return Firmware(name="firmware")
+
+    unit = factory()
+    await unit.run()
+    assert unit.log_path is not None
+    original = unit.log_path.parent.parent / "result.json"
+    before = original.read_bytes()
+    saved = await SavedRunReader().read(original)
+    assert isinstance(saved, SavedRun)
+    session = RerunSession(saved, factory, scratch_parent=tmp_path)
+    events.clear()
+    await session.prepare()
+    assert session.available
+    assert events == []
+    await session.run(selection)
+    assert events == ["configure", "flash", "cleanup"]
+    assert _state(session, selection) == "Pass"
+
+    events.clear()
+    procedure = replacement
+    await session.run(selection)
+    assert events == ["configure", "cleanup"]
+    assert _state(session, selection) is None
+    assert _state(session, 0) == "Aborted"
+    assert session.diagnostic is not None
+    assert reason in session.diagnostic
+    assert "firmware" in session.diagnostic
+    assert session.scratch_root is not None
+    result = json.loads(next(session.scratch_root.rglob("result.json")).read_bytes())
+    assert result["state"] == "Aborted"
+    assert result["failure"]["name"] == "SelectionRefused"
+    assert result["failure"]["fail_message"] in session.diagnostic
+    assert original.read_bytes() == before
+    session.close()
+
+
+async def test_unselected_runtime_branch_does_not_shift_a_later_claims_record(
+    tmp_path: Path,
+) -> None:
+    class Device(TestComponent):
+        def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:
+            return self.test("read", self._read)
+
+        async def _read(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            return PASS
+
+    class Rack(TestComponent):
+        def build_suite(self) -> TestComponent:
+            return self.parallel([Device(name="left"), Device(name="right")])
+
+    def factory() -> TestComponent:
+        return Rack(name="rack")
+
+    rack = factory()
+    await rack.run()
+    assert rack.log_path is not None
+    saved = await SavedRunReader().read(rack.log_path.parent.parent / "result.json")
+    assert isinstance(saved, SavedRun)
+    session = RerunSession(saved, factory, scratch_parent=tmp_path)
+    await session.prepare()
+    await session.run(5)
+    assert session.diagnostic is None
+    assert _state(session, 3) is None
+    assert _state(session, 5) == "Pass"
+    view = await session.select(5)
+    assert view is not None
+    assert view.status == "ready"
+    assert view.selected.index == 5
+    assert view.owner is not None
+    assert view.owner.index == 4
+    assert view.owner.ancestor_names[-1] == "right"
+    session.close()
+
+
+async def test_fresh_factory_must_match_saved_ancestors_before_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = await _mixed_session(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_factory", other_suite)
+    await session.run(POWER)
+    assert session.diagnostic is not None
+    assert "saved selection differs" in session.diagnostic
+    assert session.record(POWER) is None
+    assert session.scratch_root is not None
+    assert list(session.scratch_root.rglob("result.json")) == []
+    session.close()

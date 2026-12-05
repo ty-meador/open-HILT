@@ -291,6 +291,8 @@ def _log_header(
         owner.append("not run: the node never executed", "dim")
     else:
         owner.append(f"{view.status}: {view.message or 'no chronology'}", "yellow")
+    if view.selected.record.get("composition") == "runtime":
+        owner.append("  children require runtime setup")
     owner.append("  ctx " + _recorded_ctx(view.selected.record))
     page = Text()
     if timeline is not None:

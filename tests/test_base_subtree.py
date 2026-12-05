@@ -155,3 +155,27 @@ class TestSuiteTarget:
         assert recorded.suite_target == "/bench.py::Bench"
         assert recorded.to_json()["suite_target"] == "/bench.py::Bench"
         assert unrecorded.to_json()["suite_target"] is None
+
+
+@pytest.mark.parametrize(("position", "expected"), [(0, State.PASS), (1, State.ABORTED)])
+async def test_position_below_runtime_setup_is_checked_as_the_unit_composes(
+    position: int, expected: State
+) -> None:
+    trace: list[str] = []
+
+    class Station(TestComponent):
+        def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:
+            trace.append("compose")
+            return self.parallel([self.test("write", self._write)])
+
+        async def _write(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            trace.append("write")
+            return PASS
+
+    result = await Station(name="station").run(subtree=(0, position))
+    assert result.state is expected
+    assert trace == (["compose", "write"] if expected is State.PASS else ["compose"])
+    if expected is State.ABORTED:
+        assert result.failure is not None
+        assert f"position {position}" in result.failure.fail_message
+        assert result.summary_tree.children[0].children[0].state is None

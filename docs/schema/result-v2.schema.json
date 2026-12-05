@@ -134,7 +134,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The failure class name: TestFailure, ContractViolation, FrameworkContractViolation, MissingVerdict, ExternalIntegrationFailure, OperatorInterrupt, or a suite-defined TestFailure subclass."
+          "description": "The failure class name: TestFailure, ContractViolation, FrameworkContractViolation, MissingVerdict, ExternalIntegrationFailure, OperatorInterrupt, SelectionRefused, or a suite-defined TestFailure subclass."
         },
         "fail_message": { "type": "string" },
         "state": {
@@ -213,6 +213,10 @@
           "type": "object",
           "additionalProperties": true,
           "description": "The keys build_suite(self, ctx) read, with the redacted values the node's log line printed. A redacted key's value is the string \"<REDACTED>\". An empty object when the node used the declared form, read nothing, or never composed. Always present, so a reader does not ask which form wrote the node (issue #176)."
+        },
+        "composition": {
+          "const": "runtime",
+          "description": "Present on a runtime-form suite whose children were never composed."
         },
         "children": {
           "type": "array",

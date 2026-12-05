@@ -47,6 +47,9 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- Pending trees mark uncomposed runtime suites. Inspector Re-Run records Aborted
+  when a unit no longer composes the saved claim at its position (#177).
+
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.

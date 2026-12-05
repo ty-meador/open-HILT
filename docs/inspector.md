@@ -453,8 +453,12 @@ and `hilt inspect` loads that suite the first time the tab is opened; `--suite
 TARGET` names another, and is loaded at the prompt. Nothing is reconstructed from
 `result.json`, artifact contents, or source found beside the run directory. Before any
 node runs, the supplied suite's declared tree is compared with the saved one, name and
-type in preorder; a difference is refused by path, and the pane says which suite to
-name instead. A run that recorded no target, one started from a developer's own
+type and child position under each parent. The comparison stops at each suite whose
+procedure depends on setup. On Enter, each ancestor configures once. As it composes,
+the framework checks the next saved positions, names and kinds before dispatch. If
+the unit now composes a different claim at the chosen slot, or the slot is absent,
+the bench records **Aborted**, names the composing node and position, and cleans up.
+The selected claim stays pending. A run that recorded no target, one started from a developer's own
 harness, leaves the tab unavailable with that reason until `--suite` is given.
 
 **Nothing the bench produces persists.** Each re-run writes its evidence under a

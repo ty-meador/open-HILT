@@ -43,6 +43,10 @@ version. A version-1 `result.json` is an `unsupported-version` error that cites 
 version; it is not read as a tree. Timeline and artifact envelopes stay at
 `format_version` 1. See `docs/inspector-json.md`.
 
+A preview stops at a ctx-form suite and records `composition: "runtime"` with empty
+children. A selected Re-Run checks the saved path as each ancestor composes it.
+A missing or replaced claim leaves an Aborted scratch record.
+
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse
 the 1.x call with those same arguments. A 1.x callback that takes one framework
