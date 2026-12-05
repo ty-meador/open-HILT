@@ -123,11 +123,37 @@ class HiltError(Exception):
         redactions = self._redactions
         return text if redactions is None else redactions.mask(text)
 
+    def _framework_fields(self) -> dict[str, Any]:
+        """The fields the framework itself writes on this failure's record, as written.
+
+        They are the class name, the state, and the discriminators a reader branches
+        on: names, not values a suite hands the failure. Redaction leaves them as made
+        (``Redactions.mask_record``). ``state`` and ``hook`` are closed sets and ``bug``
+        and ``operator`` are the constant ``true`` in the result schema, so one of them
+        rewritten is a ``result.json`` the Inspector refuses whole.
+
+        Each class answers for the fields it writes and for no others, and every
+        ``to_json`` in the taxonomy starts from this mapping so the two cannot drift.
+        The base class writes none.
+        """
+        return {}
+
     def _masked_json(self, payload: dict[str, Any]) -> dict[str, Any]:
         redactions = self._redactions
         if redactions is None:
             return payload
-        return cast("dict[str, Any]", redactions.mask_json(payload))
+        # A field is the framework's only while it still holds what the framework
+        # wrote on this failure. The schema leaves a failure open, so a suite's
+        # subclass may add a ``signal`` or a ``node`` of its own, or put its own text
+        # under ``name``; a name the framework uses on some other failure says nothing
+        # about who wrote this one. Compared by type as well as value: ``1`` equals
+        # ``True`` in Python and is a different text in the record.
+        kept = {
+            key
+            for key, written in self._framework_fields().items()
+            if key in payload and type(payload[key]) is type(written) and payload[key] == written
+        }
+        return redactions.mask_record(payload, framework=kept)
 
 
 def _masking_to_json(
@@ -218,12 +244,15 @@ class TestFailure(HiltError):
         """True if this Fail was caused by broken code rather than broken hardware."""
         return False
 
+    def _framework_fields(self) -> dict[str, Any]:
+        """The class name and the state a ``TestFailure`` lands its node in."""
+        return {"name": type(self).__name__, "state": "Fail"}
+
     def to_json(self) -> dict[str, Any]:
         """JSON-safe snapshot for the run artifact. Never raises."""
         payload: dict[str, Any] = {
-            "name": type(self).__name__,
+            **self._framework_fields(),
             "fail_message": self.fail_message,
-            "state": "Fail",
         }
         if self.expected is not MISSING:
             payload["expected"] = _json_safe(self.expected)
@@ -363,12 +392,18 @@ class ContractViolation(TestFailure):
         """A contract violation is always a developer bug, never a device fault."""
         return True
 
+    def _framework_fields(self) -> dict[str, Any]:
+        """Banner, node, and the bug flag: who is at fault and where."""
+        return {
+            **super()._framework_fields(),
+            "banner": self.BANNER,
+            "node": self.node,
+            "bug": True,
+        }
+
     def to_json(self) -> dict[str, Any]:
-        """Carry banner, node, and cause so the record names who is at fault and where."""
+        """Carry the cause beside the banner and node the framework wrote."""
         payload = super().to_json()
-        payload["banner"] = self.BANNER
-        payload["node"] = self.node
-        payload["bug"] = True
         if self.cause is not None:
             payload["cause"] = _json_safe(self.cause)
         return payload
@@ -727,16 +762,22 @@ class MissingVerdict(HiltError):
         """True: the absence of a verdict is always broken code, never broken hardware."""
         return True
 
-    def to_json(self) -> dict[str, Any]:
-        """JSON-safe snapshot for the run artifact. Never raises."""
+    def _framework_fields(self) -> dict[str, Any]:
+        """Aborted, under the contract-violation banner, in the node that returned."""
         return {
             "name": type(self).__name__,
-            "fail_message": self.fail_message,
             "state": "Aborted",
             "banner": self.BANNER,
             "node": self.node,
-            "returned": _json_safe(self.returned),
             "bug": True,
+        }
+
+    def to_json(self) -> dict[str, Any]:
+        """JSON-safe snapshot for the run artifact. Never raises."""
+        return {
+            **self._framework_fields(),
+            "fail_message": self.fail_message,
+            "returned": _json_safe(self.returned),
         }
 
 
@@ -776,13 +817,15 @@ class ExternalIntegrationFailure(HiltError):
         """False: the integrator's system failed, not the suite and not the framework."""
         return False
 
+    def _framework_fields(self) -> dict[str, Any]:
+        """Aborted, and which of the two hooks threw."""
+        return {"name": type(self).__name__, "state": "Aborted", "hook": self.hook}
+
     def to_json(self) -> dict[str, Any]:
         """JSON-safe snapshot for the run artifact. Never raises."""
         return {
-            "name": type(self).__name__,
+            **self._framework_fields(),
             "fail_message": self.fail_message,
-            "state": "Aborted",
-            "hook": self.hook,
             "cause": _json_safe(self.cause),
         }
 
@@ -821,15 +864,18 @@ class OperatorInterrupt(HiltError):
         """False: the operator stopped the run, not the suite and not the hardware."""
         return False
 
-    def to_json(self) -> dict[str, Any]:
-        """JSON-safe snapshot for the run artifact. Never raises."""
+    def _framework_fields(self) -> dict[str, Any]:
+        """Aborted by the operator, and the signal they sent."""
         return {
             "name": type(self).__name__,
-            "fail_message": self.fail_message,
             "state": "Aborted",
             "operator": True,
             "signal": self.signal_name,
         }
+
+    def to_json(self) -> dict[str, Any]:
+        """JSON-safe snapshot for the run artifact. Never raises."""
+        return {**self._framework_fields(), "fail_message": self.fail_message}
 
 
 type HaltReason = ExternalIntegrationFailure | OperatorInterrupt

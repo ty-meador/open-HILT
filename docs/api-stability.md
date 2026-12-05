@@ -32,9 +32,16 @@ now declare `build_suite(self, ctx: MyCtx)` to choose its procedure after setup.
 The snapshot contains this instance's setup return. Read entries as plain JSON
 data. Lists and dictionaries come back as detached copies. An entry containing
 a handle raises a named `ContractViolation` when read, including through mapping
-helpers. Redacted entries retain their real values during composition. The node
-timeline masks them on its single `build_suite ctx` line. An optional lookup that
-takes a default records the missing key separately.
+helpers. Redacted entries retain their real values during composition. The node's
+`ctx` in `result.json` records the keys as written and each value redacted, always
+as the string `<REDACTED>`. The node timeline prints that object on its single
+`build_suite ctx` line, masked like every other line. An optional lookup that takes a
+default records the missing key on the line, not in `ctx`. Every run writes
+result `format_version` 2, including
+a declared-form suite, whose nodes carry `{}`. The 2.0.0 reader accepts only that
+version. A version-1 `result.json` is an `unsupported-version` error that cites the
+version; it is not read as a tree. Timeline and artifact envelopes stay at
+`format_version` 1. See `docs/inspector-json.md`.
 
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse
@@ -93,7 +100,7 @@ at `self.test`, `use_survey`, or `use_audit`, or at class definition for `cleanu
   (PATH is a run directory or its `result.json`; no PATH opens the most recently
   modified `result.json` under `HILT_ARTIFACT_ROOT`, default `artifacts/`), its
   exit status (`0` the Inspector was closed, `3` nothing to inspect, not a saved
-  version-1 run, or a `--suite` that cannot be loaded), and the rule that the Re-Run
+  version-2 run, or a `--suite` that cannot be loaded), and the rule that the Re-Run
   tab executes only the suite the run recorded as `suite_target` or the one `--suite`
   names, never one derived from evidence. The screen behind it,
   `hilt.inspector_app`, and the re-run adapter, `hilt.inspector_rerun`, are not
@@ -244,7 +251,7 @@ is checked against the object by the self-tests.
 | `JsonObject` | type alias | `dict[str, JsonValue]`; the shape of `run_data`, of a node's `evidence`, and of `Artifact.data`. | `docs/idioms.md` (run_data — Automatic Structured Evidence) |
 | `Measurement` | class | One `utils.measure` call as recorded: `name`, `value`, `unit`, `limits`, `in_limits`, `timestamp`. Frozen; `in_limits` is evidence, never a verdict. `value` is `None` for a reading not taken, and such a reading is never inside its window. | `docs/measurements.md` (The call) |
 | `MissingVerdict` | class | No verdict was produced: the test method returned something other than `PASS`. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Terminal State Contract) |
-| `NodeType` | class | `StrEnum` discriminator on `RunResult.type` and `SummaryTreeNode.type`: `SUITE`, `TEST`, `PARALLEL`, `SEQUENCE`; the wire values are fixed by the result schema. | `docs/inspector-json.md` (Version 1 result) |
+| `NodeType` | class | `StrEnum` discriminator on `RunResult.type` and `SummaryTreeNode.type`: `SUITE`, `TEST`, `PARALLEL`, `SEQUENCE`; the wire values are fixed by the result schema. | `docs/inspector-json.md` (Version 2 result) |
 | `OperatorInterrupt` | class | A harness-level halt: the operator interrupted the run. Aborts the run. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Failure Taxonomy Contract) |
 | `Phase` | class | Ordered `StrEnum` of the six survey dispatch points, `PRE_CONFIGURE` through `POST_CLEANUP`; the `phases=` selection of `use_survey` and the artifact-name prefix. | `docs/idioms.md` (Constructor-Only Hooks), `docs/contracts.md` (Evidence Contract) |
 | `RunEnv` | class | The run environment on `TestUtils.env`: a read-only `Mapping[str, str]` plus `text`, `require`, `port`, `int`, and `float`, readers that Fail the run naming the bench variable to set. | `docs/idioms.md` (TestUtils Injection), `docs/hilt-run.md` (Selecting the suite) |
@@ -252,7 +259,7 @@ is checked against the object by the self-tests.
 | `RunSignal` | class | Read-only view of the halt signals affecting a node: `fired`, `reason`. `TestUtils.signal`. | `docs/idioms.md` (TestUtils Injection) |
 | `ScopedLogger` | class | The per-node logger on `TestUtils.logger` and the hook contexts; a `logging.LoggerAdapter` with `scope` and `bread_crumbs`. | `docs/idioms.md` (Logging), `docs/contracts.md` (Evidence Contract) |
 | `Shell` | class | The scoped exec handle returned by `TestUtils.use_shell`, `TestUtils.get_shell`, `TestUtils.use_serial`, and `TestUtils.get_serial`; the `via` argument to all four. | `docs/idioms.md` (SSH Device, SSH Tunneling), `docs/utilities.md` (Serial console), `docs/contracts.md` (Exec Routing Contract) |
-| `Slot` | class | `StrEnum` of the lifecycle positions the framework calls suite code from; `RunResult.slot`. | `docs/inspector-json.md` (Version 1 result), `docs/contracts.md` (Lifecycle Contract) |
+| `Slot` | class | `StrEnum` of the lifecycle positions the framework calls suite code from; `RunResult.slot`. | `docs/inspector-json.md` (Version 2 result), `docs/contracts.md` (Lifecycle Contract) |
 | `State` | class | `StrEnum` of the three terminal states, `PASS`, `FAIL`, `ABORTED`; `RunResult.state`. There is no fourth. | `docs/overview.md` (The Three Terminal States), `docs/contracts.md` (Terminal State Contract) |
 | `SummaryTreeNode` | class | Plain recursive snapshot of the run tree on `RunResult.summary_tree`; `evidence`, `evidence_declared`, `to_json`. | `docs/inspector-json.md` (Summary tree) |
 | `TestComponent` | class | The atom: a claim about hardware and the procedure that produces its evidence. `configure`, `build_suite`, `cleanup`, `run`, `main`, `test`, `sequence`, `parallel`, `use_survey`, `use_audit`, `name`, `log_path`, `run_data`, and the `redact_ctx` class attribute. `sequence` and `parallel` each have two call forms: `(children)` for the root of `build_suite()`, which takes the component's name, and `(name, children)`. Optionally parameterized as `TestComponent[CtxT]` to type the suite's own context; the bare name keeps today's meaning. | `docs/overview.md` (The Atom), `docs/idioms.md`, `docs/contracts.md` (Lifecycle Contract) |

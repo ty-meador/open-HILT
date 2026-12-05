@@ -197,7 +197,7 @@ The entry point is `hilt inspect [PATH]` (`hilt.cli`): PATH is a run directory o
 its `result.json`; without PATH the most recently modified `result.json` under the
 artifact root opens (`HILT_ARTIFACT_ROOT`, default `artifacts/`; `--artifact-root DIR`
 overrides), the legacy discovery rule carried over. Nothing under the root, or a
-selection that is not a saved version-1 run, is refused with the reader's diagnostic on
+selection that is not a saved version-2 run, is refused with the reader's diagnostic on
 stderr and exit status 3. Opening runs no suite code. `--suite TARGET` names the suite
 the Re-Run tab executes, in the form `hilt run` accepts, and is loaded at the prompt
 so a wrong target is exit 3 there; without it the tab uses the `suite_target` the run
@@ -235,7 +235,7 @@ legacy convenience carried over by Ty's ruling of 2026-09-09 on #89. The legacy
 
 If no result is available, explain that there is no saved tree to inspect. Do not start
 a test to manufacture one: `hilt inspect` with nothing under the root exits 3 saying
-so, and a selection that is not a saved version-1 run exits 3 with the reader's
+so, and a selection that is not a saved version-2 run exits 3 with the reader's
 diagnostic, never another file opened in its place. Absence of `result.json` is not a
 verdict: an invocation may have failed before a run, or a process may have ended before
 result publication. Preserve any surviving timeline evidence for diagnosis.
@@ -343,9 +343,8 @@ The Inspector draws such a pair as one row (Ty, 2026-11-21, issue #165):
 ```
 
 This is a rule of the drawing only. `result.json` keeps both nodes at `format_version`
-1, a run saved before the rule opens and folds the same way, and every row index and
-Re-Run position still refers to the saved nodes. An author gets the pair by writing
-the root without a name, `self.sequence([...])`
+2, and every row index and Re-Run position still refers to the saved nodes. An author
+gets the pair by writing the root without a name, `self.sequence([...])`
 ([idioms](idioms.md#composition-factories-selftest-selfsequence-selfparallel));
 `self.sequence(self.name, [...])` records the same two nodes and folds like it.
 
@@ -526,6 +525,15 @@ full reading procedure.
 
 ## The timeline and its owner
 
+The log header shows the highlighted node's `ctx` beside the log path: the same
+object `result.json` stored for that node. On Re-Run that object is the bench
+record, and the field is omitted until the bench has one. The archive's `ctx`
+stays on Inspect. `{}` is a declared-form node, a node that
+read nothing, or a node that never composed. A redacted key reads `<REDACTED>`.
+Result records are `format_version` 2. A version-1 result is refused with the
+reader's `unsupported-version` diagnostic, which cites the version found. It is not
+opened as a tree.
+
 Resolve a node's non-null `log_path` relative to the selected run directory. A terminal
 node with a null link rolled its records into the nearest ancestor with a link; indicate
 that ancestor with the legacy cyan owner arrow. Keep each entry's `scope` visible so
@@ -632,7 +640,7 @@ inspect`) follow this document. The view model is testable independently of the
 terminal and driven by a recorded 70-DUT rack:
 
 - Reconstruct tree order, peer states, pending descendants, failure causes, timeout
-  evidence, and missing declared readings from version-1 records alone.
+  evidence, and missing declared readings from version-2 records alone.
 - Navigate failures and load the selected node's own or rolled-up timeline immediately,
   with correct owner and scope; never show stale content after a cursor change.
 - Draw a component and its same-named, same-state only child as one row on both tabs

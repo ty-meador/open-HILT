@@ -27,9 +27,9 @@ def _capture(**changes: JsonValue) -> JsonObject:
 
 
 class TestArtifactReader:
-    @pytest.mark.parametrize("name", ["artifact", "result"])
-    def test_installed_schema_is_the_published_contract(self, name: str) -> None:
-        relative = f"{name}-v1.schema.json"
+    @pytest.mark.parametrize(("name", "version"), [("artifact", 1), ("result", 2)])
+    def test_installed_schema_is_the_published_contract(self, name: str, version: int) -> None:
+        relative = f"{name}-v{version}.schema.json"
         published = Path(__file__).resolve().parents[1] / "docs/schema" / relative
         installed = distribution("open-hilt").locate_file(f"hilt_data/{relative}")
         assert installed.read_bytes() == published.read_bytes()
@@ -249,4 +249,7 @@ class TestArtifactReader:
         assert results == [result.to_json()]
         wrong_decoder = await reader.read(str(original_root / "result.json"))
         assert isinstance(wrong_decoder, ArtifactDiagnostic)
-        assert wrong_decoder.kind == "invalid-record"
+        # A result is format_version 2. The artifact decoder accepts 1, so the
+        # version check refuses it before the artifact schema can misread the tree.
+        assert wrong_decoder.kind == "unsupported-version"
+        assert "format_version 2" in wrong_decoder.message

@@ -31,7 +31,10 @@ class RecordSchema:
 def _validator(kind: Literal["artifact", "result", "timeline"]) -> Draft202012Validator:
     # Cache by record kind, never by reader identity: cursor changes must not retain
     # a growing collection of reader instances merely to reuse three fixed schemas.
-    path = distribution("open-hilt").locate_file(f"hilt_data/{kind}-v1.schema.json")
+    # Result version 2 is the only result this release reads. Timeline and artifact
+    # envelopes stay at version 1; the two records version independently.
+    filename = "result-v2.schema.json" if kind == "result" else f"{kind}-v1.schema.json"
+    path = distribution("open-hilt").locate_file(f"hilt_data/{filename}")
     schema = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)

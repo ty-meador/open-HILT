@@ -30,7 +30,7 @@ from hilt.lifecycle import Slot, State, TimeoutEvidence
 from hilt.results import NodeType
 
 SCHEMA_DIR = Path(__file__).resolve().parents[1] / "docs" / "schema"
-RESULT_SCHEMA = SCHEMA_DIR / "result-v1.schema.json"
+RESULT_SCHEMA = SCHEMA_DIR / "result-v2.schema.json"
 TIMELINE_SCHEMA = SCHEMA_DIR / "timeline-v1.schema.json"
 ARTIFACT_SCHEMA = SCHEMA_DIR / "artifact-v1.schema.json"
 
@@ -121,10 +121,9 @@ class TestPublishedSchemas:
         for schema in (result, timeline, artifact):
             Draft202012Validator.check_schema(schema)
             assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-            assert schema["properties"]["format_version"] == {
-                "const": 1,
-                "description": schema["properties"]["format_version"]["description"],
-            }
+        assert result["properties"]["format_version"]["const"] == 2
+        assert timeline["properties"]["format_version"]["const"] == 1
+        assert artifact["properties"]["format_version"]["const"] == 1
         assert len({result["$id"], timeline["$id"], artifact["$id"]}) == 3
 
     def test_closing_keeps_the_objects_the_policy_leaves_open(self) -> None:
@@ -135,6 +134,9 @@ class TestPublishedSchemas:
         assert closed["$defs"]["failure"]["additionalProperties"] is True
         assert closed["properties"]["run_data"]["additionalProperties"] is True
         assert closed["properties"]["env"]["additionalProperties"] == {"type": "string"}
+        assert (
+            closed["$defs"]["summaryTreeNode"]["properties"]["ctx"]["additionalProperties"] is True
+        )
 
 
 class TestEmittedRecordsValidate:
@@ -261,7 +263,8 @@ class TestSchemasRefuseTheBreaksThePolicyNames:
     @pytest.mark.parametrize(
         ("path", "value"),
         [
-            (("format_version",), 2),
+            (("format_version",), 1),
+            (("summary_tree", "ctx"), None),
             (("state",), "Skipped"),
             (("type",), "test-suite"),
             (("summary_tree", "log_path"), 7),

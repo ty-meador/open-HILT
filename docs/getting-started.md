@@ -37,7 +37,7 @@ Technician's terminal surface. Without `PATH` it opens the latest run under
 Three flags shape what a run leaves behind ([hilt run](hilt-run.md)):
 
 - `--artifact-root DIR` puts the run's evidence somewhere specific.
-- `--json` prints the `format_version` 1 result record to stdout
+- `--json` prints the `format_version` 2 result record to stdout
   ([Inspector JSON contract](inspector-json.md)).
 - `--junit PATH` writes the [JUnit XML](junit-xml.md) projection beside it, for CI.
 

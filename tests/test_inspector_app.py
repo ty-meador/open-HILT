@@ -30,6 +30,7 @@ from textual.events import Key
 from textual.widgets import Footer
 from textual.widgets._footer import FooterKey
 
+from hilt import PASS, TestComponent, TestUtils, Verdict
 from hilt.inspector_app import (
     LOG_FLOOR_LINES,
     LOG_HEADER_LINES,
@@ -142,7 +143,7 @@ class TestInspectorApp:
             assert app.tab == "inspect"
             assert [_row_name(line) for line in app.tree_lines] == list(MIXED_ROWS)
             assert app.tree_lines == MIXED_TREE
-            assert app.log_lines[0] == "log: rack"
+            assert app.log_lines[0] == "log: rack  ctx {}"
             assert app.log_lines[1].startswith("page ")
             assert app.timeline_view is not None
             # A chronology opens at its tail, where the run stopped.
@@ -163,7 +164,7 @@ class TestInspectorApp:
             # A leaf composed with self.test rolls into its parent's chronology; the
             # pane names the owner and says so, never showing the log under the leaf,
             # and the owner's row carries the legacy arrow so the eye finds it.
-            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)"
+            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)  ctx {}"
             assert app.tree_lines[1] == "  └─ steps  Aborted  ←"
             assert sum(line.endswith("←") for line in app.tree_lines) == 1
             assert any("[1] " in line and "rail" in line for line in app.log_lines)
@@ -173,7 +174,7 @@ class TestInspectorApp:
             await pilot.press("up")
             await pilot.pause()
             assert _selected(app) == "steps"
-            assert app.log_lines[0] == "log: rack/steps"
+            assert app.log_lines[0] == "log: rack/steps  ctx {}"
             assert not any(line.endswith("←") for line in app.tree_lines)
 
     async def test_arrows_jump_between_failures_skipping_passed_and_pending_without_wrap(
@@ -198,7 +199,10 @@ class TestInspectorApp:
             await pilot.press("right")
             await pilot.pause()
             assert _selected(app) == "slow"
-            assert app.log_lines[0] == "log: rack/steps/checks  (rolled up: slow has no own log)"
+            assert (
+                app.log_lines[0]
+                == "log: rack/steps/checks  (rolled up: slow has no own log)  ctx {}"
+            )
 
             for _ in range(6):
                 await pilot.press("left")
@@ -231,7 +235,7 @@ class TestInspectorApp:
             await pilot.press("down")
             await pilot.pause()
             assert _selected(app) == "checks"
-            assert app.log_lines[0] == "log: rack/steps/checks"
+            assert app.log_lines[0] == "log: rack/steps/checks  ctx {}"
 
             await pilot.press("h")
             await pilot.pause()
@@ -280,7 +284,7 @@ class TestInspectorApp:
             await pilot.pause()
             assert _selected(app) == "later"
             assert app.timeline_view is None
-            assert app.log_lines == ("log: not run: the node never executed", "")
+            assert app.log_lines == ("log: not run: the node never executed  ctx {}", "")
 
     async def test_quit_keys_leave_the_saved_bytes_unchanged(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -323,7 +327,7 @@ class TestInspectorApp:
             assert len(app.tree_lines) == pane_height
             assert sum(line.startswith("> ") for line in app.tree_lines) == 1
             assert app.log_lines[0] == (
-                "log: rack/devices/dut-25  (rolled up: voltage has no own log)"
+                "log: rack/devices/dut-25  (rolled up: voltage has no own log)  ctx {}"
             )
             assert "captures: 2" in app.log_lines[1]
 
@@ -391,7 +395,7 @@ class TestRerunTab:
             assert app.tree_lines[1] == "  └─ steps  partly re-run  ←"
             assert app.tree_lines[2] == ">    ├─ power  Pass"
             assert app.tree_lines[4] == "     │  ├─ volts  not re-run"
-            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)"
+            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)  ctx {}"
             assert any("ripple above expectation" in line for line in app.log_lines)
 
             # Moving onto a node the bench never reached says so; the archive's log
@@ -405,7 +409,10 @@ class TestRerunTab:
             await pilot.pause()
             assert app.tab == "inspect"
             assert app.tree_lines[4].startswith(">    │  ├─ volts  Fail")
-            assert app.log_lines[0] == "log: rack/steps/checks  (rolled up: volts has no own log)"
+            assert (
+                app.log_lines[0]
+                == "log: rack/steps/checks  (rolled up: volts has no own log)  ctx {}"
+            )
 
         # The archive is untouched, and the bench's evidence went with the screen.
         assert saved_bytes(saved.run_root) == before
@@ -427,6 +434,47 @@ class TestRerunTab:
                 "log: re-run unavailable: no suite was supplied to this Inspector"
             )
             assert app.session.scratch_root is None
+
+    async def test_re_run_without_a_suite_omits_a_nonempty_archived_ctx(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class Firmware(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, str]:
+                return {"incoming": "1.02"}
+
+            def build_suite(self, ctx: dict[str, str]) -> TestComponent:
+                assert ctx["incoming"] == "1.02"
+                return self.test("flash", self._flash)
+
+            async def _flash(self, ctx: dict[str, str], utils: TestUtils) -> Verdict:
+                return PASS
+
+        firmware = Firmware(name="firmware")
+        await firmware.run()
+        assert firmware.log_path is not None
+        moved = tmp_path / "moved"
+        firmware.log_path.parent.parent.rename(moved)
+
+        def refuse_execution(*args: object, **kwargs: object) -> None:
+            raise AssertionError("an Inspector test attempted suite execution")
+
+        monkeypatch.setattr(TestComponent, "run", refuse_execution)
+        saved = await SavedRunReader().read(moved / "result.json")
+        assert isinstance(saved, SavedRun), saved
+        assert saved.tree.rows[0].record["ctx"] == {"incoming": "1.02"}
+        app = InspectorApp(saved)
+
+        async with app.run_test(size=SIZE) as pilot:
+            assert "1.02" in app.log_lines[0]
+            await pilot.press("tab")
+            await pilot.pause()
+
+            assert app.tab == "rerun"
+            assert app.session.available is False
+            assert app.log_lines[0] == (
+                "log: re-run unavailable: no suite was supplied to this Inspector"
+            )
+            assert "1.02" not in app.log_lines[0]
 
     async def test_tab_is_held_during_a_live_re_run_and_q_interrupts_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -493,14 +541,14 @@ class TestFoldedTree:
         async with app.run_test(size=TALL) as pilot:
             await pilot.pause()
             assert app.tree_lines == BAY_TREE
-            assert app.log_lines[0] == "log: bay" + BAY_ROOT_NOTE
+            assert app.log_lines[0] == "log: bay" + BAY_ROOT_NOTE + "  ctx {}"
 
             await pilot.press("down")
             await pilot.pause()
             assert _selected(app) == "sata"
             assert app.selection.view.selected.record["type"] == "suite"
             # One name in the path, and the component's records around its root's.
-            assert app.log_lines[0] == "log: bay/sata" + BAY_ROOT_NOTE
+            assert app.log_lines[0] == "log: bay/sata" + BAY_ROOT_NOTE + "  ctx {}"
             messages = [line for line in app.log_lines[2:] if "sata " in line]
             assert [line.split()[-1] for line in messages] == ["powered", "answers", "released"]
             assert not any(line.endswith("←") for line in app.tree_lines)
@@ -510,7 +558,7 @@ class TestFoldedTree:
             await pilot.press("down")
             await pilot.pause()
             assert _selected(app) == "present"
-            assert app.log_lines[0] == "log: bay/sata  (rolled up: present has no own log)"
+            assert app.log_lines[0] == "log: bay/sata  (rolled up: present has no own log)  ctx {}"
             assert app.tree_lines[1] == "  ├─ sata  Pass  ←"
             assert sum(line.endswith("←") for line in app.tree_lines) == 1
             assert any("sata answers" in line for line in app.log_lines)
@@ -541,7 +589,7 @@ class TestFoldedTree:
             await pilot.press("up", "up")
             await pilot.pause()
             assert app.tree_lines[0] == "> bay  Fail"
-            assert app.log_lines[0] == "log: bay" + BAY_ROOT_NOTE
+            assert app.log_lines[0] == "log: bay" + BAY_ROOT_NOTE + "  ctx {}"
 
     async def test_a_pair_that_settled_differently_keeps_both_rows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -570,10 +618,10 @@ class TestFoldedTree:
             # Each row of the pair is read on its own, as the record has it.
             await pilot.press("down")
             await pilot.pause()
-            assert app.log_lines[0] == "log: bay/sata"
+            assert app.log_lines[0] == "log: bay/sata  ctx {}"
             await pilot.press("down")
             await pilot.pause()
-            assert app.log_lines[0] == "log: bay/sata/sata"
+            assert app.log_lines[0] == "log: bay/sata/sata  ctx {}"
 
     async def test_enter_on_a_folded_row_re_runs_the_component(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -608,13 +656,13 @@ class TestFoldedTree:
                 "  │  └─ spins  Pass",
                 "  ├─ nvme  not re-run",
             )
-            assert app.log_lines[0] == "log: bay/sata" + BAY_ROOT_NOTE
+            assert app.log_lines[0] == "log: bay/sata" + BAY_ROOT_NOTE + "  ctx {}"
             messages = [line for line in app.log_lines[2:] if "sata " in line]
             assert [line.split()[-1] for line in messages] == ["powered", "answers", "released"]
 
             await pilot.press("down")
             await pilot.pause()
-            assert app.log_lines[0] == "log: bay/sata  (rolled up: present has no own log)"
+            assert app.log_lines[0] == "log: bay/sata  (rolled up: present has no own log)  ctx {}"
             assert app.tree_lines[1] == "  ├─ sata  Pass  ←"
 
         assert saved_bytes(saved.run_root) == before
@@ -804,11 +852,11 @@ class TestSiblingJump:
             await pilot.press("alt+down")
             await pilot.pause()
             assert _selected(app) == "checks"
-            assert app.log_lines[0] == "log: rack/steps/checks"
+            assert app.log_lines[0] == "log: rack/steps/checks  ctx {}"
             await pilot.press("alt+down")
             await pilot.pause()
             assert _selected(app) == "later"
-            assert app.log_lines[0] == "log: not run: the node never executed"
+            assert app.log_lines[0] == "log: not run: the node never executed  ctx {}"
             await pilot.press("alt+down")
             await pilot.pause()
             assert _selected(app) == "later"
@@ -840,7 +888,7 @@ class TestSiblingJump:
             await pilot.press("up", "alt+down")
             await pilot.pause()
             assert app.selection.view.selected.index == device(4)
-            assert app.log_lines[0] == "log: rack/devices/dut-04"
+            assert app.log_lines[0] == "log: rack/devices/dut-04  ctx {}"
             await pilot.press("alt+up", "alt+up")
             await pilot.pause()
             assert app.selection.view.selected.index == device(2)
@@ -1054,7 +1102,7 @@ class TestLogSplit:
             assert app.query_one("#tree").display is False
             assert app.query_one("#log").size.height == 7
             assert app.tree_lines == ()
-            assert app.log_lines[0] == "log: rack"
+            assert app.log_lines[0] == "log: rack  ctx {}"
 
     async def test_l_shows_the_log_full_screen_and_returns_to_the_same_first_record(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1115,12 +1163,15 @@ class TestLogSplit:
             # The tree is out of sight; the log header says where the cursor went.
             assert app.tree_lines == ()
             assert _selected(app) == "power"
-            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)"
+            assert app.log_lines[0] == "log: rack/steps  (rolled up: power has no own log)  ctx {}"
 
             await pilot.press("alt+down", "right")
             await pilot.pause()
             assert _selected(app) == "volts"
-            assert app.log_lines[0] == "log: rack/steps/checks  (rolled up: volts has no own log)"
+            assert (
+                app.log_lines[0]
+                == "log: rack/steps/checks  (rolled up: volts has no own log)  ctx {}"
+            )
 
             # The layout belongs to the screen, not to a tab.
             await pilot.press("tab")
@@ -1310,13 +1361,13 @@ class TestLogHeader:
         )
 
         owner, page = _log_header(SelectionView(row, None, "loading"), None, tree)
-        assert (owner.plain, page.plain) == ("log: loading", "")
+        assert (owner.plain, page.plain) == ("log: loading  ctx {}", "")
         owner, page = _log_header(SelectionView(row, None, "not-run"), None, tree)
-        assert (owner.plain, page.plain) == ("log: not run: the node never executed", "")
+        assert (owner.plain, page.plain) == ("log: not run: the node never executed  ctx {}", "")
         owner, page = _log_header(SelectionView(row, None, "unavailable", None, "gone"), None, tree)
-        assert (owner.plain, page.plain) == ("log: unavailable: gone", "")
+        assert (owner.plain, page.plain) == ("log: unavailable: gone  ctx {}", "")
         owner, page = _log_header(SelectionView(row, None, "idle"), None, tree)
-        assert (owner.plain, page.plain) == ("log: idle: no chronology", "")
+        assert (owner.plain, page.plain) == ("log: idle: no chronology  ctx {}", "")
 
 
 class TestArtifactScreen:

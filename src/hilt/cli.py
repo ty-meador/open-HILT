@@ -14,7 +14,7 @@ strict. The files are the single source for that shape (``docs/hilt-new.md``).
 surface (``docs/inspector.md``). ``PATH`` is a run directory or its ``result.json``;
 without it the most recently modified ``result.json`` under the artifact root opens,
 the legacy discovery rule carried over by Ty's ruling of 2026-09-09 (issue #89). No
-saved inspection runs suite code: what is not a saved version-1 run is refused with
+saved inspection runs suite code: what is not a saved version-2 run is refused with
 the reader's diagnostic. The Re-Run tab is the deliberate exception: it executes the
 suite ``hilt run`` recorded as ``suite_target``, or the one ``--suite`` names, and
 only when the technician presses Enter on a node (Ty's ruling of 2026-09-10).
@@ -342,7 +342,7 @@ class HiltCommand:
         saved = asyncio.run(SavedRunReader().read(selected))
         if isinstance(saved, ArtifactDiagnostic):
             # The reader's words are the refusal: what was selected, and why it is not
-            # a saved version-1 run. No other file is opened in its place.
+            # a saved version-2 run. No other file is opened in its place.
             raise UsageError(f"{saved.reference}: {saved.message}")
         session = RerunSession(saved, self._suite_factory(saved, args.suite))
         try:
@@ -426,7 +426,7 @@ class HiltCommand:
         run.add_argument(
             "--json",
             action="store_true",
-            help="print the format_version 1 result record to stdout",
+            help="print the format_version 2 result record to stdout",
         )
         run.add_argument("--junit", metavar="PATH", help="also write the run as a JUnit XML report")
         new = commands.add_parser(

@@ -8,6 +8,7 @@ import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.lifecycle import State
+from hilt.run_data import JsonObject
 
 HANDLE_READS: list[Callable[[Mapping[str, Any]], object]] = [
     lambda ctx: ctx["session"],
@@ -71,10 +72,16 @@ class TestRuntimeComposition:
             json.loads(line)["message"] for line in firmware.log_path.read_text().splitlines()
         ]
         (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
-        assert json.loads(line.removeprefix("build_suite ctx = ")) == {
-            "incoming": "<REDACTED>" if secret else incoming
-        }
+        logged = json.loads(line.removeprefix("build_suite ctx = "))
+        assert logged == {"incoming": "<REDACTED>" if secret else incoming}
         assert station.log_path is not None
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert recorded["format_version"] == 2
+        firmware_node = recorded["summary_tree"]["children"][0]
+        assert firmware_node["name"] == "firmware"
+        assert firmware_node["ctx"] == logged
+        assert recorded["summary_tree"]["ctx"] == {}
+        assert firmware_node["children"][0]["ctx"] == {}
         assert "build_suite ctx = " not in station.log_path.read_text()
         assert messages.index(line) > next(i for i, m in enumerate(messages) if "exec routing" in m)
 
@@ -112,14 +119,14 @@ class TestRuntimeComposition:
         class Station(TestComponent):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
                 utils.register_secret(secret)
-                return {"layout": data, "alias": {secret: [secret]}}
+                return {"layout": data, "alias": {"sessions": [secret]}}
 
             def build_suite(self, ctx: Mapping[str, Any]) -> TestComponent:
                 assert 42 not in ctx
                 assert "seed" not in ctx
                 assert ctx.get("optional", 42) == 42
                 assert "alias" in ctx
-                assert ctx.get("alias") == {secret: [secret]}
+                assert ctx.get("alias") == {"sessions": [secret]}
                 assert len(ctx) == 2
                 detached = ctx["layout"]
                 detached["banks"].pop()
@@ -138,8 +145,10 @@ class TestRuntimeComposition:
         ]
         (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
         inputs, absent = line.removeprefix("build_suite ctx = ").split(" (absent keys ")
-        assert json.loads(inputs) == {"layout": data, "alias": {"<REDACTED>": ["<REDACTED>"]}}
+        assert json.loads(inputs) == {"layout": data, "alias": {"sessions": ["<REDACTED>"]}}
         assert json.loads(absent.removesuffix(")")) == ["seed", "optional"]
+        recorded = json.loads((station.log_path.parent.parent / "result.json").read_text())
+        assert recorded["summary_tree"]["ctx"] == json.loads(inputs)
 
     @pytest.mark.parametrize("write", [False, True])
     async def test_writes_and_missing_required_reads_name_the_node_and_key(
@@ -197,6 +206,15 @@ class TestRuntimeComposition:
         ]
         assert memory.log_path is not None
         assert "build_suite ctx = " not in memory.log_path.read_text()
+        recorded = json.loads((memory.log_path.parent.parent / "result.json").read_text())
+        assert recorded["format_version"] == 2
+
+        def empty(node: JsonObject) -> None:
+            assert node["ctx"] == {}
+            for child in cast(list[JsonObject], node["children"]):
+                empty(child)
+
+        empty(cast(JsonObject, recorded["summary_tree"]))
 
     async def test_failed_setup_never_calls_the_runtime_form_to_name_pending_children(self) -> None:
         class Station(TestComponent):
@@ -255,3 +273,190 @@ class TestRuntimeComposition:
         result = await Station(name="station").run()
         assert result.state is State.PASS
         assert result.summary_tree.children[0].name == "bridge"
+
+    # The node's ctx is the reads with each value redacted as JSON, so a redacted value
+    # is a string and the record always parses. The line prints that object through the
+    # node's logger, which masks it as text like every other line. Each row registers a
+    # secret the JSON text of the reads spells: digits, an escape, JSON's own
+    # punctuation, the marker's letters. No row may leave its secret on the timeline.
+    #
+    # ``line_is_node`` says whether the logger's mask had anything left to find. Where
+    # it did, the line hides more than the node and ``result.json`` is the record: a
+    # secret used as a key, or one the marker itself spells (#176, #181).
+    @pytest.mark.parametrize(
+        ("secrets", "redact", "provided", "absent", "recorded", "line_is_node"),
+        [
+            pytest.param(
+                ("200",), (), {"code": 200}, (), {"code": "<REDACTED>"}, True, id="number"
+            ),
+            pytest.param(
+                ("rue",), (), {"armed": True}, (), {"armed": "<REDACTED>"}, True, id="true"
+            ),
+            pytest.param(
+                ("200",),
+                (),
+                {"incoming": "1\u2009V"},
+                (),
+                {"incoming": "<REDACTED>"},
+                True,
+                id="u2009",
+            ),
+            pytest.param(
+                ("001",),
+                (),
+                {"banner": "\x1b[32mOK"},
+                (),
+                {"banner": "<REDACTED>"},
+                True,
+                id="esc-digits",
+            ),
+            pytest.param(
+                ("hunter2",),
+                (),
+                {"note": "login pw=hunter2", "slots": ["hunter2", "x"]},
+                (),
+                {"note": "login pw=<REDACTED>", "slots": ["<REDACTED>", "x"]},
+                True,
+                id="cut-from-a-string",
+            ),
+            # A credential kept as JSON text and read as the data it parses to. No
+            # string in the reads holds it, so the data is redacted whole, however the
+            # registered text was spaced or ordered.
+            pytest.param(
+                ('{"user": "x", "pass": "y"}',),
+                (),
+                {"creds": {"user": "x", "pass": "y"}},
+                (),
+                {"creds": "<REDACTED>"},
+                True,
+                id="container-text",
+            ),
+            pytest.param(
+                ('{\n  "pass": "y",\n  "user": "x"\n}',),
+                (),
+                {"bundle": [{"user": "x", "pass": "y"}]},
+                (),
+                {"bundle": ["<REDACTED>"]},
+                True,
+                id="container-text-respaced",
+            ),
+            # A key is a name and is recorded as written. The line is text, and the
+            # logger masks the secret there.
+            pytest.param(
+                ("hunter2",),
+                (),
+                {"slot-hunter2": {"hunter2": 1}},
+                (),
+                {"slot-hunter2": {"hunter2": 1}},
+                False,
+                id="keys-are-names",
+            ),
+            pytest.param(("001",), (), {"k\x1b": "v"}, (), {"k\x1b": "v"}, False, id="key-escape"),
+            pytest.param(
+                ("RED",),
+                (),
+                {"lamp": "RED"},
+                (),
+                {"lamp": "<REDACTED>"},
+                False,
+                id="marker-letters",
+            ),
+            # The redacted key registers ``RED``. The node keeps the whole marker and
+            # not one a second replacement has cut into.
+            pytest.param(
+                (),
+                ("lamp",),
+                {"lamp": "RED"},
+                (),
+                {"lamp": "<REDACTED>"},
+                False,
+                id="marker-by-name",
+            ),
+            pytest.param(
+                ("hunter2", "RED"),
+                (),
+                {"note": "hunter2"},
+                (),
+                {"note": "<REDACTED>"},
+                False,
+                id="marker-cut-by-a-second-secret",
+            ),
+            pytest.param(
+                ('"',), (), {"say": 'a"b'}, (), {"say": "<REDACTED>"}, False, id="json-punctuation"
+            ),
+            pytest.param(
+                ("hunter2",), (), {"a": "v"}, ("slot-hunter2",), {"a": "v"}, False, id="absent-key"
+            ),
+            pytest.param(
+                ("001",), (), {"a": "v"}, ("miss\x1b",), {"a": "v"}, False, id="absent-escape"
+            ),
+        ],
+    )
+    async def test_the_node_parses_and_the_line_never_carries_the_secret(
+        self,
+        secrets: tuple[str, ...],
+        redact: tuple[str, ...],
+        provided: dict[str, Any],
+        absent: tuple[str, ...],
+        recorded: dict[str, Any],
+        line_is_node: bool,
+    ) -> None:
+        class Station(TestComponent):
+            redact_ctx = redact
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                for secret in secrets:
+                    utils.register_secret(secret)
+                return dict(provided)
+
+            def build_suite(self, ctx: Mapping[str, Any]) -> TestComponent:
+                for key in provided:
+                    ctx[key]
+                for key in absent:
+                    ctx.get(key)
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return PASS
+
+        station = Station(name="station")
+        assert (await station.run()).state is State.PASS
+        line, result = _persisted(station)
+        assert result["summary_tree"]["ctx"] == recorded
+        # Whatever is left once the markers are lifted out is text the run recorded.
+        shown = line.replace("<REDACTED>", "")
+        hidden = (*secrets, *(provided[key] for key in redact))
+        assert not [secret for secret in hidden if secret in shown]
+        if line_is_node:
+            assert json.loads(line.removeprefix("build_suite ctx = ")) == recorded
+
+    async def test_two_keys_that_hold_secrets_keep_both_readings(self) -> None:
+        # Masking a key would fold both names into ``sensor-<REDACTED>``, and one
+        # reading would overwrite the other on a passing run. A key is a name: the node
+        # records both as written, and the line, masked as text, still shows both.
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, int]:
+                utils.register_secret("north")
+                utils.register_secret("south")
+                return {"sensor-north": 18, "sensor-south": 27}
+
+            def build_suite(self, ctx: Mapping[str, int]) -> TestComponent:
+                assert ctx["sensor-north"] + ctx["sensor-south"] == 45
+                return self.test("claim", self._claim)
+
+            async def _claim(self, ctx: Mapping[str, int], utils: TestUtils) -> Verdict:
+                return PASS
+
+        station = Station(name="station")
+        assert (await station.run()).state is State.PASS
+        line, result = _persisted(station)
+        assert result["summary_tree"]["ctx"] == {"sensor-north": 18, "sensor-south": 27}
+        assert line == 'build_suite ctx = {"sensor-<REDACTED>": 18, "sensor-<REDACTED>": 27}'
+
+
+def _persisted(suite: TestComponent) -> tuple[str, dict[str, Any]]:
+    """Read back what the run left on disk: the ``build_suite ctx`` line and result.json."""
+    assert suite.log_path is not None
+    messages = [json.loads(line)["message"] for line in suite.log_path.read_text().splitlines()]
+    (line,) = [message for message in messages if message.startswith("build_suite ctx = ")]
+    return line, json.loads((suite.log_path.parent.parent / "result.json").read_text())

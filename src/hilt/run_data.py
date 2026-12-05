@@ -148,13 +148,28 @@ class CompositionContext(Mapping[str, object]):
             self._read(key)
         return len(self._values)
 
-    def log_inputs(self, redactions: Redactions) -> str:
-        """Render one line, masking registered secrets before JSON escapes them."""
-        values = json.dumps(redactions.mask_json(self._reads, mask_keys=True))
+    def record(self, redactions: Redactions) -> tuple[JsonObject, str]:
+        """Return the reads as the node records them, and the log text that prints them.
+
+        The record is the reads with each value redacted as JSON
+        (:meth:`Redactions.mask_json`), so a redacted value is a string and the object
+        still parses. A key is the name the suite read by and is shown as written: two
+        names can never fold into one, and no reading is lost (issue #176).
+
+        The text prints that object. The caller logs it through the node's logger, so
+        the timeline masks it as text like every other line. The value redaction has
+        normally left that mask nothing to find, and the line parses to the record.
+        Where a secret is spelled by a key or by the marker's own letters, the line
+        hides more than the record does and ``result.json`` is the record to read.
+
+        Absent keys follow the object in the text and stay out of the record. A
+        lookup that missed is not a value the suite read.
+        """
+        reads = cast(JsonObject, deepcopy(redactions.mask_json(self._reads)))
+        text = json.dumps(reads)
         if self._absent:
-            missing = json.dumps([redactions.mask(key) for key in self._absent])
-            return f"{values} (absent keys {missing})"
-        return values
+            text = f"{text} (absent keys {json.dumps(list(self._absent))})"
+        return reads, text
 
 
 def snapshot_run_data(

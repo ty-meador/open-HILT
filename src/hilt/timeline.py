@@ -28,6 +28,30 @@ _POINTER_FIELDS = (
 _UNSAFE_COMPONENT = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
+@final
+class ArtifactPointer(dict[str, str]):
+    """The four fields that tie a timeline entry to a file the framework published.
+
+    The framework builds one after the file is on disk and logs it as the ``extra`` of
+    the entry that announces the file. It is a type of its own so the node's logger can
+    tell these fields from an author's ``extra`` and leave them unredacted: a pointer
+    must name the file that exists, and its fields are a name, a type, a path, and a
+    time the framework wrote. An author's ``extra`` is a plain mapping and is redacted
+    whatever it is keyed by, so the exemption cannot be reached by naming a key.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, *, name: str, kind: str, path: Path, timestamp: str) -> None:
+        """Name the published file: its artifact name and type, where it is, and when."""
+        super().__init__(
+            artifact_name=name,
+            artifact_path=str(path),
+            artifact_timestamp=timestamp,
+            artifact_type=kind,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class TimelinePaths:
     """The two mirrored files owned by one logging node."""
