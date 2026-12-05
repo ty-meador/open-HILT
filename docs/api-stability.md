@@ -33,8 +33,8 @@ The snapshot contains this instance's setup return. Read entries as plain JSON
 data. Lists and dictionaries come back as detached copies. An entry containing
 a handle raises a named `ContractViolation` when read, including through mapping
 helpers. Redacted entries retain their real values during composition. The node
-timeline and the node's `ctx` are one sealed object. The marker `<REDACTED>`
-is never rewritten, and a reading whose JSON text holds a secret is sealed
+timeline and the node's `ctx` are one sealed object. A secret spelled inside
+`<REDACTED>` never rewrites it, and a reading whose JSON text holds a secret is sealed
 whole, on that line and in the record. A secret that is JSON punctuation
 (a lone `"`, `{`, or `: `) can still mask the line's own framing, so the
 line does not parse; nothing leaks. An optional lookup that takes a default

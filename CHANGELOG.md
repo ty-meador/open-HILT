@@ -41,8 +41,9 @@ leave a fresh Unreleased section above it. Use the
 
 - A reading whose JSON text contains a registered secret no longer splits the
   `build_suite ctx` line from the node's `ctx`. Strings, keys, scalars, and whole
-  containers are sealed by the logger's own mask, and `<REDACTED>` is never
-  rewritten, so both surfaces stay one object and the needle stays off both.
+  containers are sealed by the logger's own mask, and a secret spelled inside
+  `<REDACTED>` never rewrites it, so both surfaces stay one object and the
+  needle stays off both. A secret that holds the marker is still masked whole.
   A character such as U+2009 stays the character. A secret that is JSON
   punctuation (a lone `"`, `{`, or `: `) can still mask the line's framing, so
   that line does not parse; nothing leaks. The Re-Run header omits `ctx` until

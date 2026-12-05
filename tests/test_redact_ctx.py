@@ -306,6 +306,30 @@ class TestRedactions:
         assert once == f"pw={REDACTED} lamp={REDACTED} seen={REDACTED}"
         assert redactions.mask(once) == once
 
+    @pytest.mark.parametrize(
+        ("secret", "text", "masked"),
+        [
+            # The secret holds the marker: no piece of it may survive on either side.
+            ("tok<REDACTED>en", "auth tok<REDACTED>en ok", f"auth {REDACTED} ok"),
+            # The secret starts inside a marker the text already carries.
+            ("ACTED>pw", "seen <REDACTED>pw", f"seen {REDACTED}"),
+            # The secret ends inside one.
+            ("pw<RED", "seen pw<REDACTED>", f"seen {REDACTED}"),
+        ],
+    )
+    def test_a_secret_that_overlaps_a_marker_is_masked_whole(
+        self, secret: str, text: str, masked: str
+    ) -> None:
+        redactions = Redactions()
+        redactions.register(secret)
+        assert redactions.mask(text) == masked
+
+    def test_overlapping_secrets_are_cut_as_one_run_in_any_order(self) -> None:
+        redactions = Redactions()
+        redactions.register("abc")
+        redactions.register("bcdef")
+        assert redactions.mask("x abcdefg y") == f"x {REDACTED}g y"
+
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:
@@ -538,6 +562,37 @@ class TestRecordContainment:
         assert suite.log_path is not None
         assert f"checking session {REDACTED}" in suite.log_path.read_text()
         assert _SID.encode() not in _evidence(result, tmp_path / "artifacts", caplog)
+
+    async def test_an_author_log_masks_a_secret_that_holds_the_marker_whole(
+        self, tmp_path: Path
+    ) -> None:
+        # A credential can spell the marker. Masking that split the text at each
+        # marker before it searched for secrets left no piece holding the whole
+        # credential, and the join wrote it back verbatim (review of !230).
+        secret = "tok<REDACTED>en"
+
+        class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                utils.register_secret(secret)
+                utils.logger.info("session %s accepted", secret)
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                return PASS
+
+        result = await Suite(name="pihole").run(env={"PHYSICAL_LOCATION": "bench-176"})
+
+        assert result.state is State.PASS
+        messages = [
+            json.loads(line)["message"]
+            for path in (tmp_path / "artifacts").rglob("timeline.jsonl")
+            for line in path.read_text().splitlines()
+        ]
+        assert f"session {REDACTED} accepted" in messages
+        assert secret.encode() not in _artifact_bytes(tmp_path / "artifacts")
 
     async def test_returned_secret_masks_claims_without_early_registration(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

@@ -19,11 +19,21 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, cast, final
 
 REDACTED = "<REDACTED>"
 """What the record shows in place of a redacted value."""
+
+_MARKER = re.compile(re.escape(REDACTED))
+
+
+def _occurrences(text: str, needle: str) -> Iterator[int]:
+    """Yield every index where ``needle`` starts in ``text``, overlapping ones too."""
+    start = text.find(needle)
+    while start != -1:
+        yield start
+        start = text.find(needle, start + 1)
 
 
 def compile_redact_ctx(
@@ -87,8 +97,9 @@ class Redactions:
     A value is registered when it enters a context under a redacted key. Only a
     non-empty ``str`` is a needle: a number or a handle under a redacted key is still
     shown as :data:`REDACTED` in the ctx view, but there is no text to hunt for
-    elsewhere. Longer secrets are replaced first so a secret that contains another is
-    masked whole.
+    elsewhere. Masking cuts every occurrence of every secret at once, so a secret
+    that contains another, or overlaps it, is masked whole whatever order they were
+    registered in.
     """
 
     __slots__ = ("_values",)
@@ -105,21 +116,45 @@ class Redactions:
         """Learn one secret value; anything that is not a non-empty ``str`` is ignored."""
         if not isinstance(value, str) or not value or value in self._values:
             return
-        self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
+        self._values = (*self._values, value)
 
     def mask(self, text: str) -> str:
         """Return ``text`` with every registered secret replaced by :data:`REDACTED`.
 
-        A marker is never searched. One already in ``text`` is left whole, and so is
-        one this call wrote for a longer secret. A secret spelled inside the marker,
-        such as ``RED``, would otherwise rewrite it, and a record masked where it is
-        built and again where it is logged would stop agreeing with itself. Masking
-        a masked text returns it unchanged.
+        Every occurrence of every secret is found in ``text`` as given, overlapping
+        ones included, and each run of found text becomes one marker. Finding them
+        all before anything is replaced is what masks a secret whole even when it
+        holds the marker's own spelling (``tok<REDACTED>en``): no earlier
+        replacement can split it into pieces that no longer match.
+
+        One occurrence is passed over: a secret that lies wholly inside a marker
+        already in ``text``, such as ``RED``. That is the marker's spelling, not the
+        secret, and cutting it would leave a record masked where it is built and
+        again where it is logged as two different texts. A secret that runs into a
+        marker takes the whole marker with it, so no fragment of one is left.
         """
-        parts = text.split(REDACTED)
-        for value in self._values:
-            parts = [piece for part in parts for piece in part.split(value)]
-        return REDACTED.join(parts)
+        if not any(value in text for value in self._values):
+            return text
+        markers = [(match.start(), match.end()) for match in _MARKER.finditer(text)]
+        cuts = [
+            (start, start + len(value))
+            for value in self._values
+            for start in _occurrences(text, value)
+            if not any(left <= start and start + len(value) <= right for left, right in markers)
+        ]
+        cuts += [
+            (left, right)
+            for left, right in markers
+            if any(start < right and left < end for start, end in cuts)
+        ]
+        pieces: list[str] = []
+        position = 0
+        for start, end in sorted(cuts):
+            if start >= position:
+                pieces += (text[position:start], REDACTED)
+            position = max(position, end)
+        pieces.append(text[position:])
+        return "".join(pieces)
 
     def mask_json(self, value: Any, *, mask_keys: bool = False) -> Any:
         """Return a copy of a JSON-shaped value with every secret string masked.
