@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -9,6 +10,15 @@ from typing import final
 
 _ARTIFACT_FORMAT_VERSION = 1
 _VALID_IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def record_json(payload: object, *, indent: int | None = None) -> str:
+    """Render a UTF-8-safe record, preserving readable Unicode beside escaped bench bytes."""
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=indent)
+    # JSON already escaped literal backslashes. Only raw surrogate code points need
+    # a Unicode escape before this record can be written to a strict UTF-8 stream.
+    return _SURROGATE.sub(lambda match: f"\\u{ord(match[0]):04x}", text)
 
 
 def _utc_text(value: datetime) -> str:

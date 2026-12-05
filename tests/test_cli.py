@@ -419,6 +419,24 @@ class TestSelection:
 class TestRecords:
     """``--json``, ``--junit``, and ``--artifact-root`` publish the run's evidence."""
 
+    def test_json_and_saved_result_preserve_a_surrogate_in_setup(self, tmp_path: Path) -> None:
+        source = (
+            _PASSING
+            + r"""
+class Serial(Passing):
+    async def configure(self, utils: TestUtils) -> dict[str, str]:
+        return {"banner": "µV " + b"fw\x80".decode("utf-8", "surrogateescape") + r" \udc80"}
+"""
+        )
+        suite = _write(tmp_path, "serial_suite.py", source)
+        status, out, _ = _run("run", "--json", "--artifact-root", str(tmp_path), f"{suite}::Serial")
+
+        assert status == EXIT_PASS
+        saved = next(tmp_path.glob("*/result.json")).read_text(encoding="utf-8")
+        assert out == saved
+        assert r"µV fw\udc80 \\udc80" in saved
+        assert json.loads(saved)["run_data"]["banner"] == "µV fw\udc80" + r" \udc80"
+
     def test_json_prints_the_format_version_one_record_to_stdout(self, tmp_path: Path) -> None:
         suite = _write(tmp_path, "passing.py", _PASSING)
 
