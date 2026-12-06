@@ -660,9 +660,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
         The arguments are checked against ``fn``'s signature here, at composition time,
         so a leaf that could never be called fails ``build_suite``. A declared suite
-        is composed before the run starts, so there the failure comes before any
-        hardware is touched; a suite that composes from ctx fails when it composes,
-        before its tests run. Static checkers cannot see through this call (PEP 612
+        reachable in the run-entry walk is composed before the run starts, so there
+        the failure comes before any hardware is touched. A suite that composes from
+        ctx, and a declared suite it places, fails when the ctx-form suite composes,
+        before its first test. Static checkers cannot see through this call (PEP 612
         forbids keyword parameters between ``*args`` and ``**kwargs`` of a
         ``ParamSpec``).
         """

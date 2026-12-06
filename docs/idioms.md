@@ -340,9 +340,9 @@ follow. Pass optional author inputs by keyword. The framework refuses a registra
 that would also accept the 1.x call with those inputs. `fail_after` and `abort_after` are the leaf's budget, never the method's
 parameters. The arguments are checked against the method's signature when the tree is
 built, so a leaf that could never be called fails `build_suite` with a
-`ContractViolation`. In a declared `build_suite(self)` that is before any hardware is
-touched; in a `build_suite(self, ctx)` it is when the suite composes, before that
-suite's tests run. See
+`ContractViolation`. In a declared `build_suite(self)` reachable in the run-entry walk,
+that is before any hardware is touched. In a `build_suite(self, ctx)`, and in a declared
+component it places, it is when that suite composes, before its first test. See
 [When a Malformed Composition Is Refused](#when-a-malformed-composition-is-refused).
 
 ```python
@@ -372,16 +372,19 @@ is identity, like a hook: it comes in through `__init__`, never out of `configur
 ### When a Malformed Composition Is Refused
 
 The factories make every check above as they are called, so a malformed tree raises out
-of `build_suite`. When that happens depends on which form the suite declares.
+of `build_suite`. When that happens depends on which form the suite declares, and on
+whether the walk at the start of the run can reach it.
 
-- **`build_suite(self)`: before any hardware is touched.** A run composes the whole
-  declared tree once before it starts anything. A fault in a leaf several components
-  down therefore stops the run before the first `configure()`: no run directory is
+- **`build_suite(self)` reachable in the run-entry walk: before any hardware is
+  touched.** A run composes the declared tree once before it starts anything, from the
+  root down, and stops at a `build_suite(self, ctx)`. A fault in a leaf several
+  components down therefore stops the run before the first `configure()`: no run directory is
   written, and no `cleanup()` runs, because nothing was configured. The run then
   composes each component again in its own lifecycle, after its `configure()`. This
   is a second reason a declared `build_suite` returns the same tree every time it is
   asked, from what `__init__` was given (`hilt/pure-build-suite`).
-- **`build_suite(self, ctx)`: when the suite composes, before that suite's tests run.**
+- **`build_suite(self, ctx)`, and a declared component it places: when the suite
+  composes, before the choosing suite's first test.**
   Its children do not exist until its own `configure()` has returned, so the check at
   the start of the run stops at it. By the time it composes, the bench is in use:
   `cleanup()` runs for it and for every component configured above it. A declared
