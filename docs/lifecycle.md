@@ -302,11 +302,19 @@ found it:
   ran, so there is nothing to tear down and no `result.json`. `run()` raises the
   error, most often a `ContractViolation`, and `hilt run` prints one error line and
   exits `3`.
-- **After setup.** A `build_suite(self, ctx)`, and any component such a suite places,
-  cannot be read that early: it is built after its own `configure` and before any of
-  its tests. A mistake found once a `configure` has run is a result, because by then
-  there is a unit to account for. The suite is `Fail`, flagged as a bug in the suite,
-  `cleanup` runs, `result.json` is written, and `hilt run` exits `1`.
+- **After setup.** A mistake found once a `configure` has run is a result, because by
+  then there is a unit to account for. The suite whose `configure` had run is `Fail`,
+  flagged as a bug in the suite, its `cleanup` runs, `result.json` is written, and
+  `hilt run` exits `1`.
+
+  A mistake in a `build_suite(self, ctx)` always lands here. HILT cannot read it
+  before the run: it calls it after that suite's own `configure` and before any of
+  its tests. Call that suite the parent, and a component it places the child. The child
+  does not exist until the parent composes, and HILT reads the child's
+  `build_suite(self)` as soon as it does, before the child's `configure`. A mistake in
+  either one is therefore found while the parent composes. The parent is the one that
+  used the bench, so the parent is `Fail` and the parent's `cleanup` runs. The child
+  was never configured: none of its tests ran, and it has nothing to clean up.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other
