@@ -14,7 +14,7 @@ strict. The files are the single source for that shape (``docs/hilt-new.md``).
 surface (``docs/inspector.md``). ``PATH`` is a run directory or its ``result.json``;
 without it the most recently modified ``result.json`` under the artifact root opens,
 the legacy discovery rule carried over by Ty's ruling of 2026-09-09 (issue #89). No
-saved inspection runs suite code: what is not a saved version-1 run is refused with
+saved inspection runs suite code: what is not a saved version-2 run is refused with
 the reader's diagnostic. The Re-Run tab is the deliberate exception: it executes the
 suite ``hilt run`` recorded as ``suite_target``, or the one ``--suite`` names, and
 only when the technician presses Enter on a node (Ty's ruling of 2026-09-10).
@@ -28,6 +28,9 @@ Exit status is the station contract (``docs/hilt-run.md``):
 - ``3`` — usage error: the invocation was wrong, the suite could not be loaded,
   selected, or constructed, ``hilt new`` could not write, or ``hilt inspect``
   found nothing to open. No run took place.
+- ``4`` — the root settled ``Skipped``: the suite said this unit does not need it.
+  Nothing passed and nothing failed, so the status is neither 0 nor 1 and a station
+  script cannot take a run that claimed nothing for a good unit.
 
 The exit contract and the ``--json`` record are public; this module's path and its
 classes are not (``docs/api-stability.md``).
@@ -63,11 +66,13 @@ EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_ABORTED = 2
 EXIT_USAGE = 3
+EXIT_SKIPPED = 4
 
 _EXIT_BY_STATE: Mapping[State, int] = {
     State.PASS: EXIT_PASS,
     State.FAIL: EXIT_FAIL,
     State.ABORTED: EXIT_ABORTED,
+    State.SKIPPED: EXIT_SKIPPED,
 }
 _SELECTOR = "::"
 _MODULE_SUITE = "__suite__"
@@ -342,7 +347,7 @@ class HiltCommand:
         saved = asyncio.run(SavedRunReader().read(selected))
         if isinstance(saved, ArtifactDiagnostic):
             # The reader's words are the refusal: what was selected, and why it is not
-            # a saved version-1 run. No other file is opened in its place.
+            # a saved version-2 run. No other file is opened in its place.
             raise UsageError(f"{saved.reference}: {saved.message}")
         session = RerunSession(saved, self._suite_factory(saved, args.suite))
         try:
@@ -401,7 +406,7 @@ class HiltCommand:
             description=(
                 "Run a HILT suite, write a gated-PASS suite, or inspect a saved run. "
                 "Exit 0 Pass (or files written, or the Inspector closed), 1 Fail, "
-                "2 Aborted, 3 usage error."
+                "2 Aborted, 3 usage error, 4 Skipped."
             ),
         )
         commands = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -426,7 +431,7 @@ class HiltCommand:
         run.add_argument(
             "--json",
             action="store_true",
-            help="print the format_version 1 result record to stdout",
+            help="print the format_version 2 result record to stdout",
         )
         run.add_argument("--junit", metavar="PATH", help="also write the run as a JUnit XML report")
         new = commands.add_parser(
@@ -460,7 +465,7 @@ class HiltCommand:
             description=(
                 "Open PATH, a run directory or its result.json, in the Inspector. Without "
                 "PATH, open the most recently modified result.json under the artifact "
-                "root. Opening runs no suite code; anything that is not a saved version-1 "
+                "root. Opening runs no suite code; anything that is not a saved version-2 "
                 "run is refused with the reader's diagnostic. The Re-Run tab executes "
                 "the suite the run recorded, or the one --suite names, only on Enter."
             ),
@@ -506,6 +511,9 @@ class HiltCommand:
         verdict = f"hilt run: {result.node}: {result.state.value}"
         if result.failure is not None:
             verdict = f"{verdict} ({type(result.failure).__name__}: {result.failure})"
+        elif result.skip_reason is not None:
+            # A skipped run has no failure to explain it; the author's reason does.
+            verdict = f"{verdict} ({result.skip_reason})"
         self._stderr.write(f"{verdict}\n")
         if junit is not None:
             # The run has settled and ``result.json`` is written; a report path that

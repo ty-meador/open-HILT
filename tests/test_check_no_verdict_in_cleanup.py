@@ -37,6 +37,21 @@ class TestNoVerdictInCleanupFires:
         assert [(v.line, v.column, v.code) for v in violations] == [(4, 9, CODE)]
         assert "return is discarded" in violations[0].message
 
+    def test_return_skipped(self) -> None:
+        # Only a test method and configure may skip (issue #186). By cleanup the node
+        # has its state, and the reason would be read by nobody.
+        source = """
+            class Suite(TestComponent):
+                async def cleanup(self, utils: TestUtils) -> None:
+                    if self._bridged:
+                        return hilt.SKIPPED("no bridge to restore")
+                    return SKIPPED
+        """
+        violations = _check(source)
+
+        assert [(v.line, v.column, v.code) for v in violations] == [(5, 13, CODE), (6, 9, CODE)]
+        assert all("cleanup cannot skip" in v.message for v in violations)
+
     def test_qualified_sentinel_counts(self) -> None:
         source = """
             class Suite(TestComponent):

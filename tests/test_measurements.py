@@ -49,7 +49,7 @@ type Recorder = Callable[[TestUtils], object]
 type Spelling = Callable[..., Measurement]
 """One of the two ways to spell the call; both must obey every rule identically."""
 
-RESULT_SCHEMA = Path(__file__).resolve().parent.parent / "docs" / "schema" / "result-v1.schema.json"
+RESULT_SCHEMA = Path(__file__).resolve().parent.parent / "docs" / "schema" / "result-v2.schema.json"
 
 _NOT_NUMERIC = "value must be an int, a finite float, or None"
 """The refusal every non-number but ``None`` earns; ``None`` is the reading not taken (#159)."""
@@ -130,10 +130,11 @@ def _call_id(item: object) -> str | None:
 
 
 def _minimal_result(tree: JsonObject) -> JsonObject:
-    """The smallest version-1 root record around one tree node."""
+    """The smallest version-2 root record around one tree node."""
     return {
-        "format_version": 1,
+        "format_version": 2,
         "state": tree["state"],
+        "skip_reason": tree["skip_reason"],
         "failure": None,
         "timeout": None,
         "test_case": tree["name"],

@@ -63,7 +63,9 @@ async def _check_voltage(self, utils: TestUtils) -> Verdict:
 - A pass without its declared evidence is not a pass: the child boundary refuses it as a
   `ContractViolation` naming the leaf and the key. Extra keys are allowed; the
   declaration is a floor. A failure is not held to it, since a failure may fire before
-  every reading was taken; it records what it is handed.
+  every reading was taken; it records what it is handed. A skip is not held to it
+  either: `SKIPPED("why")` took no reading, and the reason is its record (see
+  *A Step Some Units Need* below).
 - The payload is validated entry by entry. A value that is not JSON, or a key that shadows
   a ctx entry or the framework-owned `measurements` slot, is a `ContractViolation` naming
   the key. Nothing is stripped silently.
@@ -274,7 +276,8 @@ each; `case` and `group` are retired (issue #110) and `hilt/retired-names` flags
   method, named here at composition time. Defaults to `discrete_log_file=False` so
   entries roll up to the parent artifact.
 - `self.sequence(children, ...)` or `self.sequence(name, children, ...)` — serial
-  execution, bails on first failure, and owns a discrete timeline by default.
+  execution, bails on first failure, and owns a discrete timeline by default. A child
+  that settles Skipped is not a failure and does not stop it.
 - `self.parallel(children, ...)` or `self.parallel(name, children, ...)` — concurrent
   execution via `asyncio.TaskGroup`, collects all failures, and owns a discrete timeline
   by default. The name says so: nobody misses that two children share a bus.
@@ -353,8 +356,9 @@ class Compute(TestComponent):
 ```
 
 The comprehension maps a known population (every core, every rail, every channel) onto
-leaves; it does not choose among them. A comprehension with an `if` filter decides at
-build time which claims exist, and `hilt/pure-build-suite` flags it. The population
+leaves; it does not choose among them. A comprehension with an `if` filter chooses, and
+`hilt/pure-build-suite` flags it: an `if` statement on what `__init__` stored is the one
+way `build_suite` chooses (see *Identity or the Unit?* below). The population
 is identity, like a hook: it comes in through `__init__`, never out of `configure()`.
 
 ### `self.test()` or `configure()`?
@@ -365,6 +369,184 @@ budget. When it is preparation the report should not itemize, it belongs in
 `configure()`, where a `TestFailure` means "the device did not reach a testable state"
 (see overview.md) and the node reads Fail without a phantom leaf. Ask whether the Floor
 Technician acts differently when this step fails on its own line. If so, it is a leaf.
+
+## A Step Some Units Need: `SKIPPED`
+
+Some steps apply to some units of a part number and not to others. The case this was
+ruled for (issue #186, 2026-12-06) is a bridge firmware image: a unit whose bootloader
+cannot take the target image directly is flashed with the bridge image first, and a unit
+with a later bootloader is not. Which bootloader a unit carries is not known until the
+bench reads it.
+
+Declare the step on every unit, run it on every unit, and return `SKIPPED("why")` on the
+units that do not need it. The Floor Technician then reads the same tree on every unit.
+A row that is absent cannot be told from a step somebody deleted. A row that reads
+Skipped, with the developer's reason beside it, says the step was considered for this
+unit and why it was not needed.
+
+```python
+from typing import Any
+
+from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict, evidence
+
+
+class FirmwareLoad(TestComponent):
+    async def configure(self, utils: TestUtils) -> dict[str, Any]:
+        # Only the bench can say which bootloader this unit shipped with.
+        bootloader = (await utils.exec("fw_printenv -n bootloader_rev")).stdout.strip()
+        return {"bootloader": bootloader}
+
+    def build_suite(self) -> TestComponent:
+        # Both steps are declared on every unit, so every unit shows the same two rows.
+        return self.sequence(
+            [
+                self.test("flash bridge image", self._flash_bridge),
+                self.test("flash target image", self._flash_target),
+            ]
+        )
+
+    @evidence("bridge_version")
+    async def _flash_bridge(self, utils: TestUtils) -> Verdict:
+        bootloader = utils.ctx["bootloader"]
+        if bootloader != "1":
+            return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
+        flashed = await utils.exec("fwtool flash bridge.bin")
+        version = (await utils.exec("fwtool version")).stdout.strip()
+        if flashed.exit_code == 0:
+            return PASS({"bridge_version": version})
+        raise TestFailure("bridge image did not flash", "exit 0", f"exit {flashed.exit_code}")
+
+    async def _flash_target(self, utils: TestUtils) -> Verdict:
+        flashed = await utils.exec("fwtool flash target.bin")
+        if flashed.exit_code == 0:
+            return PASS
+        raise TestFailure("target image did not flash", "exit 0", f"exit {flashed.exit_code}")
+```
+
+- **The reason is required, and it is written for the technician.** Say what was read
+  on the unit and why that means the step does not apply. It is the whole record of the
+  skip: the Inspector draws it on the row, `hilt run` prints it on the verdict line, and
+  the node's log carries `Skipped: <reason>`. The bare word `SKIPPED`, an empty or blank
+  reason, and a reason that is not a string are each a `ContractViolation` Fail whose
+  message shows the fix. Pyright refuses the bare word under `-> Verdict` before the
+  bench does: `SKIPPED` is a verdict only once it is called with its reason.
+- **A skipped claim owes no evidence.** `_flash_bridge` declares `bridge_version` and
+  must carry it when it passes. On a unit it skips there is no reading to carry, and
+  the declaration is not held against it.
+- **The sequence goes on.** A Skipped child does not stop a `sequence`, because the
+  steps after it are still owed. Fail and Aborted stop it.
+- **The parent does not read Skipped because one child did.** `FirmwareLoad` is Pass
+  here: the target step passed. A composition reads Skipped only when every child it
+  ran was skipped, and then it carries the first skipped child's reason. A root that
+  settles Skipped makes `hilt run` exit with status 4, so a station script cannot take
+  a run that claimed nothing for a good unit (`docs/hilt-run.md`).
+- **The reason is published.** It is masked like any other line of the record, so a
+  `redact_ctx` value inside it is written as `<REDACTED>`.
+
+`SKIPPED` says this unit does not need the step. A step the unit needs and the bench
+could not perform is a `TestFailure`, from the claim or from `configure()`.
+
+### Skipping a Whole Suite From `configure()`
+
+When the step is a component with several claims of its own, the decision is made once,
+in the component's `configure()`, where the bench is read. `configure()` returns
+`SKIPPED("why")` in place of its context, and is annotated for both:
+
+```python
+from typing import Any
+
+from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict
+
+
+class BridgeLoad(TestComponent):
+    async def configure(self, utils: TestUtils) -> dict[str, Any] | Verdict:
+        bootloader = (await utils.exec("fw_printenv -n bootloader_rev")).stdout.strip()
+        if bootloader != "1":
+            return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
+        return {"bootloader": bootloader}
+
+    def build_suite(self) -> TestComponent:
+        return self.sequence(
+            [
+                self.test("erase", self._erase),
+                self.test("write", self._write),
+            ]
+        )
+
+
+class FirmwareLoad(TestComponent):
+    def build_suite(self) -> TestComponent:
+        return self.sequence(
+            [
+                BridgeLoad(name="bridge image"),
+                self.test("flash target image", self._flash_target),
+            ]
+        )
+```
+
+On a unit that does not need the bridge image the technician reads:
+
+```text
+  FirmwareLoad  Pass
+  ├─ bridge image  Skipped: bootloader rev 2 boots the target image directly
+  │  └─ bridge image  Pending
+  │     ├─ erase  Pending
+  │     └─ write  Pending
+  └─ flash target image  Pass
+```
+
+- `erase` and `write` stay on the tree as pending rows, recorded exactly as after a
+  `configure()` that failed: declared, never run. Pending is not Skipped. The one
+  Skipped row is the node whose author said so.
+- Anything else `configure()` returns is context. The returned skip is the verdict on
+  the suite and is not merged into ctx.
+- `cleanup()` still runs and the `post-cleanup` survey still fires, because
+  `configure()` ran and may have touched the bench before it decided. No other survey
+  fires after the skip. `cleanup()` therefore reads ctx with `.get()`, as it does after
+  a `configure()` that failed.
+- With a typed context the annotation is `-> MyCtx | Verdict`.
+
+### Identity or the Unit?
+
+Two different facts can decide whether a claim runs, and each is decided in its own
+place.
+
+**Identity is known when the suite is constructed.** A part number with no bridge stage
+at all, a SKU without the second fan: that is what `__init__` stored, and `build_suite`
+may branch on it with an `if` statement. The claim does not exist for that part number,
+and the tree says so on every unit of it (issues #185, #186).
+
+```python
+class FirmwareLoad(TestComponent):
+    def __init__(self, *, name: str, has_bridge_stage: bool = False) -> None:
+        super().__init__(name=name)
+        # The part number decides this, before any unit is on the bench.
+        self._has_bridge_stage = has_bridge_stage
+
+    def build_suite(self) -> TestComponent:
+        target = self.test("flash target image", self._flash_target)
+        if self._has_bridge_stage:
+            return self.sequence([self.test("flash bridge image", self._flash_bridge), target])
+        return self.sequence([target])
+```
+
+`build_suite` may name a local, call a helper, and branch with `if`, and it returns a
+composition on every path. The test of that `if` reads attributes of `self` and literals
+and nothing else. `self` is frozen after `__init__`, so the preview, a
+`run(subtree=...)` check, and the Inspector's Re-Run compare all get the same tree from
+one instance; a test that called something, or read a local, the environment, a file, or
+the clock, could hand two of those callers two different trees. `hilt/pure-build-suite`
+flags that, and it flags a loop, a write to `self`, a filtered comprehension, a
+conditional expression, a lambda, `await`, a walrus, a path that returns nothing, and a
+statement after the return.
+
+**The unit is known only after the bench is read.** Which bootloader this board shipped
+with is not identity, and `build_suite` does not decide it. That claim is declared on
+every unit and returns `SKIPPED("why")` on the units that do not need it, as above.
+
+The question that sorts them: can it be answered from the part number alone, before a
+unit is on the bench? Then it is identity, and `build_suite` chooses with `if self._x`.
+If the unit has to be read first, the claim is declared and returns `SKIPPED`.
 
 ## Time Budgets: Name the Meaning of “Too Long”
 
@@ -408,14 +590,17 @@ A gateway parent may declare the same budget pair. Its clock begins when it ente
 `configure`; if the hop is not open by then, the Fail or Aborted state and its timeout
 evidence are the gateway's own, and the devices behind it are never asked.
 
-## Pass/Fail/Aborted Contract
-- A test method returning `PASS`, or `PASS(evidence)` with its readings → test passes (state `Pass`). The check is `isinstance(result, Verdict)`, and only `PASS` mints one. The string `"PASS"` does not pass, and a `PASS` missing a key its `@evidence` declared is a contract violation, not a pass.
+## Pass/Fail/Aborted/Skipped Contract
+- A test method returning `PASS`, or `PASS(evidence)` with its readings → test passes (state `Pass`). The check is `isinstance(result, Verdict)`, and only `PASS` and `SKIPPED("why")` mint one. The string `"PASS"` does not pass, and a `PASS` missing a key its `@evidence` declared is a contract violation, not a pass.
+- A test method returning `SKIPPED("why")` → the claim does not apply to this unit (state `Skipped`), and the reason is its record. `configure()` returning it skips the whole suite. A skip with no usable reason (the bare word `SKIPPED`, an empty or blank string, a value that is not a string) → `ContractViolation` Fail (`bug: true`) whose message shows the fix
 - A test method raising `TestFailure` (or subclass) → test fails with structured data (state `Fail`)
 - A test method raising any other exception → `ContractViolation` Fail (banner `CONTRACT VIOLATION`, `bug: true`): the developer didn't model this failure mode. The node's log carries the traceback under the banner, starting at the suite's own code
-- A test method returning anything other than the `PASS` sentinel (including falling through with `None`) → node-local `Aborted`. No verdict was produced, so the framework refuses to forge one. Siblings are unaffected.
+- A test method returning anything that is not a verdict (including falling through with `None`) → node-local `Aborted`. No verdict was produced, so the framework refuses to forge one. Siblings are unaffected.
 - An integration hook (`before_each` / `after_each`) throwing anywhere in the tree → state `Aborted` on the enclosing node AND every ancestor
 
 `Aborted` is a peer state to `Pass` and `Fail`, not a flavor of failure. It signals that no verdict was produced — either the harness around the test broke, or the test method finished without rendering one. The Floor Technician's recovery protocol is "check the integration layer / the test method," not "check the hardware."
+
+`Skipped` is a peer state too, and not a flavor of `Pass`: nothing was claimed, so nothing was proven. Only the developer's `SKIPPED("why")` produces it; the framework never infers it, and a declared node that never ran stays pending. The Floor Technician has nothing to recover: the unit did not need the step, and the reason says why.
 
 ## Constructor-Only Hooks: `use_survey` and `use_audit`
 
@@ -467,8 +652,11 @@ Order is not reach: when `configure` fails before `use_shell` returns, the engin
 skips `post-configure`, `pre-test`, and `post-test` and still fires `pre-cleanup` and
 `post-cleanup`, and at those two `utils.exec` is on the test host. `utils.exec_route`
 answers `"local"` there and the hop's endpoint (`"10.10.10.10"`) once the route is
-up, so a survey that compares against it never tails the wrong machine. An empty
-`phases=` is a `ValueError` at registration, not a survey that silently never fires.
+up, so a survey that compares against it never tails the wrong machine. When
+`configure` returns `SKIPPED`, only `post-cleanup` fires after it: the suite asked for
+no work, and the one question left is whether `cleanup` put back what `configure`
+touched. An empty `phases=` is a `ValueError` at registration, not a survey that
+silently never fires.
 
 Survey artifacts are named for the lifecycle dispatch point and hook index. Audit
 artifacts use the same `survey` artifact type and add the audit hook and dispatch indexes
@@ -707,7 +895,7 @@ the API changed and the docs need updating.
 ## `self.sequence()` vs `self.parallel()`
 
 **`self.sequence()`** — serial, stops on the first failure.
-Use when later tests depend on earlier ones. The Floor Technician sees exactly where the chain broke and nothing beyond it.
+Use when later tests depend on earlier ones. The Floor Technician sees exactly where the chain broke and nothing beyond it. A child that settles Skipped is not a break in the chain: the sequence goes on to the next step.
 
 **`self.parallel()`** — concurrent via `asyncio.TaskGroup`, collects all failures.
 Use when tests are fully independent. The Floor Technician sees everything broken at once. One child's Fail never cancels its siblings — Fail is returned, not raised, at the child boundary; only a harness-level abort cancels the parallel node, and then cancelling everything is exactly what Aborted means.

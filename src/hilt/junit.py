@@ -3,11 +3,14 @@
 Not on the public package surface. The runner (`hilt run --junit PATH`, #73) will
 call `JunitXml.write`. Self-tests and harness adapters import this module directly.
 
-Mapping (the three terminal states, plus unreached):
+Mapping (the four terminal states, plus unreached):
   - `Pass` → a `testcase` with neither `failure` nor `error`
   - `Fail` → `failure`; `@type` is the taxonomy class, body is `failure.to_json()`
   - `Aborted` → `error`; same taxonomy payload. Aborted is not a flavor of Fail.
-  - `state is None` → `skipped` (declared, never ran — a stopped sequence step)
+  - `Skipped` → `skipped` with `@message`, the author's reason (issue #186)
+  - `state is None` → `skipped` with no message (declared, never ran — a stopped
+    sequence step). JUnit has one element for both; the message is what tells a
+    claim the author skipped from one the run never reached.
 
 Leaves are testcases. Groups, sequences, and suites become `classname` (the
 root-to-parent path). A composite that settled before any child ran (configure
@@ -41,7 +44,7 @@ class JunitXml:
         cases = _iter_cases(result.summary_tree, (), None)
         failures = sum(1 for _name, _cls, node, _log in cases if node.state is State.FAIL)
         errors = sum(1 for _name, _cls, node, _log in cases if node.state is State.ABORTED)
-        skipped = sum(1 for _name, _cls, node, _log in cases if node.state is None)
+        skipped = sum(1 for _name, _cls, node, _log in cases if node.state in (None, State.SKIPPED))
         testsuites = Element(
             "testsuites",
             {
@@ -102,6 +105,8 @@ def _testcase(
     case = Element("testcase", {"name": name, "classname": classname})
     if node.state is None:
         SubElement(case, "skipped")
+    elif node.state is State.SKIPPED:
+        SubElement(case, "skipped", {"message": node.skip_reason or ""})
     elif node.state is State.FAIL:
         case.append(_taxonomy_element("failure", node))
     elif node.state is State.ABORTED:

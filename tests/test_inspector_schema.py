@@ -30,7 +30,7 @@ from hilt.lifecycle import Slot, State, TimeoutEvidence
 from hilt.results import NodeType
 
 SCHEMA_DIR = Path(__file__).resolve().parents[1] / "docs" / "schema"
-RESULT_SCHEMA = SCHEMA_DIR / "result-v1.schema.json"
+RESULT_SCHEMA = SCHEMA_DIR / "result-v2.schema.json"
 TIMELINE_SCHEMA = SCHEMA_DIR / "timeline-v1.schema.json"
 ARTIFACT_SCHEMA = SCHEMA_DIR / "artifact-v1.schema.json"
 
@@ -118,11 +118,11 @@ class TestPublishedSchemas:
         result = _load(RESULT_SCHEMA)
         timeline = _load(TIMELINE_SCHEMA)
         artifact = _load(ARTIFACT_SCHEMA)
-        for schema in (result, timeline, artifact):
+        for schema, version in ((result, 2), (timeline, 1), (artifact, 1)):
             Draft202012Validator.check_schema(schema)
             assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
             assert schema["properties"]["format_version"] == {
-                "const": 1,
+                "const": version,
                 "description": schema["properties"]["format_version"]["description"],
             }
         assert len({result["$id"], timeline["$id"], artifact["$id"]}) == 3
@@ -261,8 +261,9 @@ class TestSchemasRefuseTheBreaksThePolicyNames:
     @pytest.mark.parametrize(
         ("path", "value"),
         [
-            (("format_version",), 2),
-            (("state",), "Skipped"),
+            (("format_version",), 1),
+            (("format_version",), 3),
+            (("state",), "Pending"),
             (("type",), "test-suite"),
             (("summary_tree", "log_path"), 7),
             (("summary_tree", "children"), None),

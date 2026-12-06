@@ -41,9 +41,13 @@ absolute pointers beneath an opened run root. An explicit, established original 
 enables relocation while preserving the full relative tail; without that mapping a
 pointer outside the opened root is unavailable. The reader checks resolved containment,
 refuses non-file targets, and never falls back to the original run or a basename match.
-It validates the artifact envelope or root result against its packaged version-1 schema,
+It validates the artifact envelope against its packaged version-1 schema and the root
+result against its packaged version-2 schema,
 retaining additive fields and explicit null observations. Missing files, malformed JSON,
-and unsupported versions are diagnostics that retain the recorded reference. JSON parsing
+and unsupported versions are diagnostics that retain the recorded reference. The version
+is checked before the schema, so a result saved by a 1.x release is refused as
+`unsupported-version` with `result format_version 1; reader accepts integer 2`, a
+diagnostic that names the version instead of a missing field. JSON parsing
 is shared with the timeline reader, so duplicate keys and non-finite values are refused
 consistently. The original-root mapping remains an input to this internal component;
 the saved-run loader establishes it from publication evidence.
@@ -60,8 +64,9 @@ Its `InspectorTree` preserves every recorded node in declaration preorder, inclu
 pending descendants, and keeps full name components rather than splitting display
 breadcrumbs. Stable row indices keep duplicate names distinct. Inspect selection and
 the Failures projection share the same rows: previous/next failure includes Fail and
-Aborted, skips Pass and pending, and does not wrap. The model retains failure causes,
-timeout fields, and additive evidence; declared readings absent from evidence are
+Aborted, skips Pass, Skipped, and pending, and does not wrap. The model retains failure
+causes, timeout fields, a Skipped node's `skip_reason`, and additive evidence; declared
+readings absent from evidence are
 exposed by name, while null and zero remain present observations.
 Beside those rows the tree exposes its drawn lines (`InspectorTree.lines`): the same
 nodes with each same-named root folded into its component, as
@@ -197,8 +202,10 @@ The entry point is `hilt inspect [PATH]` (`hilt.cli`): PATH is a run directory o
 its `result.json`; without PATH the most recently modified `result.json` under the
 artifact root opens (`HILT_ARTIFACT_ROOT`, default `artifacts/`; `--artifact-root DIR`
 overrides), the legacy discovery rule carried over. Nothing under the root, or a
-selection that is not a saved version-1 run, is refused with the reader's diagnostic on
-stderr and exit status 3. Opening runs no suite code. `--suite TARGET` names the suite
+selection that is not a saved run with a version-2 result, is refused with the reader's
+diagnostic on stderr and exit status 3. A run saved by a 1.x release carries a version-1
+result and is refused this way, by name. Opening runs no suite code. `--suite TARGET`
+names the suite
 the Re-Run tab executes, in the form `hilt run` accepts, and is loaded at the prompt
 so a wrong target is exit 3 there; without it the tab uses the `suite_target` the run
 recorded, loaded only when the tab is first opened.
@@ -235,8 +242,12 @@ legacy convenience carried over by Ty's ruling of 2026-09-09 on #89. The legacy
 
 If no result is available, explain that there is no saved tree to inspect. Do not start
 a test to manufacture one: `hilt inspect` with nothing under the root exits 3 saying
-so, and a selection that is not a saved version-1 run exits 3 with the reader's
-diagnostic, never another file opened in its place. Absence of `result.json` is not a
+so, and a selection that is not a saved run with a version-2 result exits 3 with the
+reader's diagnostic, never another file opened in its place. A run saved by a 1.x
+release is one of these: its result says `format_version` 1, and the diagnostic reads
+`result format_version 1; reader accepts integer 2`. The technician is told which
+version the file carries instead of being shown a tree read by guesswork. Absence of
+`result.json` is not a
 verdict: an invocation may have failed before a run, or a process may have ended before
 result publication. Preserve any surviving timeline evidence for diagnosis.
 
@@ -342,8 +353,8 @@ The Inspector draws such a pair as one row (Ty, 2026-11-21, issue #165):
   │  └─ spins  Pass
 ```
 
-This is a rule of the drawing only. `result.json` keeps both nodes at `format_version`
-1, a run saved before the rule opens and folds the same way, and every row index and
+This is a rule of the drawing only. `result.json` keeps both nodes, the fold adds
+nothing to the record, and every row index and
 Re-Run position still refers to the saved nodes. An author gets the pair by writing
 the root without a name, `self.sequence([...])`
 ([idioms](idioms.md#composition-factories-selftest-selfsequence-selfparallel));
@@ -358,10 +369,11 @@ folds:
 - A root the author named for itself, `self.sequence("checks", [...])` under `wifi`,
   is a level they meant to show. It keeps its row.
 - A pair whose states differ keeps both rows, so the row that failed is the row the
-  technician sees. The engine settles a component and its root alike in every run it
-  writes today: a `cleanup` failure is logged without changing the verdict, and a
-  component that fails in `configure` records no root at all. The rule is for a record
-  that says otherwise.
+  technician sees. A component that never reached its suite is such a pair: after a
+  `configure` that failed or returned `SKIPPED`, the component's row carries its state,
+  with the failure or the reason, and its root is a pending row above the checks that
+  never ran. A `cleanup` failure is logged without changing the verdict, so it does not
+  part the two.
 
 **What the one row shows.**
 
@@ -398,10 +410,13 @@ symbols help scanning, but the state must remain legible as text.
 | `Pass` | Green success mark. The framework accepted an explicit verdict and any required evidence. A string `"PASS"` is not a passing verdict. |
 | `Fail` | Red failure mark. Read the failure object: this can be a modeled `TestFailure` or a software contract violation. |
 | `Aborted` | Distinct, named state. No verdict was produced; the cause may be integration, operator interrupt, missing verdict, or an abort budget. |
-| `null` | Dim Pending / unreached row. This declared step never ran; it is not a fourth terminal state. |
+| `Skipped` | Cyan, drawn as `Skipped: <reason>` with the author's reason on the row. The developer said this unit does not need the step. Not green, because nothing was proven; not dim, because the node ran and its author answered for it. The technician reads why beside the word, without opening the log. |
+| `null` | Dim Pending / unreached row. This declared step never ran; it is not a terminal state, and it is not Skipped. |
 
 Left and right arrows move backward and forward through nodes needing attention,
-skipping Pass and pending rows. Preserve the legacy implementation's inclusion of both
+skipping Pass, Skipped, and pending rows. A Skipped row needs nothing from the
+technician, so the failure arrows do not stop on it. Preserve the legacy
+implementation's inclusion of both
 Fail and Aborted in that navigation, while keeping their labels and recovery meanings
 distinct. At either end, leave the cursor where it is; do not wrap unexpectedly.
 
@@ -419,13 +434,15 @@ on. The footer names Shift, the pair that arrives there too.
 `h` hides every Pass row and shows them again. This replaces the legacy Failures list
 (Ty, 2026-09-10): the same recorded tree with the passing branches folded away, so a
 failure buried inside a large rack is found without leaving the tree or losing its
-place in it. Pending rows stay visible; they are not passes. If the cursor was on a
+place in it. Pending rows and Skipped rows stay visible; neither is a pass, and a row
+that claimed nothing is not hidden as though it had. If the cursor was on a
 row that just disappeared, it lands on the nearest visible row above it. When every
 node passed, the pane says so rather than showing nothing.
 
 Show the selected leaf's `evidence` beside its claim and failure. For every name in
 `evidence_declared` absent from `evidence`, show **not taken** by name. An absent reading
-is neither zero nor a successful measurement. Do not present the reserved empty
+is neither zero nor a successful measurement. A Skipped claim is the exception: it owes
+no reading, so its declared names are not shown as not taken. Do not present the reserved empty
 `run_data["measurements"]` slot as an implemented measurement or SPC feature.
 
 ### Re-Run — the bench
@@ -600,9 +617,9 @@ recorded differences, not an automatic diagnosis of hardware truth.
 | Live re-run | `q` / `Ctrl-C` | Operator interrupt: the node settles Aborted through bounded cleanup, then the Inspector exits. A second press during cleanup exits at once. |
 | Main view | `Tab` | Switch Inspect / Re-Run. Held during a live re-run. |
 | Either tree | `↑` / `↓` | Move through the rows on screen; hidden passes are stepped over. |
-| Either tree | `←` / `→` | Previous / next Fail or Aborted node of the saved run; skip passed and pending rows. |
+| Either tree | `←` / `→` | Previous / next Fail or Aborted node of the saved run; skip passed, skipped, and pending rows. |
 | Either tree | `Shift-↑` / `Shift-↓`, or `Alt-↑` / `Alt-↓` | Previous / next sibling: the row on screen before or after the highlighted one under the same parent; stay put when there is none. Use Shift where the terminal keeps Alt with an arrow for itself. |
-| Inspect tree | `h` | Hide passing rows, or show them again. |
+| Inspect tree | `h` | Hide passing rows, or show them again. Skipped and pending rows stay. |
 | Re-Run tree | `Enter` | Execute the highlighted node and everything beneath it; nothing else runs anything. |
 | Log pane, no modal | `n` / `p` | Next / previous page. |
 | Log pane, no modal | `f` | Toggle errors-only filtering. |
@@ -622,6 +639,9 @@ recorded differences, not an automatic diagnosis of hardware truth.
 - **Many nodes are Aborted.** An integration halt or operator interruption can affect
   the whole in-flight tree. A missing verdict or an abort budget is node-local. Read
   the cause instead of inferring a rack-wide hardware failure from repeated labels.
+- **A row reads Skipped.** The developer said this unit does not need the step, and
+  the reason is on the row. It is not a failure and not a pass. A pending row is a
+  different thing: it never ran, and nobody answered for it.
 - **The record ends abruptly.** Retain the accepted chronology and mark the missing
   tail. Neither incomplete evidence nor missing declared readings may become Pass.
 
@@ -631,8 +651,8 @@ The screen implementation (`hilt.inspector_app`) and the entry point (`hilt
 inspect`) follow this document. The view model is testable independently of the
 terminal and driven by a recorded 70-DUT rack:
 
-- Reconstruct tree order, peer states, pending descendants, failure causes, timeout
-  evidence, and missing declared readings from version-1 records alone.
+- Reconstruct tree order, peer states, skip reasons, pending descendants, failure
+  causes, timeout evidence, and missing declared readings from the saved records alone.
 - Navigate failures and load the selected node's own or rolled-up timeline immediately,
   with correct owner and scope; never show stale content after a cursor change.
 - Draw a component and its same-named, same-state only child as one row on both tabs

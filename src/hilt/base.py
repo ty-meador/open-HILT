@@ -52,7 +52,7 @@ from hilt.redaction import compile_redact_ctx
 from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.run_data import MEASUREMENTS_KEY, JsonObject, snapshot_run_data
 from hilt.utils import NodeRuntime, RunContext, TestUtils, node_runtime
-from hilt.verdict import Verdict
+from hilt.verdict import Verdict, is_skip
 
 type _TestFunction = Callable[..., Awaitable[Verdict]]
 type _TimedCall = Callable[[tuple[TimeBudgetClock, ...], object], Awaitable[object]]
@@ -310,6 +310,20 @@ def _child_subtree(
     return True, subtree[1:]
 
 
+def _settled_without_failure(outcomes: Sequence[RunResult]) -> tuple[State, str | None]:
+    """Roll up the children that ran when none of them Failed or Aborted (issue #186).
+
+    One child that passed is a claim the unit met, so the composition passed. It
+    reads Skipped only when every child that ran was skipped; a parent that read Pass
+    there would report claims met that nobody made. The first skipped child tells
+    why, as the first failure does for a composition that failed. A composition with
+    no child that ran keeps the vacuous Pass it has always had.
+    """
+    if outcomes and all(outcome.state is State.SKIPPED for outcome in outcomes):
+        return State.SKIPPED, outcomes[0].skip_reason
+    return State.PASS, None
+
+
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     """The tree ``suite`` declares, every node pending, without running anything.
 
@@ -510,6 +524,18 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             msg = (
                 f"{cls.__name__}.build_suite must be defined with def, not async def; "
                 "build_suite is a pure table of contents and must not await"
+            )
+            raise TypeError(msg)
+        extra = list(inspect.signature(build_suite_function).parameters)[1:]
+        if extra:
+            # The composition is declared before configure() runs, so there is nothing
+            # to hand build_suite. Left alone, the extra parameter surfaces as Python's
+            # own TypeError from inside run(), after the bench may have been touched.
+            msg = (
+                f"{cls.__name__}.build_suite takes self and nothing else, and it declares "
+                f"{', '.join(extra)}; a step only some units need is declared on every unit "
+                'and returns SKIPPED("why") from its test method, or from configure() to '
+                "skip the suite"
             )
             raise TypeError(msg)
 
@@ -790,8 +816,13 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             )
         self._audits.append(AuditHook(interval=interval, fn=fn))
 
-    async def configure(self, utils: TestUtils[CtxT]) -> CtxT:
+    async def configure(self, utils: TestUtils[CtxT]) -> CtxT | Verdict:
         """Prepare the test and return context for its suite and cleanup.
+
+        Returning ``SKIPPED("why")`` instead says this unit does not need the suite:
+        the node settles Skipped with that reason, no child runs, and ``cleanup``
+        still does, because ``configure`` ran and may have touched the bench. Anything
+        else returned is context for the tests (issue #186).
 
         The default returns an empty mapping typed as ``CtxT`` for the unparameterized
         case; the cast is the framework's, not a suite author's — see issue #75.
@@ -1190,6 +1221,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 return await self._finish_result(result, utils)
 
             ran_test = False
+            configure_skipped = False
             try:
                 # The test budget begins at configure, after the pre-configure
                 # survey has read the bench.
@@ -1199,7 +1231,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     active_clocks: tuple[TimeBudgetClock, ...],
                     lineage: object,
                 ) -> Outcome:
-                    nonlocal boundary, ran_test, suite, summary_children
+                    nonlocal boundary, ran_test, suite, summary_children, configure_skipped
                     boundary = ChildBoundary(
                         self.name,
                         run_abort,
@@ -1213,6 +1245,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             Slot.CONFIGURE, self._configure_and_merge_context(utils)
                         )
                         if configured.state is not None:
+                            configure_skipped = configured.state is State.SKIPPED
                             return configured
                         runtime.log_exec_routing()
                         await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
@@ -1262,6 +1295,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         failure=suite_result.failure,
                         value=suite_result.value,
                         timeout=suite_result.timeout,
+                        skip_reason=suite_result.skip_reason,
                     )
 
                 value, timeout = await self._run_timed_window(
@@ -1298,7 +1332,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         await self._run_surveys(boundary, utils, Phase.POST_TEST)
                 finally:
                     try:
-                        await self._run_surveys(boundary, utils, Phase.PRE_CLEANUP)
+                        # A suite its own configure skipped did no work for a survey
+                        # to read before cleanup. Cleanup still runs, and the survey
+                        # after it still asks whether the bench was put back (#186).
+                        if not configure_skipped:
+                            await self._run_surveys(boundary, utils, Phase.PRE_CLEANUP)
                     finally:
                         try:
                             await self._run_cleanup(boundary, utils)
@@ -1748,21 +1786,20 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             else child._pending_summary_tree()
             for position, child in enumerate(children)
         )
-        if all(outcome.state is State.PASS for outcome in outcomes):
-            aggregate = Outcome(Slot.TEST_METHOD, self.name, State.PASS, value=outcomes)
-            return self._to_result(aggregate, utils, children=trees)
-
         # Aborted outranks Fail, and the first child in that state tells the parallel node's story.
-        if any(outcome.state is State.ABORTED for outcome in outcomes):
-            state = State.ABORTED
-            reported = next(outcome for outcome in outcomes if outcome.state is State.ABORTED)
-        else:
-            state = State.FAIL
-            reported = next(outcome for outcome in outcomes if outcome.state is not State.PASS)
+        reported = next((outcome for outcome in outcomes if outcome.state is State.ABORTED), None)
+        if reported is None:
+            reported = next((outcome for outcome in outcomes if outcome.state is State.FAIL), None)
+        if reported is None:
+            state, skip_reason = _settled_without_failure(outcomes)
+            aggregate = Outcome(
+                Slot.TEST_METHOD, self.name, state, value=outcomes, skip_reason=skip_reason
+            )
+            return self._to_result(aggregate, utils, children=trees)
         aggregate = Outcome(
             Slot.TEST_METHOD,
             self.name,
-            state,
+            reported.state,
             failure=reported.failure,
             value=outcomes,
             timeout=reported.timeout,
@@ -1781,19 +1818,22 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         subtree: tuple[int, ...] | None = None,
         on_declaration_error: Callable[[str, Exception], None] | None = None,
     ) -> RunResult:
-        """Run dependent children in order and stop at the first non-pass verdict.
+        """Run dependent children in order and stop at the first Fail or Aborted.
 
-        A child outside ``subtree`` is recorded pending and skipped without breaking
-        the order; fail-fast still applies among the children that run.
+        A Skipped child does not stop the order: its author said the step does not
+        apply to this unit, so the steps after it are still owed (issue #186).
+
+        A child outside ``subtree`` is recorded pending and passed over without
+        breaking the order; fail-fast still applies among the children that run.
         """
         outcomes: list[RunResult] = []
         trees: list[SummaryTreeNode] = []
-        skipped = 0
+        unselected = 0
         for index, child in enumerate(children):
             runs, child_subtree = _child_subtree(subtree, index)
             if not runs:
                 trees.append(child._pending_summary_tree())
-                skipped += 1
+                unselected += 1
                 continue
             outcome = await child._run_lifecycle(
                 utils,
@@ -1820,21 +1860,22 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 return self._to_result(
                     aggregate, utils, children=(*trees, outcome.summary_tree, *pending)
                 )
-            if outcome.state is not State.PASS:
+            if outcome.state not in (State.PASS, State.SKIPPED):
                 raise FrameworkContractViolation(
                     self.name,
                     detail="a sequence child settled without a terminal state",
                 )
             trees.append(outcome.summary_tree)
 
-        all_ran = len(outcomes) + skipped == len(children)
-        all_passed = all(outcome.state is State.PASS for outcome in outcomes)
-        if not (all_ran and all_passed):
+        if len(outcomes) + unselected != len(children):
             raise FrameworkContractViolation(
                 self.name,
                 detail="a sequence reached no explicit terminal verdict",
             )
-        aggregate = Outcome(Slot.TEST_METHOD, self.name, State.PASS, value=tuple(outcomes))
+        state, skip_reason = _settled_without_failure(outcomes)
+        aggregate = Outcome(
+            Slot.TEST_METHOD, self.name, state, value=tuple(outcomes), skip_reason=skip_reason
+        )
         return self._to_result(aggregate, utils, children=tuple(trees))
 
     @final
@@ -1918,6 +1959,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             evidence=outcome.evidence,
             evidence_declared=self._evidence_declared,
             measurements=measurements,
+            skip_reason=outcome.skip_reason,
         )
         object.__setattr__(self, "_summary_tree", summary_tree)
         return RunResult(
@@ -1935,6 +1977,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             env=utils.env,
             run_data=run_data,
             suite_target=node_runtime(utils).suite_target,
+            skip_reason=outcome.skip_reason,
         )
 
     @final
@@ -1965,12 +2008,16 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return result
 
     @final
-    async def _configure_and_merge_context(self, utils: TestUtils) -> Mapping[str, Any]:
+    async def _configure_and_merge_context(self, utils: TestUtils) -> object:
         """Keep configure and its required ctx merge inside one child boundary.
 
         The context closes and the route-declaration window shuts when configure
         settles, whether it returned or raised: cleanup after a failed configure reads
         the context and the route and may not write either.
+
+        A returned skip is the verdict on the suite, not context for it. It is handed
+        back unmerged for the boundary to settle, so cleanup reads the context as it
+        stood when the node began.
         """
         runtime = node_runtime(utils)
         runtime.enter_configure()
@@ -1982,8 +2029,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # The framework calls every node's configure() through the same erased
             # TestUtils; CtxT only exists for the suite author's own annotations, so
             # the framework narrows here rather than asking user code to cast (#75).
-            configured = await self.configure(cast("TestUtils[CtxT]", utils))
-            runtime.merge_context(configured)
+            configured: object = await self.configure(cast("TestUtils[CtxT]", utils))
+            if not is_skip(configured):
+                runtime.merge_context(cast("Mapping[str, Any]", configured))
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()

@@ -1,4 +1,4 @@
-"""JUnit XML reporter: three terminal states, pinned, from any RunResult."""
+"""JUnit XML reporter: four terminal states, pinned, from any RunResult."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import cast
 from xml.etree.ElementTree import Element, fromstring
 
 import hilt
-from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.junit import JunitXml
 from hilt.lifecycle import Slot, State
 from hilt.results import NodeType, RunResult, SummaryTreeNode
@@ -105,6 +105,57 @@ class TestPassFailAborted:
         assert payload["bug"] is True
         assert root.get("failures") == "0"
         assert root.get("errors") == "1"
+
+
+class TestSkipped:
+    async def test_a_skipped_claim_is_a_skipped_element_carrying_the_reason(self) -> None:
+        class Suite(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.sequence(
+                    [
+                        self.test("flash-bridge", self._bridge),
+                        self.test("flash-target", self._target),
+                    ]
+                )
+
+            async def _bridge(self, _utils: TestUtils) -> Verdict:
+                return SKIPPED("rev C has no bridge image")
+
+            async def _target(self, _utils: TestUtils) -> Verdict:
+                return PASS
+
+        root = _xml(await Suite(name="unit").run())
+        skipped = _by_name(root, "flash-bridge").find("skipped")
+
+        assert skipped is not None
+        assert skipped.get("message") == "rev C has no bridge image"
+        assert _by_name(root, "flash-bridge").find("failure") is None
+        assert _by_name(root, "flash-target").find("skipped") is None
+        assert (root.get("skipped"), root.get("failures"), root.get("errors")) == ("1", "0", "0")
+
+    async def test_the_message_tells_a_skipped_claim_from_one_never_reached(self) -> None:
+        # JUnit has one element for both. A suite its own configure skipped is a
+        # testcase with the reason; the claims under it were declared and never ran.
+        class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object] | Verdict:
+                del utils
+                return SKIPPED("rev C has no bridge image")
+
+            def build_suite(self) -> TestComponent:
+                return self.test("erase", self._erase)
+
+            async def _erase(self, _utils: TestUtils) -> Verdict:
+                return PASS
+
+        root = _xml(await Suite(name="bridge").run())
+        suite = _by_name(root, "bridge").find("skipped")
+        pending = _by_name(root, "erase").find("skipped")
+
+        assert suite is not None
+        assert suite.get("message") == "rev C has no bridge image"
+        assert pending is not None
+        assert pending.get("message") is None
+        assert root.get("skipped") == "2"
 
 
 class TestTreeShape:

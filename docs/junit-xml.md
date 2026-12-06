@@ -13,18 +13,22 @@ This is a *projection* of the Inspector JSON contract, not a second source of tr
 `RunResult.to_json()` remains the evidence record. JUnit is what CI already knows
 how to paint.
 
-## Mapping of the three terminal states
+## Mapping of the four terminal states
 
-There is no fourth terminal state. A declared node that did not run (`state` is
-`null` on the summary tree — a later step in a failed sequence) is `skipped`, which
-is a JUnit status, not a HILT state.
+JUnit has one element, `skipped`, for two things HILT keeps apart. A claim the
+developer skipped with `SKIPPED("why")` settled `Skipped`, and its `skipped` element
+carries the reason on `@message`. A declared node that did not run (`state` is
+`null` on the summary tree — a later step in a failed sequence) has no state at all,
+and its `skipped` element carries no message. The message is what tells a step the
+unit did not need from a step the run never reached.
 
 | HILT | JUnit element | What the FT still sees |
 |---|---|---|
 | `Pass` | `testcase` with neither `failure` nor `error` | A green row. |
 | `Fail` | `failure` | Taxonomy class on `@type`, `fail_message` on `@message`, full `to_json()` payload in the body. `bug: true` means broken code, not broken hardware. |
 | `Aborted` | `error` | Same payload shape. Aborted is **not** a flavor of Fail; CI must not count it as `failures`. |
-| unreached (`state` null) | `skipped` | The node was declared and never ran. |
+| `Skipped` | `skipped` with `@message` | The developer's reason: why this unit did not need the step. Skipped is **not** a flavor of Pass; nothing was claimed. |
+| unreached (`state` null) | `skipped` with no `@message` | The node was declared and never ran. |
 
 `@type` is the taxonomy class name (`TestFailure`, `ContractViolation`,
 `MissingVerdict`, `ExternalIntegrationFailure`, `OperatorInterrupt`). The body is
@@ -40,9 +44,13 @@ CI log and the Inspector agree.
 - A **composite that settled before any child ran** (configure failed, abort during
   bring-up) is itself a `testcase`. Otherwise CI would paint skip — or nothing — for
   a Fail. Declared children that exist on the tree and never ran are `skipped`.
+  A suite whose `configure()` returned `SKIPPED("why")` is such a composite: it is one
+  `testcase` whose `skipped` carries the reason, and each child it declared is a
+  `skipped` with no message.
 
 Counts on `testsuites` / `testsuite` (`tests`, `failures`, `errors`, `skipped`) are
-the counts of emitted testcases, not of composite nodes.
+the counts of emitted testcases, not of composite nodes. `skipped` counts both kinds:
+the claims that settled `Skipped` and the nodes that never ran.
 
 ## Artifacts
 
@@ -61,9 +69,12 @@ Jenkins-compatible JUnit (the schema GitLab CI, Jenkins, and pytest-junit share)
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="rack" children="3" failures="1" errors="1" skipped="1">
-  <testsuite name="rack" children="3" failures="1" errors="1" skipped="1">
+<testsuites name="rack" tests="4" failures="1" errors="0" skipped="2">
+  <testsuite name="rack" tests="4" failures="1" errors="0" skipped="2">
     <testcase name="identity" classname="rack/claims"/>
+    <testcase name="flash bridge image" classname="rack/claims">
+      <skipped message="bootloader rev 2 boots the target image directly"/>
+    </testcase>
     <testcase name="firmware" classname="rack/claims">
       <failure type="TestFailure" message="gate remained closed">{taxonomy JSON}</failure>
       <system-out>timeline: rack/timeline.jsonl</system-out>

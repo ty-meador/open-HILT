@@ -26,9 +26,9 @@ def _capture(**changes: JsonValue) -> JsonObject:
 
 
 class TestArtifactReader:
-    @pytest.mark.parametrize("name", ["artifact", "result"])
+    @pytest.mark.parametrize("name", ["artifact-v1", "result-v1", "result-v2"])
     def test_installed_schema_is_the_published_contract(self, name: str) -> None:
-        relative = f"{name}-v1.schema.json"
+        relative = f"{name}.schema.json"
         published = Path(__file__).resolve().parents[1] / "docs/schema" / relative
         installed = distribution("open-hilt").locate_file(f"hilt_data/{relative}")
         assert installed.read_bytes() == published.read_bytes()
@@ -248,4 +248,4 @@ class TestArtifactReader:
         assert results == [result.to_json()]
         wrong_decoder = await reader.read(str(original_root / "result.json"))
         assert isinstance(wrong_decoder, ArtifactDiagnostic)
-        assert wrong_decoder.kind == "invalid-record"
+        assert wrong_decoder.kind == "unsupported-version"

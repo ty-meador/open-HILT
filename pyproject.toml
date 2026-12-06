@@ -117,6 +117,7 @@ packages = ["src/hilt", "tools/hilt_check"]
 "docs/schema/timeline-v1.schema.json" = "hilt_data/timeline-v1.schema.json"
 "docs/schema/artifact-v1.schema.json" = "hilt_data/artifact-v1.schema.json"
 "docs/schema/result-v1.schema.json" = "hilt_data/result-v1.schema.json"
+"docs/schema/result-v2.schema.json" = "hilt_data/result-v2.schema.json"
 
 # ---------------------------------------------------------------------------
 # Tooling — single source of truth. Run via `make`; do not override locally.

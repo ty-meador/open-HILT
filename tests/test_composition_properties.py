@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from hilt import (
     PASS,
+    SKIPPED,
     AfterEachContext,
     BeforeEachContext,
     ContractViolation,
@@ -26,9 +27,9 @@ from hilt.results import NodeType, SummaryTreeNode
 
 type _Path = tuple[str, ...]
 type _Kind = Literal["test", "sequence", "parallel"]
-type _Verdict = Literal["pass", "fail", "bug", "missing", "hook"]
+type _Verdict = Literal["pass", "skip", "fail", "bug", "missing", "hook"]
 
-_OUTCOMES: tuple[_Verdict, ...] = ("pass", "fail", "bug", "missing")
+_OUTCOMES: tuple[_Verdict, ...] = ("pass", "skip", "fail", "bug", "missing")
 _TYPES = {
     "test": NodeType.TEST,
     "sequence": NodeType.SEQUENCE,
@@ -36,12 +37,16 @@ _TYPES = {
 }
 _STATES = {
     "pass": State.PASS,
+    "skip": State.SKIPPED,
     "fail": State.FAIL,
     "bug": State.FAIL,
     "missing": State.ABORTED,
     "hook": State.ABORTED,
 }
-_SEVERITY = {State.PASS: 0, State.FAIL: 1, State.ABORTED: 2}
+# Skipped ranks below Pass: one child that passed makes the composition pass, and it
+# reads Skipped only when nothing above Skipped is among its children (issue #186).
+_SEVERITY = {State.SKIPPED: 0, State.PASS: 1, State.FAIL: 2, State.ABORTED: 3}
+_STOPS_A_SEQUENCE = (State.FAIL, State.ABORTED)
 _PROPERTY = settings(max_examples=60, database=None, deadline=None)
 
 
@@ -56,6 +61,7 @@ class _Tree:
 class _Expected:
     state: State | None
     reported_leaf: _Path | None = None
+    skipped_leaf: _Path | None = None
 
 
 def _trees(depth: int = 3, outcomes: tuple[_Verdict, ...] = _OUTCOMES) -> st.SearchStrategy[_Tree]:
@@ -100,12 +106,14 @@ def _fold(tree: _Tree, path: _Path = ("root",)) -> dict[_Path, _Expected]:
     """Evaluate declarations alone; no lifecycle objects or observed results enter here."""
     if tree.kind == "test":
         state = _STATES[tree.verdict]
+        if state is State.SKIPPED:
+            return {path: _Expected(state, skipped_leaf=path)}
         return {path: _Expected(state, None if state is State.PASS else path)}
     folded: dict[_Path, _Expected] = {}
     children: list[_Expected] = []
     for index, child in enumerate(tree.children):
         child_path = (*path, f"node-{index}")
-        if tree.kind == "sequence" and children and children[-1].state is not State.PASS:
+        if tree.kind == "sequence" and children and children[-1].state in _STOPS_A_SEQUENCE:
             folded.update((p, _Expected(None)) for p, _ in _walk(child, child_path))
         else:
             subtree = _fold(child, child_path)
@@ -151,6 +159,8 @@ class _Execution:
                     tree.verdict == "hook" and self.hook_phase == "after"
                 ):
                     return PASS
+                if tree.verdict == "skip":
+                    return SKIPPED(_skip_reason(path))
                 if tree.verdict == "fail":
                     raise TestFailure("generated hardware mismatch", expected=1, received=0)
                 if tree.verdict == "bug":
@@ -166,6 +176,10 @@ class _Execution:
         ]
         factory = owner.sequence if tree.kind == "sequence" else owner.parallel
         return factory(path[-1], children, discrete_log_file=False)
+
+
+def _skip_reason(path: _Path) -> str:
+    return f"generated unit does not need {'/'.join(path)}"
 
 
 def _summaries(
@@ -257,6 +271,10 @@ class TestCompositionProperties:
     @example(tree=_Tree(verdict="fail"))
     @example(tree=_Tree(verdict="bug"))
     @example(tree=_Tree(verdict="missing"))
+    @example(tree=_Tree(verdict="skip"))
+    @example(tree=_Tree("sequence", children=(_Tree(verdict="skip"), _Tree())))
+    @example(tree=_Tree("sequence", children=(_Tree(verdict="skip"), _Tree(verdict="fail"))))
+    @example(tree=_Tree("parallel", children=(_Tree(verdict="skip"), _Tree(verdict="skip"))))
     @example(tree=_Tree("sequence", children=(_Tree(verdict="fail"), _Tree())))
     @example(
         tree=_Tree(
@@ -288,6 +306,11 @@ class TestCompositionProperties:
         assert set(execution.calls) == executed_leaves
         assert len(execution.calls) == len(executed_leaves)
         for path, value in expected.items():
+            # A composition that reads Skipped carries the first skipped child's
+            # reason, as one that failed carries the first child's failure.
+            assert summaries[path].skip_reason == (
+                None if value.skipped_leaf is None else _skip_reason(value.skipped_leaf)
+            )
             failure = summaries[path].failure
             if value.reported_leaf is None:
                 assert failure is None

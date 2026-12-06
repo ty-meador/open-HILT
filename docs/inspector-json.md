@@ -12,7 +12,8 @@ run tree. CI that already speaks JUnit XML consumes a projection of the same tre
 
 Every full `TestComponent.run()` atomically writes the root `RunResult.to_json()` payload
 to `result.json` in the timestamped run directory beneath `HILT_ARTIFACT_ROOT`. The
-file is present for Pass, Fail, and Aborted outcomes. Its absolute path is published by
+file is present for every terminal state: Pass, Fail, Aborted, and Skipped. Its
+absolute path is published by
 the final entry in the root node's timeline, with artifact name `result` and artifact
 type `run-result`; consumers do not need to derive the run directory name.
 
@@ -21,12 +22,13 @@ text decoded with Python's `surrogateescape`, a byte such as `0x80` appears on d
 as `\udc80`. Reading the JSON restores that lone surrogate. An authored literal
 backslash is escaped separately, so the two readings remain distinguishable.
 
-## Version 1 result
+## Version 2 result
 
 | Field | JSON type | Meaning |
 |---|---|---|
-| `format_version` | integer | Schema version; currently `1`. |
-| `state` | string | One terminal state: `Pass`, `Fail`, or `Aborted`. |
+| `format_version` | integer | Schema version; currently `2`. |
+| `state` | string | One terminal state: `Pass`, `Fail`, `Aborted`, or `Skipped`. |
+| `skip_reason` | string or null | Why this node is `Skipped`: the sentence the suite's author passed to `SKIPPED(...)`, with any registered secret masked. Never empty. Null in every other state. It repeats the root tree node's `skip_reason`, as `state`, `failure`, and `timeout` repeat theirs. |
 | `failure` | object or null | JSON-safe framework failure, including nested causes. |
 | `timeout` | object or null | Structured time-budget evidence when a deadline determined or contributed to this state. |
 | `test_case` | string | Stable name of this node. |
@@ -46,7 +48,7 @@ to take the reading and could not (issue #159; a hole in the series, never a zer
 `in_limits` is `true`, `false` (always `false` for a `null` value against a window), or
 `null` when no window was given, and `timestamp` is UTC ending in `Z`. `in_limits` is
 evidence, never a verdict;
-version 1 defines no aggregation, SPC, or Cpk, and an integrator must not infer them
+version 2 defines no aggregation, SPC, or Cpk, and an integrator must not infer them
 from the entries. Because `result.json` is the root's record, the entries a leaf
 recorded reach the file through `measurements` on its `summary_tree` node, not
 through this `run_data`.
@@ -57,7 +59,7 @@ decoder by `format_version` (see [Versioning policy](#versioning-policy)).
 
 ### The `env` snapshot is filtered by the run, not by the schema
 
-Version 1 publishes the run environment as the run declared it. `TestComponent.run()` and
+Version 2 publishes the run environment as the run declared it. `TestComponent.run()` and
 `TestUtils` accept **either** `env_allow` **or** `env_deny` (both is a `ValueError`): a
 list of regular expressions matched with `re.search` against each variable's *name*.
 `TOKEN` therefore matches `GITLAB_TOKEN`; anchor as `^HOME$` for an exact name. With an
@@ -133,6 +135,10 @@ to the temporal view through each node's `log_path` (ruling on issue #106, 2026-
 the link is additive within result version 1). An Inspector selects a node in the tree,
 resolves `log_path` against the run directory, and reads that node's chronology.
 
+The result is at version 2 and the timeline is at version 1. A run directory holds a
+version-2 `result.json` beside version-1 timelines and version-1 artifact envelopes,
+and a consumer selects a decoder for each record by that record's own field.
+
 ## Versioning policy
 
 `format_version` is an integer on every record the framework emits: the result, every
@@ -158,8 +164,8 @@ One rule governs all of them.
 4. **The records version independently.** Bumping the result does not bump the
    timeline, and the reverse. The per-node `log_path` link is additive within result
    version 1 (ruling on issue #106, 2026-09-04).
-5. **Every change amends the schema in the same MR.** A field added within version 1
-   appears in the version-1 schema and in this document before the framework emits it.
+5. **Every change amends the schema in the same MR.** A field added within a version
+   appears in that version's schema and in this document before the framework emits it.
    The self-tests close every framework-owned object against its schema, so an emitted
    field the schema does not name is a red gate, not a silent contract change. A bump
    publishes a new schema file and leaves the previous one in place: a run directory
@@ -172,11 +178,35 @@ vocabulary (ruling on issue #111, 2026-09-06), and `measurements[].value` became
 nullable this way for a reading not taken (ruling on issue #159, 2026-10-20). From
 1.0.0 rule 2 applies as written.
 
+### Result version 2
+
+Result version 2 is rule 2 applied (ruling on issue #186, 2026-12-06). It adds the
+fourth terminal state, `Skipped`, to the closed `state` set of the result and of every
+tree node, and it adds `skip_reason` as a required field of both. A reader written for
+three states would misread a fourth, so the number moved and the record is refused by
+name instead.
+
+- **What a consumer does.** Accept `format_version` 2, validate against
+  [`result-v2.schema.json`](schema/result-v2.schema.json), handle `Skipped` wherever it
+  handles a state, and read `skip_reason` beside it. `Skipped` is not a flavor of
+  `Pass`: a consumer that counts passes does not count it, and a consumer that counts
+  failures does not count it either.
+- **A result saved by 1.x is refused.** The reader this release ships, behind
+  `hilt inspect` and the Inspector, accepts result version 2 and no other. A
+  `result.json` with `format_version` 1 is refused as `unsupported-version`, with the
+  diagnostic `result format_version 1; reader accepts integer 2`. It is not migrated
+  and not read on a best effort (rule 3). The run directory itself is untouched and
+  stays readable by a version-1 consumer, and
+  [`result-v1.schema.json`](schema/result-v1.schema.json) stays published for it.
+- **The timeline and the artifact envelope stay at version 1** (rule 4). Nothing in
+  either record changed.
+
 ## Published schemas
 
 | Record | Schema | Draft |
 |---|---|---|
-| Result | [`docs/schema/result-v1.schema.json`](schema/result-v1.schema.json) | JSON Schema 2020-12 |
+| Result | [`docs/schema/result-v2.schema.json`](schema/result-v2.schema.json) | JSON Schema 2020-12 |
+| Result, version 1 (runs saved by 1.x) | [`docs/schema/result-v1.schema.json`](schema/result-v1.schema.json) | JSON Schema 2020-12 |
 | Timeline | [`docs/schema/timeline-v1.schema.json`](schema/timeline-v1.schema.json) | JSON Schema 2020-12 |
 | Artifact envelope | [`docs/schema/artifact-v1.schema.json`](schema/artifact-v1.schema.json) | JSON Schema 2020-12 |
 
@@ -187,10 +217,10 @@ version. Three objects are open by design and stay open under the self-tests as 
 the failure object (a `TestFailure` subclass may add fields), `env` (station-defined
 names), and `run_data` (suite evidence beyond the framework-owned `measurements`
 slot). The measurement object itself is open as well, so a field added to it within
-version 1 is accepted by a consumer validating with this file.
+a version is accepted by a consumer validating with that version's file.
 
 `tests/test_inspector_schema.py` validates every emitted `result.json` and every emitted
-timeline line against these files on each gate run, first as published and then with
+timeline line against the current files on each gate run, first as published and then with
 every framework-owned object closed. It also validates emitted point-in-time captures
 against the artifact-envelope schema with the envelope closed. That schema describes
 the existing `Artifact.to_json()` shape: `format_version`, `name`, `type`, `timestamp`,
@@ -201,24 +231,30 @@ The root `run-result` pointer instead uses the result schema; it is not an envel
 
 ## Summary tree node
 
-Every `summary_tree` node contains exactly these version-1 fields:
+Every `summary_tree` node contains exactly these version-2 fields:
 
 | Field | JSON type | Meaning |
 |---|---|---|
 | `name` | string | Stable node name. |
 | `type` | string | The same node-type discriminator used by `RunResult`. |
-| `state` | string or null | Terminal state, or null when a declared sequence step did not run. |
+| `state` | string or null | Terminal state (`Pass`, `Fail`, `Aborted`, or `Skipped`), or null when the declared node did not run. |
+| `skip_reason` | string or null | Why this node is `Skipped`: the author's sentence, with any registered secret masked. On a `sequence` or `parallel` that is `Skipped` because every child it ran was skipped, the reason of the first such child. Null in every other state and on a node that never ran. |
 | `failure` | object or null | JSON-safe failure for this exact node. |
 | `timeout` | object or null | Structured time-budget evidence for this exact node. |
 | `log_path` | string or null | POSIX path of this node's `timeline.jsonl`, relative to the run directory. Null when the node never ran or when its records rolled up into an ancestor. |
 | `children` | array | Ordered child nodes. Groups retain declaration order after settlement. |
-| `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})` or `TestFailure(..., evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none. |
+| `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})` or `TestFailure(..., evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none; a `Skipped` leaf took no reading and carries none. |
 | `evidence_declared` | array of string or null | The keys the leaf's `@evidence` declaration promised on `PASS`, in declaration order. A declared key absent from `evidence` is a reading that was not taken; show it by name. Null when the node is not a leaf or declared nothing. |
 | `measurements` | array or null | Every `utils.measure` call this node recorded, in call order, as measurement objects (`docs/measurements.md`). An array on every node that ran, empty when it measured nothing; null when the node never ran, matching `state`. A measurement does not satisfy an `@evidence` declaration and `in_limits: false` is not a Fail. |
 
-A null tree state means pending/unreached; it is not a fourth terminal state. A stopped
-sequence retains its unexecuted descendants with null states, so the root snapshot
-still describes the full declared tree.
+A null tree state means pending/unreached; it is not a terminal state, and it is not
+`Skipped`. A skipped node ran, and its author said the claim did not apply; a pending
+node never ran, and nobody said anything about it. `Skipped` is written only where the
+suite returned `SKIPPED("why")`, or on a composition every child of which that ran was
+skipped; the framework never infers it. A stopped sequence retains its unexecuted
+descendants with null states, so the root snapshot still describes the full declared
+tree. A suite whose `configure()` returned `SKIPPED("why")` is `Skipped` itself and
+retains its declared descendants the same way, with null states.
 
 `log_path` is relative so that a run directory copied to another machine keeps every
 link intact. Consumers resolve it against the run directory they opened, the same

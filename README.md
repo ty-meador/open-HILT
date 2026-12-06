@@ -80,7 +80,7 @@ The **[Getting started guide](docs/getting-started.md)** continues from here: th
 examples in teaching order, running against real devices over SSH, and deploying to a
 station.
 
-## Three outcomes, never merged
+## Four outcomes, never merged
 
 **No pass by default.** "Reached the end without throwing" proves only that none of
 the failures you thought of happened. A HILT test passes only by returning the
@@ -88,14 +88,20 @@ the failures you thought of happened. A HILT test passes only by returning the
 Declare the readings a pass must carry with `@evidence(...)`, and a pass without them
 doesn't count.
 
-Every node ends in exactly one of three states, and each sends the floor down a
+Every node ends in exactly one of four states, and each sends the floor down a
 different path:
 
 | State | What happened | What the floor does |
 |---|---|---|
 | **Pass** | The test returned `PASS`, with its declared evidence | Ship it |
 | **Fail** | The hardware failed a modeled check (`TestFailure`), **or** the test raised an exception it didn't model. The second case is recorded as Fail with a loud contract-violation banner and `bug: true` | Check the hardware, or hand the flagged bug to the engineer |
-| **Aborted** | No verdict exists: the harness or integration layer broke, the operator stopped the rack, a time budget expired, **or** the test returned without `PASS`. That last case is also flagged `bug: true` | Fix the harness or the test. Don't condemn the unit |
+| **Aborted** | No verdict exists: the harness or integration layer broke, the operator stopped the rack, a time budget expired, **or** the test returned without a verdict. That last case is also flagged `bug: true` | Fix the harness or the test. Don't condemn the unit |
+| **Skipped** | The developer said the step does not apply to this unit: the test returned `SKIPPED("why")`. Only that sentinel produces the state, and the reason is required | Nothing to recover. Read the reason on the row |
+
+A step some units need and others don't, such as a bridge firmware image flashed before
+the target image, is declared and run on every unit and returns `SKIPPED("why")` where
+it isn't needed. The technician sees the same tree on every unit, and a skipped row
+carries the developer's reason instead of going missing.
 
 Two developer mistakes, two different states, on purpose. An unmodeled exception
 carries information about what went wrong, so it is recorded as a Fail and marked as

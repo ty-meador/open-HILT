@@ -190,6 +190,23 @@ class TestImportTimeTypeErrors:
         )
         _assert_names_rule_and_fix(str(raised.value))
 
+    def test_build_suite_takes_only_self(self) -> None:
+        # The parameter an author reaches for is what configure() learned. The refusal
+        # names where that choice belongs instead (issue #186): the step is declared
+        # on every unit and skips itself.
+        def ctx_suite(self: TestComponent, ctx: object) -> TestComponent:
+            del ctx
+            return self
+
+        with pytest.raises(TypeError) as raised:
+            type("CtxSuite", (TestComponent,), {"build_suite": ctx_suite})
+        assert str(raised.value) == (
+            "CtxSuite.build_suite takes self and nothing else, and it declares ctx; "
+            "a step only some units need is declared on every unit and returns "
+            'SKIPPED("why") from its test method, or from configure() to skip the suite'
+        )
+        _assert_names_rule_and_fix(str(raised.value))
+
     def test_test_rejects_a_synchronous_function(self) -> None:
         with pytest.raises(TypeError) as raised:
             TestComponent(name="rack").test("claim", _sync_claim)  # type: ignore[arg-type]

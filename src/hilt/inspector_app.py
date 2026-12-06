@@ -46,12 +46,15 @@ from hilt.inspector_tree import InspectorTree, TreeLine, TreeRow, readings_not_t
 type Tab = Literal["inspect", "rerun"]
 
 # One style per recorded state. Aborted is neither red nor green because it is a
-# distinct recovery path on the floor; a pending row is dim because null is not a
-# fourth terminal state, only a node the run never reached (docs/inspector.md).
+# distinct recovery path on the floor. Skipped is not green because nothing was
+# proven, and not dim because the node ran and its author answered for it. A pending
+# row is dim because null is not a terminal state, only a node the run never reached
+# (docs/inspector.md).
 _STATE_STYLES: dict[str | None, tuple[str, str]] = {
     "Pass": ("Pass", "green"),
     "Fail": ("Fail", "bold red"),
     "Aborted": ("Aborted", "bold magenta"),
+    "Skipped": ("Skipped", "cyan"),
     None: ("Pending", "dim"),
 }
 _NOT_RERUN = ("not re-run", "dim")
@@ -127,6 +130,7 @@ class RowDisplay:
     not_taken: tuple[str, ...]
     selected: bool
     owner: bool
+    skip_reason: str | None = None
 
 
 def _row_text(display: RowDisplay) -> Text:
@@ -136,6 +140,10 @@ def _row_text(display: RowDisplay) -> Text:
     text.append(display.name, style="bold" if display.selected else "")
     text.append("  ")
     text.append(display.label, style=display.style)
+    if display.skip_reason is not None:
+        # The reason is the whole record of a skip. It sits on the row so the
+        # technician reads why beside the word, without opening the log.
+        text.append(f": {display.skip_reason}", style=display.style)
     if display.not_taken:
         # A declared reading absent from the evidence was never taken; the guide asks
         # for it by name so the technician does not read the gap as a zero.
@@ -648,6 +656,7 @@ class InspectorApp(App[None]):
                 evidence = None if records[0] is None else records[0].row
                 nodes = [record.row for record in records if record is not None]
                 partial = records[0] is not None and records[0].partial
+            skip_reason: str | None = None
             if row.index in running:
                 frame = _RUNNING_FRAMES[self._spin % len(_RUNNING_FRAMES)]
                 label, style = f"{frame} Running", _RUNNING_STYLE
@@ -657,6 +666,7 @@ class InspectorApp(App[None]):
                 label, style = _PARTLY_RERUN
             else:
                 label, style = _STATE_STYLES[evidence.state]
+                skip_reason = evidence.skip_reason
             lines.append(
                 _row_text(
                     RowDisplay(
@@ -667,6 +677,7 @@ class InspectorApp(App[None]):
                         not_taken=() if evidence is None else readings_not_taken(nodes),
                         selected=row.index == selected,
                         owner=row.index == owner,
+                        skip_reason=skip_reason,
                     )
                 )
             )

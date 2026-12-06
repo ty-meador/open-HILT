@@ -15,7 +15,7 @@ from typing import Literal, cast
 from hilt.inspector_artifacts import ArtifactDiagnostic, ArtifactReader
 from hilt.run_data import JsonObject
 
-type RecordedState = Literal["Pass", "Fail", "Aborted"] | None
+type RecordedState = Literal["Pass", "Fail", "Aborted", "Skipped"] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +44,19 @@ class TreeRow:
         return self.state in ("Fail", "Aborted")
 
     @property
+    def skip_reason(self) -> str | None:
+        """The author's reason on a Skipped node; None in every other state."""
+        return cast("str | None", self.record.get("skip_reason"))
+
+    @property
     def not_taken(self) -> tuple[str, ...]:
-        """Name absent declared readings in declaration order; null and zero are present."""
+        """Name absent declared readings in declaration order; null and zero are present.
+
+        A Skipped claim owes none (issue #186): the unit did not need the step, so a
+        reading it did not take is not one the technician should go looking for.
+        """
+        if self.state == "Skipped":
+            return ()
         declared = cast(list[str], self.record["evidence_declared"] or [])
         evidence = cast(JsonObject, self.record["evidence"] or {})
         return tuple(key for key in declared if key not in evidence)
@@ -104,7 +115,7 @@ class InspectorTree:
     """Own a mutable cursor over a validated, saved root result's fixed preorder rows.
 
     Construct through ``TreeReader`` at the file boundary. The supplied result must
-    already satisfy the version-1 schema. Result and row records are retained intact
+    already satisfy the version-2 schema. Result and row records are retained intact
     and treated as read-only; cursor operations never edit them or touch the filesystem.
 
     ``rows`` is the record, one row per saved node. ``lines`` is what a screen draws:

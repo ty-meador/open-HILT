@@ -10,6 +10,91 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+### Added
+
+- `SKIPPED`, and with it a fourth terminal state, `Skipped` (#186). A step that some
+  units need and others do not, such as a bridge firmware image flashed before the
+  target image, is declared and run on every unit, and its test method returns
+  `SKIPPED("why")` on a unit that does not need it. `configure()` returns
+  `SKIPPED("why")` to skip its whole suite; anything else it returns is still context.
+  The Floor Technician reads the same tree on every unit, and a skipped row carries the
+  developer's reason. Only the author's sentinel produces the state: the framework
+  never infers it, and a declared node that never ran is still pending, not Skipped.
+  `from hilt import SKIPPED`; `State.SKIPPED`, `Verdict.skipped`, and
+  `Verdict.skip_reason` are public with it.
+- The reason is required (#186). The bare word `SKIPPED`, `SKIPPED("")`, a blank
+  reason, or a reason that is not a string, returned from a test method or from
+  `configure()`, is the author's bug: the node is Fail under the `CONTRACT VIOLATION`
+  banner with `bug: true`, and the message carries the correction,
+  `return SKIPPED("why")`. The bare word is not a `Verdict`, so pyright refuses it
+  under `-> Verdict` first. A `configure` that may skip is annotated
+  `-> MyCtx | Verdict`.
+- A skipped claim carries no evidence and is not held to its `@evidence` declaration
+  (#186). The reason is its record. It is masked by the run's redaction like any other
+  published line, and the node's timeline carries `Skipped: <reason>` at `info`.
+- A suite skipped from `configure()` records its children as after a `configure()` that
+  failed: declared, pending, never run (#186). The returned skip is not merged into
+  ctx. `cleanup()` still runs and the `post-cleanup` survey still fires, because
+  `configure()` ran and may have touched the bench. The `post-configure`, `pre-test`,
+  `post-test`, and `pre-cleanup` surveys do not fire.
+- `hilt run` exits `4` when the root settles Skipped, and the verdict line prints the
+  reason: `hilt run: <node>: Skipped (<reason>)` (#186). Nothing passed and nothing
+  failed, so the status is neither `0` nor `1`, and a station script cannot take a run
+  that claimed nothing for a good unit. Skipping the root is not expected and is not
+  outlawed; the code makes it obvious.
+- `skip_reason` on the result record and on every `summary_tree` node, and
+  `RunResult.skip_reason` and `SummaryTreeNode.skip_reason` beside them (#186): the
+  author's sentence on a Skipped node, `null` in every other state.
+- JUnit: a Skipped claim is `<skipped message="reason">` (#186). A pending node stays
+  `<skipped>` with no message, so the message tells a step the unit did not need from
+  a step the run never reached. Both count in the `skipped` attribute.
+- Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
+  reads why beside the word without opening the log (#186). `h` still hides Pass rows
+  only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and
+  Aborted only.
+
+### Changed
+
+- **BREAKING:** `result.json` and the `hilt run --json` record are `format_version` 2
+  (#186). The `state` set gains `Skipped`, and `skip_reason` is a required field of the
+  result and of every `summary_tree` node. A reader written for three states would
+  misread a fourth, so the number moved. A consumer accepts `format_version` 2,
+  validates against the new `docs/schema/result-v2.schema.json`, handles `Skipped`
+  wherever it handles a state, and reads `skip_reason` beside it.
+  `docs/schema/result-v1.schema.json` stays published, unchanged. `hilt inspect` and
+  the Inspector read result version 2 only: a run saved by 1.x is refused as
+  `unsupported-version` with `result format_version 1; reader accepts integer 2`, and
+  is neither migrated nor read on a best effort. `timeline.jsonl` and the artifact
+  envelope stay at `format_version` 1.
+- A `sequence` continues past a Skipped child (#186). It still stops at the first Fail
+  or Aborted. Fail and Aborted dominate a `sequence` or `parallel` exactly as before;
+  otherwise the composition is Pass when any child it ran passed, and Skipped only when
+  every child it ran was skipped, carrying the first skipped child's reason. A suite
+  that never returns `SKIPPED` settles as it did.
+- `hilt/pure-build-suite` lets `build_suite` name locals, call helpers, and branch with
+  `if`, with a `return` of a composition on every path (#185, #186). The test of the
+  `if` reads only attributes of `self` and literals, which is what `__init__` stored,
+  so one instance declares one tree for the preview, a `run(subtree=...)` check, and
+  the Inspector's Re-Run compare. A claim that exists for one part number and not
+  another is chosen there. Still flagged: a loop, a write to `self`, a filtered
+  comprehension, a conditional expression, a lambda, `await`, a walrus, a path that
+  returns nothing, and a statement after the return. A choice that depends on the unit
+  is not made in `build_suite`: that claim is declared on every unit and returns
+  `SKIPPED`. A `build_suite` that is one `return` of a composition is still clean.
+- A class whose `build_suite` takes anything besides `self` is refused at class
+  definition (#186). The composition is declared before `configure()` runs, so there is
+  nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from
+  the test method or from `configure()`. The extra parameter used to surface as a bare
+  `TypeError` out of `run()`.
+- `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
+  Only a test method and `configure` may skip; `cleanup`'s return is discarded and the
+  node already has its state.
+- The documentation follows: `docs/overview.md` and `docs/contracts.md` state four
+  terminal states, `docs/idioms.md` gains *A Step Some Units Need*, and
+  `docs/inspector-json.md`, `docs/floor-technician.md`, `docs/hilt-run.md`,
+  `docs/junit-xml.md`, `docs/inspector.md`, and `docs/hilt-check.md` describe the
+  record, the exit status, the report, the screen, and the two rules as they stand.
+
 ### Fixed
 
 - A failed `configure()` records the declared children as pending. A technician can

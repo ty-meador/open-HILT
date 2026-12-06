@@ -64,23 +64,28 @@ A rack-level L11 test is not a different kind of thing — it is more atoms comp
 
 **Key property**: No level needs to know about the levels above it. Composition is the only coupling mechanism and the framework is contractually obligated to provide it.
 
-## The Three Terminal States
+## The Four Terminal States
 
-Every run of a `TestComponent` resolves to one of three peer states — no silent exits, no hidden fourth category:
+Every run of a `TestComponent` resolves to one of four peer states — no silent exits, no hidden fifth category:
 
 1. **Pass** — the test method returned `PASS` explicitly, bare or as `PASS(evidence)` carrying its readings. Cannot accidentally pass: the framework checks `isinstance(result, Verdict)`, and a `Verdict` is only obtained by importing `PASS` or calling it, so a string, a truthy value, or a parsed config cannot forge it. A method that declares its evidence with `@evidence(...)` cannot pass without carrying it.
 2. **Fail** — the test method raised a `TestFailure`. Structured articulation of what the hardware did wrong, or (for a plain exception) a loud contract violation signal that the developer didn't model this failure mode.
 3. **Aborted** — no verdict was produced. Two causes:
    - **Harness-level:** an external integration hook (`before_each`/`after_each` on the run params) threw, halting the run before a verdict could be reached.
-   - **Node-local:** the test method returned anything other than the `PASS` sentinel — a `None` fall-through or an explicit wrong value (the string `"PASS"` included). No verdict exists, so the framework refuses to forge Fail (or Pass) on its behalf. Siblings are unaffected.
+   - **Node-local:** the test method returned something that is not a verdict — a `None` fall-through or an explicit wrong value (the string `"PASS"` included). No verdict exists, so the framework refuses to forge Fail (or Pass) on its behalf. Siblings are unaffected.
 
    **Peer state to Pass/Fail, NOT a flavor of failure.**
+4. **Skipped** — the developer said the claim does not apply to this unit. A test method returned `SKIPPED("why")`, or `configure()` returned it for its whole suite. The use it was ruled for is a step some units need and others do not, such as a bridge firmware image flashed before the target image: the step is declared and run on every unit, and returns `SKIPPED` on a unit that does not need it. Two properties keep the state honest:
+   - **Only the developer's sentinel produces it.** The framework never infers Skipped. A declared node that never ran (a later step in a stopped sequence) stays pending with no state, and pending is not Skipped.
+   - **The reason is required.** It is the whole record of a skip and the line the technician reads in place of a verdict. The bare word `SKIPPED`, an empty reason, or a reason that is not text is the developer's bug: the node is Fail under the contract-violation banner, and the message carries the correction.
 
-> The node-local Aborted cause is a deliberate deviation from the TypeScript original, which folded a missing verdict into the contract violation/Fail path. The port's position: a contract violation that *threw* produced information (Fail + violation signal); a method that *returned wrong* produced nothing, and reporting nothing as a verdict would itself be a quiet lie.
+   **Peer state to Pass, NOT a flavor of it.** Nothing was claimed, so nothing was proven and no evidence is owed. is a deliberate deviation from the TypeScript original, which folded a missing verdict into the contract violation/Fail path. The port's position: a contract violation that *threw* produced information (Fail + violation signal); a method that *returned wrong* produced nothing, and reporting nothing as a verdict would itself be a quiet lie.
 
-The tech's recovery protocol differs for each. A Fail says "check the hardware." An Aborted says "check the harness — the shop-floor DB, the coordinator, the integration layer — or the test method that produced no verdict — not the unit." **Collapsing these into one category is exactly what the framework refuses to do.**
+The tech's recovery protocol differs for each. A Fail says "check the hardware." An Aborted says "check the harness — the shop-floor DB, the coordinator, the integration layer — or the test method that produced no verdict — not the unit." A Skipped says "nothing to recover: the unit did not need the step, and the reason on the row says why." **Collapsing these into one category is exactly what the framework refuses to do.**
 
-A two-layer bug-guard exists alongside the three terminal states:
+The states roll up without merging. Fail and Aborted dominate a `sequence` or `parallel`. Otherwise the composition is Pass when any child it ran passed, and Skipped only when every child it ran was skipped; it then carries the first skipped child's reason. A `sequence` continues past a Skipped child, because the steps after it are still owed, and stops at Fail or Aborted. The technician sees the same tree on every unit, and a skipped row never reads as a claim the unit met.
+
+A two-layer bug-guard exists alongside the four terminal states:
 - `ContractViolation` — developer contract violation, raised at the lifecycle layer
 - `FrameworkContractViolation` — framework internal contract violated (should be unreachable, indicates a bug in the framework itself)
 
@@ -109,7 +114,7 @@ Every full run creates one timestamped directory beneath the configured artifact
 Logging nodes stream a human `timeline.log` and a versioned Inspector
 `timeline.jsonl`; leaves roll into their nearest owning ancestor. Both views are
 flushed entry by entry, preserving the accepted chronology through interruption.
-When the root reaches Pass, Fail, or Aborted, the framework atomically writes its
+When the root reaches a terminal state, the framework atomically writes its
 versioned `RunResult` to `result.json` at that run-directory root. The root timeline's
 final entry points to the file, so the structural and temporal views remain joined.
 
@@ -134,7 +139,7 @@ HILT is deliberately designed so that the _right_ way to write a test is also th
 
 Here are some of the ways HILT implements this:
 
-- **No pass by default** — test methods must explicitly return `PASS`, or `PASS(evidence)` with the readings that prove it. Reaching the end of the method without doing so is a missing verdict (node-local Aborted); raising a plain exception is a developer contract violation. A method that declares its evidence with `@evidence(...)` cannot pass without carrying it. Even internal implementations like `TestSequence` explicitly model the passing condition as (all tests ran AND all tests passed) — it does not silently pass if nothing threw.
+- **No pass by default** — test methods must explicitly return `PASS`, or `PASS(evidence)` with the readings that prove it. Reaching the end of the method without doing so is a missing verdict (node-local Aborted); raising a plain exception is a developer contract violation. A method that declares its evidence with `@evidence(...)` cannot pass without carrying it. Even internal implementations like `TestSequence` explicitly model the passing condition as (all tests ran AND each one settled Pass or Skipped AND not every one was skipped) — it does not silently pass if nothing threw.
 - **Setup is constrained to `configure()`** — All infrastructure wiring, readiness checks, and context creation must happen in `configure()`. The framework merges the return value into `utils.ctx` for the rest of the lifecycle and all descendants, and ctx is read-only from then on: inputs come in through configure, readings go out with the verdict. This prevents hidden state coupling and makes the data flow explicit.
 - **Unmodeled failure modes are loud** — Raising anything other than a `TestFailure` (or subclass) from a test method produces a clear "CONTRACT VIOLATION" message. **The framework refuses to let an unhandled error silently become a pass.**
 - **`use_shell()` auto-wires execution routing** — Calling `utils.use_shell()` in `configure()` automatically rebinds `utils.exec` to route through the SSH connection. Child tests and descendants inherit the routing with zero extra code. The SE never has to manually thread SSH interfaces.
@@ -199,7 +204,7 @@ HILT does not merely prefer explicit passes — it **rejects** implicit ones at 
 
 **Rule: nothing that protects hardware or verdict integrity may live only in tier 3.**
 
-- In the runtime contract: test methods must return the `PASS` sentinel explicitly. Reaching the end without doing so produces no verdict — the node renders Aborted, never Pass.
+- In the runtime contract: test methods must return a verdict explicitly, the `PASS` sentinel to pass or `SKIPPED("why")` when the claim does not apply to the unit. Reaching the end without doing so produces no verdict — the node renders Aborted, never Pass.
 - In internal implementations: even when all conditions are met (as in `TestSequence`), the framework still performs an explicit check and refuses to silently pass.
 - At the static-analysis level: returning `PASS` outside of an `if` condition is surfaced as a lint error — the framework wants you to model your success condition deliberately.
 
@@ -217,8 +222,8 @@ the module is for, not what it contains; the contracts themselves are stated onc
 |---|---|
 | `__init__.py` | The public surface: `hilt.__all__` is the documented API ([api.md](api.md)); every other name in the package is internal. |
 | `base.py` | The atom: `TestComponent`, the one node every suite is composed from, and the framework-owned lifecycle that runs it. |
-| `lifecycle.py` | Tier 1, the kernel of trust: the child boundary that turns what a test method returns into one of the three terminal states. |
-| `verdict.py` | The non-forgeable `PASS` sentinel and the `Verdict` a test method hands back. |
+| `lifecycle.py` | Tier 1, the kernel of trust: the child boundary that turns what a test method returns into one of the four terminal states. |
+| `verdict.py` | The non-forgeable `PASS` and `SKIPPED` sentinels and the `Verdict` a test method hands back. |
 | `errors.py` | The failure taxonomy: which exception means Fail, which means Aborted, and who is being told. |
 | `utils.py` | The per-node surface authored code is handed: exec, ctx, env, logging, measurements, hook registration. |
 | `evidence.py` | `@evidence`: the readings a test method promises to carry with its `PASS`. |
