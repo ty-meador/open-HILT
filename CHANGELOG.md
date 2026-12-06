@@ -47,9 +47,17 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
-- Pending trees mark uncomposed runtime suites. Inspector Re-Run records Aborted
-  when a unit no longer composes the saved claim at its position (#177).
-
+- A ctx-form suite that has not composed is recorded with `composition: "runtime"` and
+  no children, in a preview and in a run that never reached it or stopped in its
+  setup. Such a node no longer logs a `Could not declare pending children` error.
+  Every `summary_tree` node now carries `composition`, `"runtime"` or `null`, and the
+  version-2 schema requires it (#177).
+- The Inspector's Re-Run tab opens on a ctx-form suite and runs what the unit on the
+  bench composes. A branch that differs from the production run is drawn in its own
+  colour and labelled `differs from production run`; its rows can be selected and
+  re-run. A selected node the suite no longer has runs nothing: the suite logs one
+  plain sentence saying what was selected and what the suite contains now, the tab
+  shows the same sentence, and the scratch record is Aborted with no failure (#177).
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.

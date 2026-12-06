@@ -23,9 +23,7 @@ from hilt.errors import (
     ExternalIntegrationFailure,
     FrameworkContractViolation,
     OperatorInterrupt,
-    SelectionRefused,
     TestFailure,
-    bind_redactions,
 )
 from hilt.evidence import declared_evidence
 from hilt.executor import DEFAULT_EXEC_OUTPUT_BUDGET
@@ -93,7 +91,7 @@ _SEALED_METHODS = frozenset(
         "_node_type",
         "_pending_summary_tree",
         "_declared_subtree",
-        "_selection_refusal",
+        "_missing_selection",
         "_to_result",
         "_finish_result",
         "_aborted_result",
@@ -303,22 +301,67 @@ def _bind_test_arguments(
 
 @dataclass(frozen=True, slots=True)
 class SubtreePath:
-    """Remaining child positions, with root-to-target identities for a saved selection."""
+    """One node chosen for ``run(subtree=)``: its child positions, and what the caller chose.
+
+    Positions are enough in a declared tree, which is the same on every run. Below a
+    suite that composes from ctx they are not: another unit may put a different
+    procedure in the same slot, and running whatever now sits there would execute
+    something nobody chose. ``selected`` is the name and kind of the one chosen node,
+    so that once the suite has composed the framework can ask whether that node is
+    still there (``TestComponent._missing_selection``).
+
+    Nothing else about an earlier run travels with a selection. What a suite composes
+    is decided by its ctx alone, and a node chosen at or above such a suite runs
+    whatever the unit composes (Ty's ruling of 2026-12-05, issue #177).
+    """
 
     positions: tuple[int, ...]
-    identities: tuple[tuple[str, NodeType], ...] = ()
+    selected: tuple[str, NodeType] | None = None
 
     def below(self) -> SubtreePath:
-        """Pass the remaining selection to the child at the first position."""
-        return SubtreePath(self.positions[1:], self.identities[1:])
+        """The selection as the child at the first position receives it."""
+        return SubtreePath(self.positions[1:], self.selected)
 
 
 def _child_subtree(subtree: SubtreePath | None, position: int) -> tuple[bool, SubtreePath | None]:
+    """Whether the child at ``position`` runs under ``subtree``, and what it passes down.
+
+    ``None`` means no selection is in force, and an exhausted path means the current
+    node is the selected one: both run every child unselected. Otherwise only the child
+    at the path's head runs, carrying the rest of the path.
+    """
     if subtree is None or not subtree.positions:
         return True, None
     if position != subtree.positions[0]:
         return False, None
     return True, subtree.below()
+
+
+def nothing_ran_sentence(
+    selected: str | None, position: int, parent: str, contains: Sequence[str]
+) -> str:
+    """Tell the person who chose a node that this unit's suite no longer has it.
+
+    Written for a floor technician, not for the author: no positions as tuples, no
+    class names (Ty's ruling of 2026-12-05, "log what happened in plain, easy to
+    understand language"). The node's log and the Inspector's Re-Run tab both call
+    this, so the technician reads one sentence in both places.
+
+    ``position`` is spoken only when the caller gave positions and no name, where a
+    count from one is the only way left to say which entry was meant.
+    """
+    listed = ", ".join(contains) if contains else "nothing"
+    now = f"{parent} now contains: {listed}."
+    if selected is None:
+        entry = f"entry {position + 1}"
+        return (
+            f"You selected {entry} of {parent}. On this unit, {parent} has no {entry}, "
+            f"so nothing was run. {now}"
+        )
+    return (
+        f"You selected {selected}. On this unit, {parent} has changed and no longer has "
+        f"{selected} in the same place, so nothing was run. {now}"
+    )
 
 
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
@@ -880,8 +923,15 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         the Inspector's Re-Run tab calls (Ty's ruling of 2026-09-10, ``docs/inspector.md``);
         it is not ancestor-configure replay, which stays prohibited. A position the
         declared tree does not have raises ``ContractViolation`` before anything runs.
-        Below a runtime frontier, the check waits for the owning configure and
-        composition. A missing position or mismatched saved identity settles Aborted.
+
+        A suite that composes from ctx has no children until its configure has run, so
+        positions below one cannot be checked beforehand. A node chosen at or above
+        such a suite runs whatever the unit composes: an earlier run never decides
+        what runs. A node chosen below one is looked for once the suite has composed.
+        Pass a ``SubtreePath`` to name it; the name and kind are then held to the node
+        found at those positions. If it is not there, nothing below the suite runs,
+        the suite logs one plain sentence saying so, and the run settles Aborted with
+        no failure: nothing was judged, and nothing went wrong.
 
         ``suite_target`` is recorded in ``result.json`` as the loader target that
         produced the run (``path.py::SuiteClass``), so ``hilt inspect`` can offer the
@@ -923,17 +973,17 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     @final
     def _declared_subtree(self, subtree: Sequence[int] | SubtreePath) -> SubtreePath:
-        """Validate the known path before opening the run; setup resolves the frontier."""
+        """Check ``subtree`` against the declared tree before the run directory exists.
+
+        The walk stops at a suite that composes from ctx. Its children do not exist
+        until its configure has run, so the positions below it are answered there, by
+        ``_missing_selection``, and not here.
+        """
         path = subtree if isinstance(subtree, SubtreePath) else SubtreePath(tuple(subtree))
-        if path.identities and len(path.identities) != len(path.positions) + 1:
-            raise ContractViolation(self.name, "a saved selection needs one identity per node")
         node = self._pending_summary_tree()
-        for depth in range(len(path.positions) + 1):
-            if path.identities and path.identities[depth] != (node.name, node.type):
-                raise ContractViolation(self.name, f"saved selection differs at {node.name!r}")
-            if depth == len(path.positions) or node.composition == "runtime":
+        for depth, position in enumerate(path.positions):
+            if node.composition == "runtime":
                 break
-            position = path.positions[depth]
             if not 0 <= position < len(node.children):
                 raise ContractViolation(
                     self.name,
@@ -945,26 +995,34 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return path
 
     @final
-    def _selection_refusal(
-        self, suite: TestComponent[Any], path: SubtreePath
-    ) -> SelectionRefused | None:
-        """Check the children just composed, down to the next authored lifecycle."""
-        parent = self
+    def _missing_selection(self, suite: TestComponent[Any], path: SubtreePath) -> str | None:
+        """Say that the selected node is not in what this node just composed, or return None.
+
+        ``path`` is the selection below this node, and ``suite`` is what ``build_suite``
+        returned for this unit. The walk follows the positions and holds the last node
+        to the selected name and kind. Position alone would run whatever now sits in
+        the slot. It hands over at a component on the way, whose own composition
+        answers for the rest of the path when its turn comes.
+
+        The answer is a sentence and not a failure, because nothing failed: a
+        different unit may rightly compose a different procedure. The caller logs it
+        and dispatches nothing.
+        """
+        parent: TestComponent[Any] = self
         children: tuple[TestComponent[Any], ...] = (suite,)
-        for depth, position in enumerate(path.positions, start=1):
-            expected = path.identities[depth] if path.identities else None
+        last = len(path.positions) - 1
+        for depth, position in enumerate(path.positions):
             child = children[position] if 0 <= position < len(children) else None
-            if child is None or (
-                expected is not None and expected != (child.name, child._node_type())
-            ):
-                wanted = "" if expected is None else f" for '{expected[0]}' ({expected[1]})"
-                found = "no child" if child is None else f"'{child.name}' ({child._node_type()})"
-                return SelectionRefused(
-                    f"Re-Run refused: '{self.name}' composed {found} at position {position} "
-                    f"of '{parent.name}'{wanted}"
+            named = path.selected if depth == last else None
+            if child is not None and named not in (None, (child.name, child._node_type())):
+                child = None
+            if child is None:
+                name = None if path.selected is None else path.selected[0]
+                return nothing_ran_sentence(
+                    name, position, parent.name, [child.name for child in children]
                 )
             if child._fn is None and child._children is None:
-                break  # The child's own configure and build_suite resolve the next segment.
+                return None
             parent = child
             children = child._children or ()
         return None
@@ -1049,8 +1107,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         """Execute one node while preserving the tree's shared halt signal.
 
         ``subtree`` is the remaining selection below this node: ``None`` runs everything
-        beneath it, a tuple names the one child path that executes while its siblings
-        stay pending (see ``run``).
+        beneath it, a path names the one child that executes while its siblings stay
+        pending (see ``run``).
         """
         if self._run_position is not None:
             raise ContractViolation(
@@ -1301,17 +1359,23 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         else:
                             suite = self.build_suite()
                         if subtree is not None and subtree.positions:
-                            refusal = self._selection_refusal(suite, subtree)
-                            if refusal is not None:
-                                bind_redactions(refusal, runtime.redactions)
-                                utils.logger.warning("%s", refusal)
+                            missing = self._missing_selection(suite, subtree)
+                            if missing is not None:
+                                # A warning, so the line stands out in the log the
+                                # technician is shown. Not an error: nothing went wrong.
+                                utils.logger.warning("%s", missing)
+                                # The composed tree is recorded pending, so whoever
+                                # reads the result sees what this unit offers instead.
                                 summary_children = interrupted_children()
-                                return Outcome(
-                                    Slot.TEST_METHOD, self.name, State.ABORTED, failure=refusal
-                                )
+                                # Aborted, and no failure with it. Configure and cleanup
+                                # ran and no claim did, so there is no verdict to give;
+                                # a Pass over nothing would be a lie, and no failure
+                                # class applies because nothing failed.
+                                return Outcome(Slot.TEST_METHOD, self.name, State.ABORTED)
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)
-                    # The authored suite is this node's only child, position 0; the
-                    # selection was checked against the declared tree in ``run``.
+                    # The authored suite is this node's only child, position 0. ``run``
+                    # checked the selection where the tree is declared, and
+                    # ``_missing_selection`` just checked it in what this node composed.
                     _, suite_subtree = _child_subtree(subtree, 0)
                     if self._audits:
                         if node_audit_signal is None:
@@ -1948,6 +2012,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
         A malformed declaration is fatal to a preview. During settlement the caller
         logs which node could not name its children, preserving the verdict and siblings.
+
+        A suite that composes from ctx is marked ``composition="runtime"`` and given no
+        children. They do not exist until its configure has run, and an empty list
+        left unmarked would read as a suite with no tests (issue #177).
         """
         children = self._children
         if children is not None:
@@ -2007,6 +2075,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             failure=outcome.failure,
             timeout=outcome.timeout,
             log_path=node_runtime(utils).owned_log_reference(),
+            # Still marked after settling when configure never got as far as composing.
+            # Once the suite has composed, its children are on the record and say so.
             composition="runtime" if type(self)._runtime_composition and not children else None,
             ctx=dict(self._recorded_ctx),
             children=children,

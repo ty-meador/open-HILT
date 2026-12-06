@@ -231,10 +231,17 @@ is self-contained and cannot overwrite a neighboring run.
   path relative to the run directory, so the structural record reaches the temporal
   record without the live objects. It is `null` for pending nodes and nodes whose
   records roll up; the nearest ancestor with a link holds their chronology.
-- A ctx-form suite whose setup never reached composition records `composition: "runtime"`
-  and empty children. A preview stops at that same boundary. Re-Run compares the saved
-  parent, position, name and kind before dispatch along the selected path. A missing
-  or replaced claim leaves the run Aborted with a refusal reason and receives no call.
+- Every `summary_tree` node carries `composition`. It is `"runtime"` on a ctx-form
+  suite that has not composed its children: in a preview, when the run never reached
+  it, or when its setup stopped first. Its empty `children` then means "not known",
+  never "no tests". Every other node writes `null`.
+- `run(subtree=...)` runs what the unit composes. A node selected at or above a
+  ctx-form suite runs entire, whatever that suite composes for this unit; no earlier
+  run decides it. A node selected below one is looked for after the suite composes,
+  by position, and by name and kind when the caller gives them. If it is not there,
+  nothing below the suite is dispatched, the suite logs one plain sentence at warning
+  level, the composed children are recorded pending, and the run settles Aborted with
+  no `failure`. That is not a failure class and never a Pass.
 - Every `summary_tree` node also carries `ctx`: the keys `build_suite(self, ctx)`
   read, as written, with each value redacted as the Evidence Contract describes. A
   redacted key's value is `<REDACTED>`. The node's `build_suite ctx` log line prints

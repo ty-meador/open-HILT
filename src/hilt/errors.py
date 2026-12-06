@@ -81,12 +81,7 @@ def _json_safe(value: object) -> Any:
     passes through; everything else degrades to `str()`.
     """
     if isinstance(
-        value,
-        TestFailure
-        | ExternalIntegrationFailure
-        | MissingVerdict
-        | OperatorInterrupt
-        | SelectionRefused,
+        value, TestFailure | ExternalIntegrationFailure | MissingVerdict | OperatorInterrupt
     ):
         return value.to_json()
     if isinstance(value, BaseException):
@@ -843,28 +838,6 @@ def _signal_name(signum: int) -> str:
 
 
 @final
-class SelectionRefused(HiltError):
-    """The composed procedure has no matching claim at the selected position."""
-
-    @property
-    def fail_message(self) -> str:
-        """The masked reason the selected claim could not run."""
-        return str(self)
-
-    @property
-    def is_bug(self) -> bool:
-        """A changed unit can legitimately compose a different procedure."""
-        return False
-
-    def _framework_fields(self) -> dict[str, Any]:
-        return {"name": type(self).__name__, "state": "Aborted"}
-
-    def to_json(self) -> dict[str, Any]:
-        """Record the refusal beside the Aborted state."""
-        return {**self._framework_fields(), "fail_message": self.fail_message}
-
-
-@final
 class OperatorInterrupt(HiltError):
     """A harness-level halt: the operator interrupted the run.
 
@@ -909,5 +882,5 @@ type HaltReason = ExternalIntegrationFailure | OperatorInterrupt
 """Everything that can fire the run-level abort. First reason wins."""
 
 
-type Failure = TestFailure | HaltReason | MissingVerdict | SelectionRefused
+type Failure = TestFailure | HaltReason | MissingVerdict
 """Everything that can be recorded on a settled node. Pass records nothing."""

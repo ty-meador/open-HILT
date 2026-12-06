@@ -491,6 +491,16 @@ async def test_uncomposed_runtime_suite_is_a_quiet_frontier(setup_fails: bool) -
     assert node.state is (State.FAIL if setup_fails else None)
     assert node.to_json()["composition"] == "runtime"
     assert node.children == ()
+    # Every other node writes the field too, as null, so that a reader never has to
+    # ask whether a missing mark means "composed" or "written by an older form".
+    recorded = result.summary_tree.to_json()
+    assert recorded["composition"] is None
+    assert {
+        child["name"]: child["composition"] for child in recorded["children"][0]["children"]
+    } == {
+        "prepare": None,
+        "firmware": "runtime",
+    }
     assert rack.log_path is not None
     for path in rack.log_path.parent.parent.rglob("timeline.jsonl"):
         for line in path.read_text().splitlines():

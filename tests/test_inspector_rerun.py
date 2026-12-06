@@ -10,24 +10,40 @@ from typing import cast
 
 import pytest
 from tests.inspector_rack import (
+    BENCH,
+    FIRMWARE_ROWS,
     MIXED_ROWS,
     PARK,
+    firmware_suite,
     mixed_suite,
     other_suite,
     parked_suite,
+    record_firmware_run,
     record_mixed_run,
     record_parked_run,
 )
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.base import declared_tree
-from hilt.inspector_rerun import RerunSession, first_mismatch, subtree_indices, subtree_of
+from hilt.inspector_rerun import (
+    RerunSession,
+    first_mismatch,
+    nearest_row,
+    row_positions,
+    subtree_indices,
+)
 from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.inspector_timeline import TimelineRecord
 from hilt.run_data import JsonObject
 
 POWER, CHECKS, VOLTS, SLOW, LATER = 2, 3, 4, 5, 6
 """Row indices in ``MIXED_ROWS``; the recording pins them."""
+
+PLACES = {POWER: (0, 0), CHECKS: (0, 1), VOLTS: (0, 1, 0), SLOW: (0, 1, 1), LATER: (0, 2)}
+"""Each of those rows by child positions from the root, which is how the bench files a re-run."""
+
+POWER_SCRATCH = "0-0"
+"""The scratch directory of a re-run of ``power``, named by its place."""
 
 
 def _state(session: RerunSession, index: int) -> str | None:
@@ -36,8 +52,8 @@ def _state(session: RerunSession, index: int) -> str | None:
     return None if record is None else record.row.state
 
 
-def _source(session: RerunSession, index: int) -> int | None:
-    """Which pressed row produced a row's record, or None when no re-run reached it."""
+def _source(session: RerunSession, index: int) -> tuple[int, ...] | None:
+    """The place of the pressed row that produced a row's record, or None with no record."""
     record = session.record(index)
     return None if record is None else record.source
 
@@ -173,7 +189,9 @@ class TestPreparing:
 
         message = first_mismatch(saved.tree.rows, declared_tree(_Shorter(name="rack")))
         assert message is not None
-        assert message.startswith("the supplied suite declares 3 nodes where the saved run has 7")
+        assert message.startswith(
+            "the supplied suite declares 1 nodes under rack/steps where the saved run has 3"
+        )
 
 
 class TestRunning:
@@ -200,7 +218,7 @@ class TestRunning:
         assert partial == {0: True, 1: True, 2: False}
         assert session.scratch_root is not None
         assert session.scratch_root.name.startswith("hilt-rerun-")
-        assert len(list((session.scratch_root / str(POWER)).rglob("result.json"))) == 1
+        assert len(list((session.scratch_root / POWER_SCRATCH).rglob("result.json"))) == 1
 
         view = await session.select(POWER)
         assert view is not None
@@ -227,7 +245,7 @@ class TestRunning:
         assert _state(session, POWER) is None
         assert _state(session, LATER) is None
         assert _state(session, CHECKS) == "Aborted"
-        assert _source(session, CHECKS) == CHECKS
+        assert _source(session, CHECKS) == PLACES[CHECKS]
         # A composite re-run reaches every claim it owns, so its own state is a
         # verdict; only the nodes above it are partial.
         assert _partial(session, CHECKS) is False
@@ -253,12 +271,12 @@ class TestRunning:
         session = await _mixed_session(tmp_path, monkeypatch)
         await session.run(POWER)
         assert session.scratch_root is not None
-        first = next((session.scratch_root / str(POWER)).rglob("result.json"))
+        first = next((session.scratch_root / POWER_SCRATCH).rglob("result.json"))
         first_bytes = first.read_bytes()
 
         await session.run(POWER)
 
-        results = list((session.scratch_root / str(POWER)).rglob("result.json"))
+        results = list((session.scratch_root / POWER_SCRATCH).rglob("result.json"))
         assert len(results) == 1
         assert not first.exists() or results[0].read_bytes() != first_bytes
 
@@ -267,17 +285,17 @@ class TestRunning:
     ) -> None:
         session = await _mixed_session(tmp_path, monkeypatch)
         await session.run(VOLTS)
-        assert _source(session, VOLTS) == VOLTS
+        assert _source(session, VOLTS) == PLACES[VOLTS]
 
         await session.run(CHECKS)
 
-        assert _source(session, VOLTS) == CHECKS
+        assert _source(session, VOLTS) == PLACES[CHECKS]
         # Re-running the leaf again drops the composite's record of it, but the
         # composite's own record of its other child stays, because that evidence is
         # still on disk under the composite's directory.
         await session.run(VOLTS)
-        assert _source(session, VOLTS) == VOLTS
-        assert _source(session, SLOW) == CHECKS
+        assert _source(session, VOLTS) == PLACES[VOLTS]
+        assert _source(session, SLOW) == PLACES[CHECKS]
 
     async def test_close_removes_everything_the_bench_wrote(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -351,80 +369,269 @@ class TestPositions:
         saved = await record_mixed_run(tmp_path, monkeypatch)
         rows = saved.tree.rows
 
-        assert subtree_of(rows, 0) == ()
-        assert subtree_of(rows, 1) == (0,)
-        assert subtree_of(rows, POWER) == (0, 0)
-        assert subtree_of(rows, SLOW) == (0, 1, 1)
-        assert subtree_of(rows, LATER) == (0, 2)
+        places = row_positions(rows)
+        assert places[0] == ()
+        assert places[1] == (0,)
+        assert {index: places[index] for index in PLACES} == PLACES
         assert subtree_indices(rows, 0) == range(0, 7)
         assert subtree_indices(rows, CHECKS) == range(3, 6)
         assert subtree_indices(rows, LATER) == range(6, 7)
 
+    async def test_a_cursor_is_carried_to_the_nearest_row_another_tree_still_has(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        saved = await record_mixed_run(tmp_path, monkeypatch)
 
-@pytest.mark.parametrize(
-    ("selection", "replacement", "reason"),
-    [(2, "short", "position 0"), (3, "short", "position 1"), (2, "new kind", "(parallel)")],
-)
-async def test_changed_firmware_path_aborts_before_any_flash(
-    tmp_path: Path, selection: int, replacement: str, reason: str
-) -> None:
-    procedure = "bridge"
-    events: list[str] = []
+        assert nearest_row(saved.tree, PLACES[SLOW]) == SLOW
+        # No third child under checks: the last one stands in for it.
+        assert nearest_row(saved.tree, (0, 1, 2)) == SLOW
+        # A leaf has nothing under it, so a deeper place rests on the leaf.
+        assert nearest_row(saved.tree, (0, 0, 4)) == POWER
 
-    class Firmware(TestComponent):
-        async def configure(self, utils: TestUtils) -> dict[str, str]:
-            events.append("configure")
-            return {"procedure": procedure}
 
-        def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
-            target = self.test("flash-target", self._flash)
-            bridge = self.test("flash-bridge", self._flash)
-            if ctx["procedure"] == "new kind":
-                bridge = self.parallel("flash-bridge", [self.test("write", self._flash)])
-            return self.sequence([target] if ctx["procedure"] == "short" else [bridge, target])
+SUITE, ROOT, BRIDGE, TARGET = 0, 1, 2, 3
+"""Row indices in ``FIRMWARE_ROWS``; the recording pins them."""
 
-        async def _flash(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
-            events.append("flash")
-            return PASS
 
-        async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
-            events.append("cleanup")
+def _names(session: RerunSession) -> list[str]:
+    return [cast(str, row.record["name"]) for row in session.tree.rows]
 
-    def factory() -> TestComponent:
-        return Firmware(name="firmware")
 
-    unit = factory()
-    await unit.run()
-    assert unit.log_path is not None
-    original = unit.log_path.parent.parent / "result.json"
-    before = original.read_bytes()
-    saved = await SavedRunReader().read(original)
-    assert isinstance(saved, SavedRun)
-    session = RerunSession(saved, factory, scratch_parent=tmp_path)
-    events.clear()
-    await session.prepare()
-    assert session.available
-    assert events == []
-    await session.run(selection)
-    assert events == ["configure", "flash", "cleanup"]
-    assert _state(session, selection) == "Pass"
-
-    events.clear()
-    procedure = replacement
-    await session.run(selection)
-    assert events == ["configure", "cleanup"]
-    assert _state(session, selection) is None
-    assert _state(session, 0) == "Aborted"
-    assert session.diagnostic is not None
-    assert reason in session.diagnostic
-    assert "firmware" in session.diagnostic
+def _log(session: RerunSession, level: str) -> list[str]:
+    """Every message at ``level`` in the timelines the bench has written so far."""
     assert session.scratch_root is not None
-    result = json.loads(next(session.scratch_root.rglob("result.json")).read_bytes())
-    assert result["state"] == "Aborted"
-    assert result["failure"]["name"] == "SelectionRefused"
-    assert result["failure"]["fail_message"] in session.diagnostic
-    assert original.read_bytes() == before
-    session.close()
+    return [
+        entry["message"]
+        for path in sorted(session.scratch_root.rglob("timeline.jsonl"))
+        for entry in map(json.loads, path.read_text().splitlines())
+        if entry["level"].lower() == level
+    ]
+
+
+class TestRuntimeComposition:
+    """Issue #177, on Ty's rulings of 2026-12-05: the bench runs what the unit composes."""
+
+    @pytest.fixture
+    async def bench(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[RerunSession, list[str], Path]:
+        """A bench over the bridged unit's saved run, its event list, and that run's record."""
+        saved = await record_firmware_run(tmp_path, monkeypatch)
+        assert tuple(row.record["name"] for row in saved.tree.rows) == FIRMWARE_ROWS
+        session = RerunSession(saved, firmware_suite, scratch_parent=tmp_path)
+        await session.prepare()
+        assert session.available
+        # Opening the bench composes nothing: the suite cannot be asked before setup.
+        assert BENCH["events"] == []
+        return session, BENCH["events"], saved.run_root / "result.json"
+
+    async def test_a_leaf_the_suite_still_composes_runs_alone(
+        self, bench: tuple[RerunSession, list[str], Path]
+    ) -> None:
+        session, events, original = bench
+        before = original.read_bytes()
+
+        await session.run(TARGET)
+
+        assert events == ["configure", "flash target", "cleanup"]
+        assert session.diagnostic is None
+        assert _state(session, TARGET) == "Pass"
+        assert _state(session, BRIDGE) is None
+        assert session.changed == frozenset()
+        assert original.read_bytes() == before
+        session.close()
+
+    async def test_a_suite_re_run_on_another_unit_runs_what_that_unit_composes(
+        self, bench: tuple[RerunSession, list[str], Path]
+    ) -> None:
+        session, events, original = bench
+        before = original.read_bytes()
+        BENCH["unit"] = "direct"
+
+        await session.run(SUITE)
+
+        # Production ran two flashes here. This unit needs one, and one is what ran:
+        # the saved run did not decide it and the bench did not refuse it.
+        assert events == ["configure", "flash target", "cleanup"]
+        assert session.diagnostic is None
+        assert _names(session) == ["firmware", "firmware", "flash-target"]
+        assert session.changed == frozenset({2})
+        assert _state(session, SUITE) == "Pass"
+        assert _state(session, 2) == "Pass"
+        assert _partial(session, SUITE) is False
+        assert original.read_bytes() == before
+        session.close()
+
+    async def test_the_production_rows_return_when_the_unit_composes_them_again(
+        self, bench: tuple[RerunSession, list[str], Path]
+    ) -> None:
+        session, _, _ = bench
+        saved_rows = [row.record for row in session.tree.rows]
+        BENCH["unit"] = "direct"
+        await session.run(SUITE)
+        assert session.changed
+
+        BENCH["unit"] = "bridged"
+        await session.run(SUITE)
+
+        assert _names(session) == ["firmware", "firmware", "flash-bridge", "flash-target"]
+        assert session.changed == frozenset()
+        # The archive's own rows, states and all, and not a bare copy of their shape.
+        assert [row.record for row in session.tree.rows] == saved_rows
+        assert (_state(session, BRIDGE), _state(session, TARGET)) == ("Pass", "Pass")
+        session.close()
+
+    @pytest.mark.parametrize(
+        ("pressed", "unit", "sentence", "branch", "rests_on"),
+        [
+            pytest.param(
+                BRIDGE,
+                "direct",
+                "You selected flash-bridge. On this unit, firmware has changed and no longer "
+                "has flash-bridge in the same place, so nothing was run. "
+                "firmware now contains: flash-target.",
+                ["flash-target"],
+                "flash-target",
+                id="another test now sits in its place",
+            ),
+            pytest.param(
+                TARGET,
+                "direct",
+                "You selected flash-target. On this unit, firmware has changed and no longer "
+                "has flash-target in the same place, so nothing was run. "
+                "firmware now contains: flash-target.",
+                ["flash-target"],
+                "flash-target",
+                id="its place is gone and its name has moved",
+            ),
+            pytest.param(
+                BRIDGE,
+                "staged",
+                "You selected flash-bridge. On this unit, firmware has changed and no longer "
+                "has flash-bridge in the same place, so nothing was run. "
+                "firmware now contains: flash-bridge, flash-target.",
+                ["flash-bridge", "write", "flash-target"],
+                "flash-bridge",
+                id="the same name is now a group",
+            ),
+        ],
+    )
+    async def test_a_leaf_the_suite_no_longer_composes_runs_nothing_and_says_so(
+        self,
+        bench: tuple[RerunSession, list[str], Path],
+        pressed: int,
+        unit: str,
+        sentence: str,
+        branch: list[str],
+        rests_on: str,
+    ) -> None:
+        session, events, original = bench
+        before = original.read_bytes()
+        await session.select(pressed)
+        BENCH["unit"] = unit
+
+        await session.run(pressed)
+
+        # Setup and teardown once each, and not one flash.
+        assert events == ["configure", "cleanup"]
+        # One plain sentence, the same on the tab and in the suite's log, and no error.
+        assert session.diagnostic == sentence
+        assert _log(session, "warning") == [sentence]
+        assert _log(session, "error") == []
+        # The scratch result is not a Pass, and it invents no failure to say so.
+        assert session.scratch_root is not None
+        result = json.loads(next(session.scratch_root.rglob("result.json")).read_bytes())
+        assert (result["state"], result["failure"], result["timeout"]) == ("Aborted", None, None)
+        # The suite ran its setup over no test, so its row is never drawn as a verdict.
+        assert _partial(session, SUITE) is True
+        # The tab now draws what this unit composes, marked, and nothing in it has run.
+        assert _names(session) == ["firmware", "firmware", *branch]
+        assert session.changed == frozenset(range(2, 2 + len(branch)))
+        assert all(session.record(index) is None for index in session.changed)
+        # The cursor rests in the new branch, where the technician chooses next.
+        assert session.tree.selected.record["name"] == rests_on
+        assert session.tree.selected.index in session.changed
+        assert session.view is None
+        assert original.read_bytes() == before
+        session.close()
+
+    async def test_a_test_chosen_from_the_new_branch_runs(
+        self, bench: tuple[RerunSession, list[str], Path]
+    ) -> None:
+        session, events, _ = bench
+        BENCH["unit"] = "direct"
+        await session.select(BRIDGE)
+        await session.run(BRIDGE)
+        events.clear()
+
+        await session.run(session.tree.selected.index)
+
+        assert events == ["configure", "flash target", "cleanup"]
+        assert session.diagnostic is None
+        assert _state(session, session.tree.selected.index) == "Pass"
+        view = await session.select(session.tree.selected.index)
+        assert view is not None
+        assert view.status == "ready"
+        assert view.selected.ancestor_names[-1] == "flash-target"
+        session.close()
+
+    async def test_an_earlier_record_is_not_lent_to_the_test_now_in_its_place(
+        self, bench: tuple[RerunSession, list[str], Path]
+    ) -> None:
+        session, _, _ = bench
+        await session.run(BRIDGE)
+        assert _state(session, BRIDGE) == "Pass"
+        BENCH["unit"] = "direct"
+
+        await session.run(TARGET)
+
+        # flash-target now sits where flash-bridge passed a moment ago. That Pass was
+        # the bridge's, on the other unit, and must not be read off this row.
+        assert session.tree.rows[BRIDGE].record["name"] == "flash-target"
+        assert session.record(BRIDGE) is None
+        session.close()
+
+    async def test_a_suite_that_never_composed_in_production_shows_what_it_composes_now(
+        self, tmp_path: Path
+    ) -> None:
+        ready = False
+        flashed: list[str] = []
+
+        class Fixture(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, str]:
+                if not ready:
+                    raise TestFailure("fixture unavailable")
+                return {"image": "target"}
+
+            def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                return self.test(f"flash-{ctx['image']}", self._flash)
+
+            async def _flash(self, ctx: Mapping[str, str], utils: TestUtils) -> Verdict:
+                flashed.append(ctx["image"])
+                return PASS
+
+        def fixture() -> TestComponent:
+            return Fixture(name="fixture")
+
+        unit = fixture()
+        await unit.run()
+        assert unit.log_path is not None
+        saved = await SavedRunReader().read(unit.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        assert [(row.record["name"], row.record["composition"]) for row in saved.tree.rows] == [
+            ("fixture", "runtime")
+        ]
+        session = RerunSession(saved, fixture, scratch_parent=tmp_path)
+        await session.prepare()
+        ready = True
+
+        await session.run(0)
+
+        assert flashed == ["target"]
+        assert _names(session) == ["fixture", "flash-target"]
+        assert session.changed == frozenset({1})
+        assert _state(session, 1) == "Pass"
+        session.close()
 
 
 async def test_unselected_runtime_branch_does_not_shift_a_later_claims_record(
@@ -453,6 +660,12 @@ async def test_unselected_runtime_branch_does_not_shift_a_later_claims_record(
     await session.prepare()
     await session.run(5)
     assert session.diagnostic is None
+    # ``left`` was off the path, so the re-run never composed it and recorded it with
+    # no children. That is not news about ``left``: the bench keeps its rows as they
+    # were, and ``right``'s record lands on ``right`` although its row sits two earlier
+    # in the re-run's own tree.
+    assert session.changed == frozenset()
+    assert len(session.tree.rows) == len(saved.tree.rows)
     assert _state(session, 3) is None
     assert _state(session, 5) == "Pass"
     view = await session.select(5)
@@ -465,14 +678,17 @@ async def test_unselected_runtime_branch_does_not_shift_a_later_claims_record(
     session.close()
 
 
-async def test_fresh_factory_must_match_saved_ancestors_before_setup(
+async def test_a_suite_file_changed_under_the_open_inspector_is_refused_before_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = await _mixed_session(tmp_path, monkeypatch)
     monkeypatch.setattr(session, "_factory", other_suite)
     await session.run(POWER)
     assert session.diagnostic is not None
-    assert "saved selection differs" in session.diagnostic
+    assert session.diagnostic.startswith(
+        "the suite changed shape while the Inspector was open: "
+        "the supplied suite differs from the saved run at rack/steps"
+    )
     assert session.record(POWER) is None
     assert session.scratch_root is not None
     assert list(session.scratch_root.rglob("result.json")) == []
@@ -483,6 +699,7 @@ async def test_equal_sized_declared_trees_refuse_a_claim_under_a_different_paren
     tmp_path: Path,
 ) -> None:
     moved = False
+    calls: list[str] = []
 
     class Rack(TestComponent):
         def build_suite(self) -> TestComponent:
@@ -492,6 +709,7 @@ async def test_equal_sized_declared_trees_refuse_a_claim_under_a_different_paren
             return self.sequence([self.sequence("left", left), self.sequence("right", right)])
 
         async def _read(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+            calls.append("read")
             return PASS
 
     def factory() -> TestComponent:
@@ -505,11 +723,17 @@ async def test_equal_sized_declared_trees_refuse_a_claim_under_a_different_paren
     session = RerunSession(saved, factory, scratch_parent=tmp_path)
     await session.prepare()
     moved = True
+    calls.clear()
     mismatch = first_mismatch(saved.tree.rows, declared_tree(factory()))
     assert mismatch is not None
-    assert "child positions (0, 1, 1)" in mismatch
+    # Seven nodes either way, so only a comparison parent by parent can see it, and
+    # the report names the parent in the words the tree uses.
+    assert mismatch.startswith(
+        "the supplied suite declares 1 nodes under rack/rack/left where the saved run has 2"
+    )
     await session.run(3)
     assert session.diagnostic is not None
     assert "changed shape" in session.diagnostic
     assert session.record(3) is None
+    assert calls == []
     session.close()

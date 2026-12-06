@@ -75,6 +75,12 @@ class SummaryTreeNode:
     node that never composed write an empty object, so a reader does not ask which
     form produced the node (issue #176). The field is keyword-only, so a positional
     ``children`` argument keeps the place it had before ``ctx`` existed.
+
+    ``composition`` is ``"runtime"`` on a suite whose children are not known until its
+    configure has run and that has not composed them: in a preview, when it was never
+    reached, or when its setup stopped first. Its empty ``children`` then means "not
+    known", never "no tests". Every other node writes ``None``, and every node writes
+    the field, as with ``ctx`` (Ty's ruling of 2026-12-05, issue #177).
     """
 
     name: str
@@ -100,7 +106,7 @@ class SummaryTreeNode:
             "timeout": None if self.timeout is None else self.timeout.to_json(),
             "log_path": self.log_path,
             "ctx": dict(self.ctx),
-            **({"composition": self.composition} if self.composition is not None else {}),
+            "composition": self.composition,
             "children": [child.to_json() for child in self.children],
             "evidence": None if self.evidence is None else dict(self.evidence),
             "evidence_declared": (

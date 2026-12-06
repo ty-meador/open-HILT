@@ -180,7 +180,10 @@ suite whose declared tree differs from the saved one, naming the first row that
 differs; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
 lifecycle with every leaf outside that subtree left pending; reads the result back
 through the same saved-run reader the archive uses, so the tab shows a re-run's
-states and chronology with the same code paths; and keeps that evidence under a
+states and chronology with the same code paths; draws its own tree, the saved run's
+until a re-run composes another branch, and matches each re-run's rows to it by
+position, name and kind at every level, so one node's verdict is never shown under
+another's name; and keeps that evidence under a
 scratch directory emptied per node on each re-run and removed when the Inspector
 closes. Interrupting a live re-run raises the operator signal, so the framework's own
 termination contract settles the node Aborted with bounded cleanup.
@@ -452,14 +455,60 @@ used in `result.json` as `suite_target` (absolute file or module name, `::`, cla
 and `hilt inspect` loads that suite the first time the tab is opened; `--suite
 TARGET` names another, and is loaded at the prompt. Nothing is reconstructed from
 `result.json`, artifact contents, or source found beside the run directory. Before any
-node runs, the supplied suite's declared tree is compared with the saved one, name and
-type and child position under each parent. The comparison stops at each suite whose
-procedure depends on setup. On Enter, each ancestor configures once. As it composes,
-the framework checks the next saved positions, names and kinds before dispatch. If
-the unit now composes a different claim at the chosen slot, or the slot is absent,
-the bench records **Aborted**, names the composing node and position, and cleans up.
-The selected claim stays pending. A run that recorded no target, one started from a developer's own
-harness, leaves the tab unavailable with that reason until `--suite` is given.
+node runs, the supplied suite's declared tree is compared with the saved one: name,
+type, and the number of children under each parent. A difference is refused and
+reported by path, because it means the file is not the suite that produced the run.
+The same comparison is made again on every Enter, since each re-run builds the suite
+afresh and the file may have been edited while the Inspector was open. The comparison
+stops at a suite that chooses its claims during setup: what such a suite composed for
+one unit is not a property of the file. A run that recorded no target, one started
+from a developer's own harness, leaves the tab unavailable with that reason until
+`--suite` is given.
+
+**The bench runs what the unit composes; the saved run never decides what runs.** A
+suite written as `build_suite(self, ctx)` chooses its claims from what setup read off
+the unit, and the unit on the bench may not be the one production ran: a board was
+swapped, a fixture recovered. Re-running a node runs it as production would run it
+today (Ty's ruling of 2026-12-05, issue #177). The framework is told where the pressed
+node is and what it is called, and nothing else about the saved run.
+
+| The technician selects | The unit now composes | What runs | What the tab shows |
+|---|---|---|---|
+| A suite that chooses during setup, or a node above one | The same tree | The node, entire | The production rows, updated in place |
+| A suite that chooses during setup, or a node above one | A different tree | The node, entire, as composed | The new branch in its own colour, each row labelled **differs from production run** |
+| A node under such a suite | That node, in the same place with the same name and kind | That node alone | Its row, updated |
+| A node under such a suite | No such node | Nothing below the suite. Its ancestors configure and clean up once | The suite's new branch, coloured and labelled, with the cursor on it |
+
+A changed branch is drawn in blue, a colour no state uses, and the label says the same
+in words on every row of it, so the meaning does not depend on colour. The whole
+branch is marked from the first node whose children differ, and not only the rows
+whose names are new: a claim that kept its name may have moved or lost a neighbour.
+The rows of the new branch can be selected and re-run like any other. When a later
+re-run composes what production ran, the production rows come back. The Inspect tab
+is the archive throughout and never changes.
+
+A suite whose setup failed in production has no rows under it in the archive: it never
+got as far as choosing its claims, and its record says so with `composition:
+"runtime"`. Re-running it once the fixture has recovered runs what it composes and
+draws those rows under it, labelled the same way, because the production run had none
+of them.
+
+The last row of the table is the one case where the pressed node cannot run. Position
+alone would run whatever now sits in that slot, which nobody chose, so the framework
+looks for the node by position, name and kind once the suite has composed. When it is
+not there, nothing went wrong and nothing is refused: the suite logs one plain
+sentence and dispatches nothing, and the tab shows the same sentence.
+
+```text
+You selected flash-bridge. On this unit, firmware has changed and no longer has
+flash-bridge in the same place, so nothing was run. firmware now contains: flash-target.
+```
+
+That line is a warning in the suite's log, so it stands out, and it is not an error.
+The scratch record of such a re-run is **Aborted** with no `failure`: setup and
+cleanup ran and no claim did, so there is no verdict, and a Pass over nothing would be
+a lie. The suite and the nodes above it read **partly re-run**, as they do after any
+re-run of a node beneath them.
 
 **Nothing the bench produces persists.** Each re-run writes its evidence under a
 scratch directory, in a subdirectory per pressed node. Re-running the same node
@@ -672,7 +721,11 @@ terminal and driven by a recorded 70-DUT rack:
   the saved one. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
   the pressed subtree, every other leaf pending. Ancestor-configure replay stays
   prohibited. A node above the pressed one shows **partly re-run**, never the state it
-  rolled up over the one child the bench ran. Scratch evidence is replaced per node and
+  rolled up over the one child the bench ran. A suite that chooses its claims during
+  setup runs what the unit on the bench composes: a branch that differs from the
+  production run is drawn in its own colour and labelled, never refused, and a pressed
+  node the suite no longer has runs nothing and says so in one plain sentence, in the
+  suite's log and on the tab. Scratch evidence is replaced per node and
   removed on close. A live
   re-run holds Tab, and quitting it goes through the operator-interrupt path to
   Aborted with bounded cleanup before the Inspector exits.

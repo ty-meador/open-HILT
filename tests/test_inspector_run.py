@@ -54,6 +54,7 @@ def _save(root: Path, *, log_path: str | None = "rack/timeline.jsonl") -> Path:
             "evidence_declared": None,
             "measurements": [],
             "ctx": {},
+            "composition": None,
         },
     }
     path = root / "result.json"
