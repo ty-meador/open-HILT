@@ -66,11 +66,11 @@ For example, the incoming firmware revision can select a required bridge image.
 After the post-configure surveys, the framework calls this form once. Its timeline
 entry shows which ctx keys it read and their values. The declared form emits no such entry.
 
-HILT also reads every `build_suite(self)` once before the run starts, and runs nothing
-from that reading. It is how a mistake in the suite is caught while no device has been
-set up; see [When something goes wrong](#when-something-goes-wrong). The lifecycle then
-calls `build_suite` in its place, as the chart shows, so it returns the same suite
-each time.
+HILT also reads a `build_suite(self)` once ahead of its place in the lifecycle, and runs
+nothing from that reading. It is how a mistake in the suite is caught before the
+device is set up; see [When something goes wrong](#when-something-goes-wrong). The
+lifecycle then calls `build_suite` in its place, as the chart shows, so it returns the
+same suite each time.
 
 ```mermaid
 flowchart LR
@@ -298,8 +298,9 @@ as a `ContractViolation`, and the run ends with it instead of a verdict:
 
 - From `build_suite(self)` it is raised before the run starts, when HILT first reads the
   suite. No `configure` has run anywhere, so there is nothing to tear down.
-- From `build_suite(self, ctx)` it is raised when that suite is built, after its own
-  `configure` and before any of its tests. `cleanup` still runs.
+- From `build_suite(self, ctx)`, and from any component such a suite contains, it is
+  raised when that suite is built: after its own `configure` and before any of its
+  tests. `cleanup` still runs.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other

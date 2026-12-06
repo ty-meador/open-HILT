@@ -54,11 +54,12 @@ A run now composes the declared tree once before it starts, so a malformed
 error leaves `run()` before the first `configure()`, no run directory is written, and
 no `cleanup()` runs. In 1.x each component first composed after its own `configure()`,
 and the same error arrived with the bench in use. A declared `build_suite` is therefore
-called once more per run than before, ahead of every `configure()`. One that can only
+called once more per run than before, ahead of its own `configure()`. One that can only
 compose after its own setup, because it reads something `configure()` left behind,
 raises at that first call and the run stops there; declare it as
-`build_suite(self, ctx)` and read the value from `ctx`. That form is checked when it composes, after its own `configure()`
-and before any of its tests run (`docs/idioms.md`, When a Malformed Composition Is
+`build_suite(self, ctx)` and read the value from `ctx`. That form is checked when it
+composes, after its own `configure()` and before any of its tests run, together with
+the declared components it composes (`docs/idioms.md`, When a Malformed Composition Is
 Refused).
 
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.

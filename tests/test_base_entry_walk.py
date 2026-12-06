@@ -355,3 +355,90 @@ class TestASuiteThatComposesFromCtx:
         # The chooser stands ahead of the fault. It would have configured and run.
         assert trace == ["rack compose", "faulty compose"]
         assert not root.exists()
+
+
+class TestADeclaredComponentBelowASuiteThatComposesFromCtx:
+    """The walk at entry cannot reach it, so it is walked when the suite above composes.
+
+    Without that second walk the component would first compose in its own lifecycle:
+    after its own configure, and after every sibling ahead of it had run.
+    """
+
+    async def test_it_composes_with_the_suite_above_it_and_once_more_in_its_own_lifecycle(
+        self,
+    ) -> None:
+        trace: list[str] = []
+        chooser = _from_ctx(
+            "chooser",
+            trace,
+            lambda node: node.sequence([node.claim(), _declared("board", trace, _Node.claim)]),
+        )
+
+        result = await chooser.run()
+
+        assert result.state is State.PASS
+        assert trace == [
+            "chooser configure",
+            "chooser compose",
+            # Walked as soon as it exists, before any of the chooser's tests.
+            "board compose",
+            "chooser test",
+            "board configure",
+            "board compose",
+            "board test",
+            "board cleanup",
+            "chooser cleanup",
+        ]
+
+    @pytest.mark.parametrize("entry", _ENTRIES)
+    @pytest.mark.parametrize(("compose", "error", "message"), _MALFORMED)
+    async def test_its_malformed_composition_is_refused_before_any_test_of_the_suite_above_it(
+        self,
+        compose: _Compose,
+        error: type[Exception],
+        message: str,
+        entry: str,
+        tmp_path: Path,
+    ) -> None:
+        trace: list[str] = []
+        chooser = _from_ctx(
+            "chooser",
+            trace,
+            lambda node: node.sequence(
+                [
+                    node.claim(),
+                    _declared("board", trace, _Node.claim),
+                    _declared("faulty", trace, compose),
+                ]
+            ),
+        )
+
+        with pytest.raises(error, match=message):
+            await _start(chooser, entry, tmp_path)
+
+        # Only the chooser was configured, so only the chooser is cleaned up. Its own
+        # claim and the board ahead of the fault never ran.
+        assert trace == [
+            "chooser configure",
+            "chooser compose",
+            "board compose",
+            "faulty compose",
+            "chooser cleanup",
+        ]
+
+    async def test_a_node_selected_beside_it_does_not_run_first(self) -> None:
+        trace: list[str] = []
+        chooser = _from_ctx(
+            "chooser",
+            trace,
+            lambda node: node.sequence(
+                [node.claim(), _declared("faulty", trace, lambda node: node.sequence("stage", []))]
+            ),
+        )
+
+        # The selection names the chooser's own claim. Before, that claim ran and the
+        # run raised afterwards, when the sibling left pending was read for the record.
+        with pytest.raises(ContractViolation, match="at least one child"):
+            await chooser.run(subtree=(0, 0))
+
+        assert _slots(trace) == ["chooser configure", "chooser cleanup"]

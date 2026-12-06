@@ -297,8 +297,8 @@ any hardware is touched; in a `build_suite(self, ctx)` it is when the suite comp
 before that suite's tests run
 ([When a Malformed Composition Is Refused](#when-a-malformed-composition-is-refused)).
 A name with no children, `self.sequence("stage")`, is refused the same way, and the
-message names both forms. `self.sequence(self.name, [...])`, the spelling before the nameless form
-existed, still works and records exactly the same tree.
+message names both forms. `self.sequence(self.name, [...])`, the spelling before the
+nameless form existed, still works and records exactly the same tree.
 
 Pass `discrete_log_file=False` to `self.sequence()` or `self.parallel()` when that
 composition is too small to merit a separate Inspector timeline. Its records then roll
@@ -384,7 +384,9 @@ of `build_suite`. When that happens depends on which form the suite declares.
 - **`build_suite(self, ctx)`: when the suite composes, before that suite's tests run.**
   Its children do not exist until its own `configure()` has returned, so the check at
   the start of the run stops at it. By the time it composes, the bench is in use:
-  `cleanup()` runs for it and for every component configured above it.
+  `cleanup()` runs for it and for every component configured above it. A declared
+  component it composes is checked at the same moment, because the check at the
+  start of the run could not reach that one either.
 
 In both cases the error leaves `run()` as an exception. It is not a verdict, and no
 `result.json` is written.

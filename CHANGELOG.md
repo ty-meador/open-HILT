@@ -35,14 +35,16 @@ leave a fresh Unreleased section above it. Use the
   written (#176).
 - A malformed declared composition is refused before any hardware is touched. `run()`
   and `main()` compose the declared tree once before the run starts, so an error in a
-  `build_suite(self)` anywhere in the tree leaves `run()` before the first
+  `build_suite(self)` anywhere in that tree leaves `run()` before the first
   `configure()`: no run directory is written and no `cleanup()` runs. Before, each
   component first composed after its own `configure()` and every one above it, so the
   same error arrived only after the bench had been used. A declared `build_suite`
-  is now called once more per run, ahead of every `configure()`; one that can only
+  is now called once more per run, ahead of its own `configure()`; one that can only
   compose after its own setup belongs in `build_suite(self, ctx)`. That form cannot be
   composed beforehand and is checked when it composes, after its own `configure()` and
-  before any of its tests run, as before (#171).
+  before any of its tests run, as before. A declared component it composes is now
+  checked at that moment too; before, it was refused only after its own `configure()`
+  and after the siblings ahead of it had run (#171).
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
   Setup still takes only `utils`. Read instance data through the context argument
   and call `utils.register_secret(value)` to mask a credential before setup returns

@@ -886,10 +886,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         Both provide a table of contents assembled with ``self.test()``,
         ``self.sequence()``, and ``self.parallel()``.
 
-        The first form is called before the run starts as well as in its lifecycle:
-        that first call is how a malformed tree is refused before any ``configure``.
-        It must therefore return the same tree whenever it is asked, from construction
-        inputs alone.
+        The first form is called ahead of its lifecycle as well as in it: before the
+        run starts, or, below a suite that composes from ctx, when that suite composes.
+        The early call is how a malformed tree is refused before this component's
+        ``configure``. It must therefore return the same tree whenever it is asked,
+        from construction inputs alone.
         """
         detail = (
             "build_suite() must return a test, sequence, or parallel composition; "
@@ -928,7 +929,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         before any ``configure`` and before the run directory exists (issue #171). A
         suite that composes from ctx cannot be composed beforehand: its composition is
         checked when its lifecycle reaches it, after its own ``configure`` and before
-        any of its tests run.
+        any of its tests run, and the declared components it composes are checked
+        with it.
 
         ``subtree`` confines execution to one declared node: child positions from the
         root, so ``(0, 1)`` is the second child of the root's suite. Every node on the
@@ -1388,6 +1390,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             recorded, inputs = snapshot.record(runtime.redactions)
                             object.__setattr__(self, "_recorded_ctx", recorded)
                             utils.logger.info("build_suite ctx = %s", inputs)
+                            # Every walk above stops at this node, so a declared
+                            # component it has just composed has never been walked.
+                            # Walked here, a malformed one is refused before any of
+                            # this suite's tests run, and not after its own configure
+                            # and the siblings ahead of it have used the bench (#171).
+                            suite._pending_summary_tree()
                         else:
                             suite = self.build_suite()
                         if subtree is not None and subtree.positions:
