@@ -26,9 +26,10 @@ the message says so instead of pointing at a parameter the method does not have.
 Not flagged: ``.ctx`` on any other object, and ``ctx`` used as a plain name.
 
 Tier-1 counterpart: none of these attributes exists any more. ``build_suite`` raises
-``AttributeError`` at composition time for ``case`` and ``group``, before any hardware is
-touched; a ``utils.ctx`` read raises it when the method runs, with the fixture already
-powered. The rule turns either traceback into a message that names the replacement.
+``AttributeError`` at composition time for ``case`` and ``group``, which for a declared
+``build_suite(self)`` is before any hardware is touched; a ``utils.ctx`` read raises it
+when the method runs, with the fixture already powered. The rule turns either traceback
+into a message that names the replacement.
 """
 
 from __future__ import annotations

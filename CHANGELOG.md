@@ -33,6 +33,18 @@ leave a fresh Unreleased section above it. Use the
   parses to. Before, only strings were searched: with `200` registered,
   `{"code": 200}` was recorded as it stood. A key is a name and is recorded as
   written (#176).
+- A malformed declared composition reachable in the run-entry walk is refused before
+  any hardware is touched. `run()` and `main()` compose the declared tree once before
+  the run starts, so an error in a `build_suite(self)` that walk reaches leaves `run()`
+  before the first `configure()`: no run directory is written and no `cleanup()` runs. Before, each
+  component first composed after its own `configure()` and every one above it, so the
+  same error arrived only after the bench had been used. A declared `build_suite`
+  is now called once more per run, ahead of its own `configure()`; one that can only
+  compose after its own setup belongs in `build_suite(self, ctx)`. That form cannot be
+  composed beforehand and is checked when it composes, after its own `configure()` and
+  before any of its tests run, as before. A declared component it composes is now
+  checked at that moment too; before, it was refused only after its own `configure()`
+  and after the siblings ahead of it had run (#171).
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
   Setup still takes only `utils`. Read instance data through the context argument
   and call `utils.register_secret(value)` to mask a credential before setup returns
@@ -61,8 +73,8 @@ leave a fresh Unreleased section above it. Use the
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.
-  Each verdict and log link belongs to the position that ran. A broken declaration
-  is logged beside the original cause (#172).
+  Each verdict and log link belongs to the position that ran. A declaration that
+  breaks once the run is under way is logged beside the original cause (#172).
 - `run_data` no longer publishes a secret that `configure()` returned under a second
   key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
   was written to `result.json` as it stood, while the log and the node's `ctx` showed
