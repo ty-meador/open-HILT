@@ -291,10 +291,13 @@ when it says something the component's does not: every composition below the roo
 a root that is a stage of its own, such as `self.sequence("burn-in", [...])`.
 
 Only the root may go without. A nameless composition placed inside another one is a
-`ContractViolation` raised where it is nested, at composition and before any hardware
-is touched: two levels would carry one name, and siblings could share it. A name with
-no children, `self.sequence("stage")`, is refused the same way, and the message names
-both forms. `self.sequence(self.name, [...])`, the spelling before the nameless form
+`ContractViolation` raised where it is nested, at composition: two levels would carry
+one name, and siblings could share it. In a declared `build_suite(self)` that is before
+any hardware is touched; in a `build_suite(self, ctx)` it is when the suite composes,
+before that suite's tests run
+([When a Malformed Composition Is Refused](#when-a-malformed-composition-is-refused)).
+A name with no children, `self.sequence("stage")`, is refused the same way, and the
+message names both forms. `self.sequence(self.name, [...])`, the spelling before the nameless form
 existed, still works and records exactly the same tree.
 
 Pass `discrete_log_file=False` to `self.sequence()` or `self.parallel()` when that
@@ -337,7 +340,10 @@ follow. Pass optional author inputs by keyword. The framework refuses a registra
 that would also accept the 1.x call with those inputs. `fail_after` and `abort_after` are the leaf's budget, never the method's
 parameters. The arguments are checked against the method's signature when the tree is
 built, so a leaf that could never be called fails `build_suite` with a
-`ContractViolation` before any hardware is touched.
+`ContractViolation`. In a declared `build_suite(self)` that is before any hardware is
+touched; in a `build_suite(self, ctx)` it is when the suite composes, before that
+suite's tests run. See
+[When a Malformed Composition Is Refused](#when-a-malformed-composition-is-refused).
 
 ```python
 class Compute(TestComponent):
@@ -362,6 +368,26 @@ The comprehension maps a known population (every core, every rail, every channel
 leaves; it does not choose among them. A comprehension with an `if` filter decides at
 build time which claims exist, and `hilt/pure-build-suite` flags it. The population
 is identity, like a hook: it comes in through `__init__`, never out of `configure()`.
+
+### When a Malformed Composition Is Refused
+
+The factories make every check above as they are called, so a malformed tree raises out
+of `build_suite`. When that happens depends on which form the suite declares.
+
+- **`build_suite(self)`: before any hardware is touched.** A run composes the whole
+  declared tree once before it starts anything. A fault in a leaf several components
+  down therefore stops the run before the first `configure()`: no run directory is
+  written, and no `cleanup()` runs, because nothing was configured. The run then
+  composes each component again in its own lifecycle, after its `configure()`. This
+  is a second reason a declared `build_suite` returns the same tree every time it is
+  asked, from what `__init__` was given (`hilt/pure-build-suite`).
+- **`build_suite(self, ctx)`: when the suite composes, before that suite's tests run.**
+  Its children do not exist until its own `configure()` has returned, so the check at
+  the start of the run stops at it. By the time it composes, the bench is in use:
+  `cleanup()` runs for it and for every component configured above it.
+
+In both cases the error leaves `run()` as an exception. It is not a verdict, and no
+`result.json` is written.
 
 ### `self.test()` or `configure()`?
 

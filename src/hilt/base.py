@@ -659,9 +659,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         and never reach ``fn``; a test method cannot take parameters of those names.
 
         The arguments are checked against ``fn``'s signature here, at composition time,
-        so a leaf that could never be called fails ``build_suite`` before any hardware
-        is touched. Static checkers cannot see through this call (PEP 612 forbids
-        keyword parameters between ``*args`` and ``**kwargs`` of a ``ParamSpec``).
+        so a leaf that could never be called fails ``build_suite``. A declared suite
+        is composed before the run starts, so there the failure comes before any
+        hardware is touched; a suite that composes from ctx fails when it composes,
+        before its tests run. Static checkers cannot see through this call (PEP 612
+        forbids keyword parameters between ``*args`` and ``**kwargs`` of a
+        ``ParamSpec``).
         """
         if not inspect.iscoroutinefunction(fn):
             method = getattr(fn, "__qualname__", repr(fn))
@@ -882,6 +885,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         The second form reads a data-only snapshot of its own setup return.
         Both provide a table of contents assembled with ``self.test()``,
         ``self.sequence()``, and ``self.parallel()``.
+
+        The first form is called before the run starts as well as in its lifecycle:
+        that first call is how a malformed tree is refused before any ``configure``.
+        It must therefore return the same tree whenever it is asked, from construction
+        inputs alone.
         """
         detail = (
             "build_suite() must return a test, sequence, or parallel composition; "
@@ -914,6 +922,13 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         publishes; see ``TestUtils`` for the contract. Raises ``ValueError`` when both
         are given. ``output_budget`` is the combined stdout+stderr ceiling for every
         ``exec`` this run issues, local or SSH.
+
+        The declared tree is composed once before the run starts. A malformed
+        composition therefore raises from this call what its ``build_suite`` raised,
+        before any ``configure`` and before the run directory exists (issue #171). A
+        suite that composes from ctx cannot be composed beforehand: its composition is
+        checked when its lifecycle reaches it, after its own ``configure`` and before
+        any of its tests run.
 
         ``subtree`` confines execution to one declared node: child positions from the
         root, so ``(0, 1)`` is the second child of the root's suite. Every node on the
@@ -949,7 +964,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "a root time budget is already declared; declare exactly one "
                 "fail_after or abort_after across construction and run",
             )
-        selected = None if subtree is None else self._declared_subtree(subtree)
+        selected = self._declared_subtree(subtree)
         hooks = IntegrationHooks(
             before_each=before_each,
             after_each=after_each,
@@ -967,20 +982,37 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     @final
     async def main(self, utils: TestUtils | None = None) -> RunResult:
-        """Execute the sealed lifecycle with an optional framework test seed."""
+        """Execute the sealed lifecycle with an optional framework test seed.
+
+        A malformed declared composition raises before the lifecycle starts, as it
+        does from ``run``.
+        """
         seed = TestUtils() if utils is None else utils
+        # There is no selection to check. The call is made for its walk, which is what
+        # refuses a malformed declaration before any configure.
+        self._declared_subtree(None)
         return await self._execute_run(seed, None, None)
 
     @final
-    def _declared_subtree(self, subtree: Sequence[int] | SubtreePath) -> SubtreePath:
-        """Check ``subtree`` against the declared tree before the run directory exists.
+    def _declared_subtree(self, subtree: Sequence[int] | SubtreePath | None) -> SubtreePath | None:
+        """Compose the declared tree before the run directory exists; check ``subtree`` in it.
+
+        Every run composes here, with a selection or without one, because composing is
+        the check: a malformed declaration raises out of its ``build_suite``, and at
+        this point no ``configure`` has run and no evidence has been written. Left to
+        the lifecycle, the same error surfaces only after every ``configure`` above the
+        malformed node has touched the bench (issue #171). What is composed here is
+        discarded. Each node composes again in its own lifecycle, so a run that is
+        not refused proceeds exactly as it would have without this walk.
 
         The walk stops at a suite that composes from ctx. Its children do not exist
-        until its configure has run, so the positions below it are answered there, by
-        ``_missing_selection``, and not here.
+        until its configure has run, so its composition is checked there, and so are
+        the positions below it, by ``_missing_selection``, and not here.
         """
-        path = subtree if isinstance(subtree, SubtreePath) else SubtreePath(tuple(subtree))
         node = self._pending_summary_tree()
+        if subtree is None:
+            return None
+        path = subtree if isinstance(subtree, SubtreePath) else SubtreePath(tuple(subtree))
         for depth, position in enumerate(path.positions):
             if node.composition == "runtime":
                 break

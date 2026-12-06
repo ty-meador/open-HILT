@@ -225,6 +225,7 @@ only_mutate = ["src/hilt/verdict.py", "src/hilt/base.py", "src/hilt/lifecycle.py
 pytest_add_cli_args_test_selection = [
     "tests/test_verdict.py",
     "tests/test_base.py",
+    "tests/test_base_entry_walk.py",
     "tests/test_lifecycle.py",
     "tests/test_evidence_on_verdict.py",
     "tests/test_abort_phase_matrix.py",
