@@ -3,10 +3,14 @@
 import io
 from pathlib import Path
 from textwrap import dedent
+from typing import Any
 
+import pytest
+
+from hilt.lifecycle import State
 from hilt_check import SuiteModule, Violation
 from hilt_check.cli import EXIT_VIOLATIONS, HiltCheckCommand
-from hilt_check.rules.pure_build_suite import PureBuildSuiteRule
+from hilt_check.rules.pure_build_suite import SNAPSHOT_WRITES, PureBuildSuiteRule
 
 CODE = "hilt/pure-build-suite"
 
@@ -318,7 +322,6 @@ class TestCtxFormPureBuildSuite:
                         probe = self._fast if self._quick else self._slow
                     ctx["incoming"] = "1.02"
                     ctx.update({"incoming": "1.02"})
-                    update(ctx)
                     ops["clear"]()
                     return self.sequence(
                         [
@@ -336,8 +339,7 @@ class TestCtxFormPureBuildSuite:
             "NamedExpr",
             "IfExp",
             "Assign",
-            "Expr",
-            "Expr",
+            "update",
             "ListComp",
             "BoolOp",
             "Compare",
@@ -368,13 +370,17 @@ class TestCtxFormPureBuildSuite:
                     names.insert(0, state.pop("bridge"))
                     if state.setdefault("incoming", "1.02") == "1.02":
                         names.append(saved)
-                    copied = update(mapping=state)
-                    return self.test("a", self._a, note=state.update({"incoming": copied}))
+                    return self.test("a", self._a, note=state.update({"incoming": saved}))
         """
-        kinds = [violation.message.split(":")[1].split()[0] for violation in _check(source)]
+        violations = _check(source)
 
-        assert kinds == ["call", "call", "call", "call", "call"]
-        assert all("writes the snapshot" in violation.message for violation in _check(source))
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
+            (4, "pop"),
+            (6, "pop"),
+            (7, "setdefault"),
+            (9, "update"),
+        ]
+        assert all("writes the snapshot" in violation.message for violation in violations)
 
     def test_popping_a_local_list_is_not_a_snapshot_write(self) -> None:
         source = """
@@ -396,6 +402,275 @@ class TestCtxFormPureBuildSuite:
         assert [violation.message.split(":")[1].split()[0] for violation in _check(source)] == [
             "AnnAssign"
         ]
+
+
+_WRITE = (
+    "logic in build_suite: {method} writes the snapshot; "
+    "build_suite reads ctx and does not write it"
+)
+
+# The rule's definition, as a table. A snapshot write is one of SNAPSHOT_WRITES looked
+# up on the snapshot: the second parameter, or a local name bound to it. Each row is
+# the lines that come first and the receiver the method is then looked up on.
+_HOLDS_THE_SNAPSHOT: dict[str, tuple[tuple[str, ...], str]] = {
+    "the parameter": ((), "ctx"),
+    "a direct alias": (("snapshot = ctx",), "snapshot"),
+    "a transitive alias": (("first = ctx", "second = first"), "second"),
+    "an annotated alias": (("snapshot: Mapping[str, str] = ctx",), "snapshot"),
+    "a chained alias": (("first = second = ctx",), "first"),
+    "an alias unpacked beside a list": (('snapshot, names = ctx, ["a"]',), "snapshot"),
+    "an alias bound in one branch": (
+        ('names = ["a"]', 'if ctx["incoming"] == "1.02":', "    names = ctx"),
+        "names",
+    ),
+    "an alias one branch rebound": (
+        ("snapshot = ctx", 'if ctx["incoming"] == "1.02":', "    snapshot = dict(ctx)"),
+        "snapshot",
+    ),
+}
+_HOLDS_SOMETHING_ELSE: dict[str, tuple[tuple[str, ...], str]] = {
+    "a fresh dict": ((), "dict(ctx)"),
+    "a fresh list": ((), "list(ctx)"),
+    "an unpacked copy": ((), "{**ctx}"),
+    "a local bound to a copy": (("copied = dict(ctx)",), "copied"),
+    "an entry read from the snapshot": ((), 'ctx["names"]'),
+    "an alias rebound to a copy": (("snapshot = ctx", "snapshot = dict(ctx)"), "snapshot"),
+    "the parameter rebound to a copy": (("ctx = dict(ctx)",), "ctx"),
+    "the list unpacked beside an alias": (('snapshot, names = ctx, ["a"]',), "names"),
+    "a key unpacked from the snapshot": (("first, second = ctx",), "first"),
+    "an unrelated local": (('names = ["a"]',), "names"),
+}
+# Where the lookup stands. A check that looks in one of these and not the others
+# passes the same write in another spelling, so every receiver is tried in each.
+_STANDS_IN: dict[str, tuple[str, ...]] = {
+    "a statement": ("{write}()",),
+    "an assignment": ("saved = {write}()",),
+    "an argument": ("self._note({write}())",),
+    "an if test": ("if {write}() == 1:", "    saved = 1"),
+    "the return": ('return self.test("a", self._a, note={write}())',),
+    "a reference nothing calls here": ("drop = {write}",),
+}
+_BODY_INDENT = " " * 8
+_BODY_STARTS = 3
+
+
+def _ctx_form(*body: str) -> str:
+    """A ctx-form suite whose ``build_suite`` holds ``body`` and returns one claim."""
+    lines = [
+        "class Suite(TestComponent):",
+        "    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:",
+        *(_BODY_INDENT + line for line in body),
+    ]
+    if not body or not body[-1].startswith("return"):
+        lines.append(_BODY_INDENT + 'return self.test("a", self._a)')
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("method", sorted(SNAPSHOT_WRITES))
+@pytest.mark.parametrize("stands_in", _STANDS_IN)
+class TestSnapshotWriteIsDecidedByTheReceiver:
+    @pytest.mark.parametrize("receiver", _HOLDS_THE_SNAPSHOT)
+    def test_a_mutating_method_on_the_snapshot_is_a_finding(
+        self, method: str, stands_in: str, receiver: str
+    ) -> None:
+        before, name = _HOLDS_THE_SNAPSHOT[receiver]
+        first, *rest = _STANDS_IN[stands_in]
+        write = f"{name}.{method}"
+
+        violations = _check(_ctx_form(*before, first.format(write=write), *rest))
+
+        line = _BODY_STARTS + len(before)
+        column = len(_BODY_INDENT) + first.index("{write}") + 1
+        assert [(v.line, v.column, v.message) for v in violations] == [
+            (line, column, _WRITE.format(method=method))
+        ]
+
+    @pytest.mark.parametrize("receiver", _HOLDS_SOMETHING_ELSE)
+    def test_the_same_method_on_anything_else_is_quiet(
+        self, method: str, stands_in: str, receiver: str
+    ) -> None:
+        before, name = _HOLDS_SOMETHING_ELSE[receiver]
+        first, *rest = _STANDS_IN[stands_in]
+        write = f"{name}.{method}"
+
+        assert _check(_ctx_form(*before, first.format(write=write), *rest)) == []
+
+
+class TestSnapshotNamesAreFollowed:
+    def test_swapping_two_names_moves_the_snapshot(self) -> None:
+        source = _ctx_form(
+            'first, second = ctx, ["a"]',
+            "first, second = second, first",
+            "first.pop()",
+            "second.pop()",
+        )
+        assert _lines(source) == [6]
+
+    def test_every_target_of_a_chained_assignment_is_bound_from_the_one_value(self) -> None:
+        # The right-hand side is evaluated once, before any target is bound. The first
+        # target swaps the two names; the second must still see them as they were.
+        source = _ctx_form(
+            'first, second = ctx, ["a"]',
+            "second, first = third, fourth = first, second",
+            "third.pop()",
+            "fourth.pop()",
+        )
+        assert _lines(source) == [5]
+
+    def test_a_nested_unpack_pairs_each_name_with_its_value(self) -> None:
+        source = _ctx_form(
+            'snapshot, [inner, names] = ctx, (ctx, ["a"])',
+            "snapshot.clear()",
+            "inner.clear()",
+            "names.clear()",
+        )
+        assert _lines(source) == [4, 5]
+
+    def test_a_display_that_cannot_be_paired_binds_every_name_when_it_holds_the_snapshot(
+        self,
+    ) -> None:
+        # Which name receives the snapshot depends on how long ``names`` is at run
+        # time, so each of them may.
+        holds = _ctx_form(
+            'names = ["a"]',
+            "first, second = *names, ctx",
+            "first.pop()",
+            "second.pop()",
+        )
+        other = _ctx_form(
+            'names = ["a"]',
+            'first, second = *names, "b"',
+            "first.pop()",
+            "second.pop()",
+        )
+
+        assert _lines(holds) == [5, 6]
+        assert _lines(other) == []
+
+    def test_a_name_bound_by_a_walrus_is_followed_beside_the_walrus_finding(self) -> None:
+        source = _ctx_form(
+            "if (snapshot := ctx):",
+            '    snapshot.pop("incoming")',
+            '(held := snapshot).pop("bridge")',
+            "held.clear()",
+        )
+        violations = _check(source)
+
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
+            (3, "NamedExpr"),
+            (4, "pop"),
+            (5, "pop"),
+            (5, "NamedExpr"),
+            (6, "clear"),
+        ]
+
+    def test_a_receiver_that_may_be_either_operand_is_the_snapshot(self) -> None:
+        source = _ctx_form(
+            'names = ["a"]',
+            'if (ctx or names).pop("incoming") == "1.02":',
+            "    names.append(1)",
+            "(ctx if names else names).clear()",
+            "(names if ctx else names).clear()",
+        )
+        violations = _check(source)
+
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
+            (4, "pop"),
+            (6, "clear"),
+            (6, "IfExp"),
+            (7, "IfExp"),
+        ]
+
+    def test_a_comprehension_variable_named_for_the_snapshot_is_read_as_the_snapshot(
+        self,
+    ) -> None:
+        # Inside the comprehension ``ctx`` is a stack, not the snapshot. The rule does
+        # not model that scope and errs toward the finding; renaming the variable
+        # settles it.
+        source = _ctx_form(
+            'stacks = [["a"]]',
+            "return self.sequence([self.test(ctx.pop(), self._a) for ctx in stacks])",
+        )
+        assert _lines(source) == [4]
+
+    def test_a_name_bound_inside_a_reported_statement_is_not_followed(self) -> None:
+        source = _ctx_form(
+            'for name in ["a"]:',
+            "    snapshot = ctx",
+            'snapshot.pop("incoming")',
+        )
+        violations = _check(source)
+
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [(3, "For")]
+
+    def test_a_helper_or_a_container_that_carries_the_snapshot_is_out_of_reach(self) -> None:
+        # Pinned so the limit is a decision and not an accident: the rule follows
+        # names. Tier 1 refuses each of these writes when the suite composes.
+        source = _ctx_form(
+            "self._trim(ctx)",
+            "update(ctx)",
+            "copied = update(mapping=ctx)",
+            'MutableMapping.pop(ctx, "incoming")',
+            "box = [ctx]",
+            "box[0].clear()",
+        )
+        assert _lines(source) == []
+
+
+_ARGUMENTS = {"update": "{}", "setdefault": '"incoming"', "pop": '"incoming"'}
+_RUNNABLE = """
+from collections.abc import Mapping
+from typing import Any
+
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+
+
+class Suite(TestComponent):
+    async def configure(self, utils: TestUtils) -> dict[str, str]:
+        return {{"incoming": "1.02"}}
+
+    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+        {before}
+        {receiver}.{method}({arguments})
+        return self.test("flash-target", self._flash)
+
+    async def _flash(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+        if ctx["incoming"] == "1.02":
+            return PASS
+        raise TestFailure("wrong revision", "1.02", ctx["incoming"])
+"""
+
+
+def _runnable(method: str, *, before: str, receiver: str) -> str:
+    return _RUNNABLE.format(
+        before=before, receiver=receiver, method=method, arguments=_ARGUMENTS.get(method, "")
+    )
+
+
+def _suite(source: str) -> Any:
+    namespace: dict[str, Any] = {}
+    exec(source, namespace)
+    return namespace["Suite"](name="suite")
+
+
+@pytest.mark.parametrize("method", sorted(SNAPSHOT_WRITES))
+class TestSnapshotWriteMeetsTheRuntime:
+    """An alias and a copy, each held to what composition does with it."""
+
+    async def test_a_write_through_an_alias_is_a_finding_and_does_not_compose(
+        self, method: str
+    ) -> None:
+        source = _runnable(method, before="snapshot = ctx", receiver="snapshot")
+
+        assert [v.message for v in _check(source)] == [_WRITE.format(method=method)]
+        with pytest.raises(AttributeError, match=method):
+            await _suite(source).run()
+
+    async def test_a_write_to_a_copy_is_quiet_and_composes(self, method: str) -> None:
+        source = _runnable(method, before="copied = dict(ctx)", receiver="copied")
+
+        assert _check(source) == []
+        assert (await _suite(source).run()).state is State.PASS
 
 
 class TestPureBuildSuiteAtTheCommandLine:

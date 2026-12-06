@@ -377,9 +377,11 @@ firmware revision can require a bridge image before the target image. Both claim
 written here, and both call this class's `_flash`. The revision only chooses which of
 them run, and in what order. `hilt/pure-build-suite` allows the ctx form to name a
 local, call a helper, and branch on the snapshot. It still reports a loop, an
-assignment to `self`, a write to the snapshot, a filtered comprehension, a conditional
-expression, a lambda, an `await`, or a walrus. The declared form stays one `return`,
-and this body there is still a finding.
+assignment to `self`, a filtered comprehension, a conditional expression, a lambda, an
+`await`, or a walrus. It reports a write to the snapshot through the parameter or
+through any local name bound to it; `dict(ctx)` is a copy, and that one is the suite's
+to change. The declared form stays one `return`, and this body there is still a
+finding.
 
 ```python
 from collections.abc import Mapping

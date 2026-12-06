@@ -47,9 +47,11 @@ leave a fresh Unreleased section above it. Use the
 - `hilt/pure-build-suite` keeps `build_suite(self)` to one `return`.
   `build_suite(self, ctx)` may name a local, call a helper, and branch on the
   setup snapshot, so an incoming revision can place a bridge image before the
-  target. A loop, an assignment to `self`, a write to that snapshot, a filtered
-  comprehension, a conditional expression, a lambda, an `await`, and a walrus
-  stay flagged on both forms (#178).
+  target. A loop, an assignment to `self`, a filtered comprehension, a conditional
+  expression, a lambda, an `await`, and a walrus stay flagged on both forms. On
+  the ctx form a write to the snapshot is flagged through the parameter or any
+  local name bound to it, and a copy such as `dict(ctx)` is the suite's to
+  change (#178).
 
 ### Fixed
 

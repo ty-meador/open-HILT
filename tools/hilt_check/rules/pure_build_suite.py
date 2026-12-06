@@ -10,7 +10,8 @@ both deserve to see the same list.
 
 ``build_suite(self, ctx)`` composes the procedure from the setup snapshot. It may name
 locals, call a helper, and branch with ``if`` before it returns. The claims it calls
-are still this class's methods. The snapshot is read-only.
+are still this class's methods. The snapshot is read-only, and a suite that writes it
+does not compose: the run stops there, after setup has already touched the bench.
 
 Flagged on the declared form:
 
@@ -23,9 +24,12 @@ Flagged on the ctx form:
 
 - a loop, a ``raise``, an assignment to ``self`` or a subscript, an augmented
   assignment, an assignment after the ``return``, and a second top-level ``return``;
-- a call that writes the snapshot (``update``, ``setdefault``, ``pop``, ``popitem``,
-  ``clear`` on the snapshot parameter), including one nested in an assignment, an
-  argument, or an ``if`` test. The same method on a local list is not that call;
+- a snapshot write: ``update``, ``setdefault``, ``pop``, ``popitem``, or ``clear``
+  looked up on the snapshot, wherever the expression stands and whether or not it is
+  called there. What decides is the object, not the spelling. The snapshot is the
+  second parameter and every local name bound to it, so ``snapshot = ctx`` and then
+  ``snapshot.pop(...)`` is that write. ``dict(ctx)`` is a copy the suite owns, and
+  ``dict(ctx).pop(...)`` is not;
 - inside an assigned or returned expression: the same conditionals, filters, lambdas,
   ``await``, ``yield``, and walrus assignments. The ``if`` test may compare the
   snapshot. It may not hide one of those.
@@ -39,8 +43,21 @@ That maps a known population onto leaves; it does not choose among them. A compr
 with an ``if`` clause chooses, and is flagged. On the declared form the rule polices
 control flow, not vocabulary.
 
+The snapshot is followed through names and no further. A helper that receives it
+(``self._trim(ctx)``, ``update(ctx)``), a container that carries it (``[ctx][0]``), and
+a name bound inside a statement the rule already reports (a loop, a ``with``) are out
+of reach. Nothing is guessed from what a helper is called: ``update(ctx)`` may copy and
+``refresh(ctx)`` may write. Where the source cannot settle it the rule errs toward the
+finding: after an ``if`` a name holds the snapshot when either branch left it there, a
+comprehension variable that reuses such a name is read as the snapshot, and a walrus
+only ever adds a name.
+
 Tier-2 counterpart: ``__init_subclass__`` requires ``build_suite`` to exist with the
-right shape; tier 1 refuses anything but a ``TestComponent`` from it.
+right shape; tier 1 refuses anything but a ``TestComponent`` from it. Tier 1 for the
+snapshot: it is a read-only ``Mapping``. ``ctx[k] = v`` raises ``ContextImmutable``
+naming the node and the key, and it has none of the mutating methods, so the lookup
+raises ``AttributeError`` when the suite composes. That refusal is what stands behind
+a write this rule cannot see.
 """
 
 from __future__ import annotations
@@ -58,7 +75,9 @@ _CTX_STATEMENT = (
     "a ctx-form build_suite may name a local, call a helper, or branch on ctx, "
     "and it declares the composition in its returns"
 )
-_SNAPSHOT_WRITES = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
+# The methods a mapping changes itself through. A plain name: the tests build their
+# table from this set, so a method added here is proven against every receiver.
+SNAPSHOT_WRITES = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
 
 _LOGIC_EXPRESSIONS: tuple[type[ast.AST], ...] = (
     ast.IfExp,
@@ -103,12 +122,13 @@ class PureBuildSuiteRule(Rule):
 
     def _check_body(self, module: SuiteModule, function: _Function) -> Iterable[Violation]:
         if takes_composition_ctx(function):
-            yield from self._check_ctx_statements(
+            findings, _ = self._check_ctx_statements(
                 module,
                 function.body,
+                frozenset({_snapshot_name(function)}),
                 leading_docstring=True,
-                snapshot=_snapshot_name(function),
             )
+            yield from findings
             return
         statements = list(function.body)
         if statements and _is_docstring(statements[0]):
@@ -129,65 +149,93 @@ class PureBuildSuiteRule(Rule):
             )
         for statement in returns[:1]:
             if statement.value is not None:
-                yield from self._check_expression(module, statement.value)
+                # The declared form has no snapshot, so no name can hold one.
+                yield from _logic_in(
+                    module,
+                    self.code,
+                    statement.value,
+                    allow_comparison=False,
+                    snapshot_names=frozenset(),
+                )
 
     def _check_ctx_statements(
         self,
         module: SuiteModule,
         statements: list[ast.stmt],
+        snapshot_names: frozenset[str],
         *,
         leading_docstring: bool,
-        snapshot: str,
-    ) -> Iterable[Violation]:
+    ) -> tuple[list[Violation], frozenset[str]]:
+        """Findings in one block of a ctx-form body, and the snapshot's names after it.
+
+        ``snapshot_names`` is every name that may hold the snapshot where the block
+        starts. The set is carried from statement to statement because one spelling,
+        ``saved.pop()``, is a snapshot write or a harmless call depending on what
+        ``saved`` was last bound to.
+        """
         body = list(statements)
         if leading_docstring and body and _is_docstring(body[0]):
             body = body[1:]
-        returns = [statement for statement in body if isinstance(statement, ast.Return)]
-        first_return = body.index(returns[0]) if returns else len(body)
-        for index, statement in enumerate(body):
+        findings: list[Violation] = []
+        returned = False
+        for statement in body:
             if isinstance(statement, ast.Return):
-                continue
-            if index >= first_return:
-                yield self._statement(module, statement)
-                continue
-            allowed, inner = self._ctx_statement(module, statement, snapshot)
-            if allowed:
-                yield from inner
+                if returned:
+                    findings.append(
+                        module.violation(
+                            statement, self.code, "logic in build_suite: more than one return"
+                        )
+                    )
+                elif statement.value is not None:
+                    inner, snapshot_names = self._check_ctx_expression(
+                        module, statement.value, snapshot_names
+                    )
+                    findings.extend(inner)
+                returned = True
+            elif returned:
+                findings.append(self._statement(module, statement))
             else:
-                yield self._statement(module, statement)
-        for statement in returns[1:]:
-            yield module.violation(
-                statement, self.code, "logic in build_suite: more than one return"
-            )
-        for statement in returns[:1]:
-            if statement.value is not None:
-                yield from self._check_expression(module, statement.value, snapshot=snapshot)
+                inner, snapshot_names = self._ctx_statement(module, statement, snapshot_names)
+                findings.extend(inner)
+        return findings, snapshot_names
 
     def _ctx_statement(
-        self, module: SuiteModule, statement: ast.stmt, snapshot: str
-    ) -> tuple[bool, list[Violation]]:
-        """Whether ``statement`` may stand in a ctx-form body, and findings inside it.
+        self, module: SuiteModule, statement: ast.stmt, snapshot_names: frozenset[str]
+    ) -> tuple[list[Violation], frozenset[str]]:
+        """Findings in one statement of a ctx-form body, and the snapshot's names after it.
 
         A local name, a helper call, and an ``if`` may stand. Anything else is the
-        finding itself, reported by the caller.
+        finding itself. The rule does not look inside a statement it reports, so a
+        name bound in there is not followed: the body is already red.
         """
         if isinstance(statement, ast.If):
-            return True, [
-                *self._check_ctx_condition(module, statement.test, snapshot=snapshot),
-                *self._check_ctx_statements(
-                    module, statement.body, leading_docstring=False, snapshot=snapshot
-                ),
-                *self._check_ctx_statements(
-                    module, statement.orelse, leading_docstring=False, snapshot=snapshot
-                ),
-            ]
-        named = _local_assignment_value(statement)
-        if named is not None:
-            return True, list(self._check_expression(module, named, snapshot=snapshot))
+            test, snapshot_names = self._check_ctx_expression(
+                module, statement.test, snapshot_names, condition=True
+            )
+            body, after_body = self._check_ctx_statements(
+                module, statement.body, snapshot_names, leading_docstring=False
+            )
+            orelse, after_orelse = self._check_ctx_statements(
+                module, statement.orelse, snapshot_names, leading_docstring=False
+            )
+            # Either branch may have run, so a name either one left holding the
+            # snapshot may hold it. A missed write stops a run after setup; a finding
+            # on a name one branch rebound costs a rename. A branch that returned is
+            # joined like any other, although its names reach nothing below: that
+            # only ever adds a finding, on a name reused for two different objects.
+            return [*test, *body, *orelse], after_body | after_orelse
+        assignment = _local_assignment(statement)
+        if assignment is not None:
+            targets, value = assignment
+            findings, held = self._check_ctx_expression(module, value, snapshot_names)
+            after = held
+            for target in targets:
+                after = _bind(target, value, held, after)
+            return findings, after
         call = _expression_call(statement)
-        if call is not None and not _writes_snapshot(call, snapshot):
-            return True, list(self._check_expression(module, call, snapshot=snapshot))
-        return False, []
+        if call is not None:
+            return self._check_ctx_expression(module, call, snapshot_names)
+        return [self._statement(module, statement)], snapshot_names
 
     def _statement(self, module: SuiteModule, statement: ast.stmt) -> Violation:
         return module.violation(
@@ -196,19 +244,27 @@ class PureBuildSuiteRule(Rule):
             f"logic in build_suite: {type(statement).__name__} statement; {_CTX_STATEMENT}",
         )
 
-    def _check_expression(
-        self, module: SuiteModule, expression: ast.expr, *, snapshot: str | None = None
-    ) -> Iterable[Violation]:
-        yield from _logic_in(
-            module, self.code, expression, allow_comparison=False, snapshot=snapshot
-        )
+    def _check_ctx_expression(
+        self,
+        module: SuiteModule,
+        expression: ast.expr,
+        snapshot_names: frozenset[str],
+        *,
+        condition: bool = False,
+    ) -> tuple[list[Violation], frozenset[str]]:
+        """Findings in one expression, and the snapshot's names once it has run.
 
-    def _check_ctx_condition(
-        self, module: SuiteModule, expression: ast.expr, *, snapshot: str
-    ) -> Iterable[Violation]:
-        yield from _logic_in(
-            module, self.code, expression, allow_comparison=True, snapshot=snapshot
+        ``condition`` marks an ``if`` test, the one place a comparison may stand.
+        """
+        snapshot_names = _after_walruses(expression, snapshot_names)
+        findings = _logic_in(
+            module,
+            self.code,
+            expression,
+            allow_comparison=condition,
+            snapshot_names=snapshot_names,
         )
+        return list(findings), snapshot_names
 
 
 def _logic_in(
@@ -217,14 +273,21 @@ def _logic_in(
     expression: ast.expr,
     *,
     allow_comparison: bool,
-    snapshot: str | None,
+    snapshot_names: frozenset[str],
 ) -> Iterable[Violation]:
     for node in ast.walk(expression):
-        if isinstance(node, ast.Call) and snapshot is not None and _writes_snapshot(node, snapshot):
+        # The attribute, not the call: ``drop = ctx.pop`` and ``map(ctx.pop, keys)``
+        # reach the same method without calling it where they stand, and the snapshot
+        # refuses the lookup itself.
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in SNAPSHOT_WRITES
+            and _may_be_snapshot(node.value, snapshot_names)
+        ):
             yield module.violation(
                 node,
                 code,
-                f"logic in build_suite: call to {_called_name(node)} writes the snapshot; "
+                f"logic in build_suite: {node.attr} writes the snapshot; "
                 "build_suite reads ctx and does not write it",
             )
             continue
@@ -249,8 +312,83 @@ def _logic_in(
             )
 
 
-def _local_assignment_value(statement: ast.stmt) -> ast.expr | None:
-    """The expression a plain local assignment names, or ``None``.
+def _may_be_snapshot(node: ast.expr, snapshot_names: frozenset[str]) -> bool:
+    """Whether ``node`` can evaluate to the snapshot object itself.
+
+    Only an expression that hands back one of its operands unchanged can: a name, a
+    walrus, either arm of a conditional expression, any operand of ``and`` / ``or``.
+    Everything else yields another object. ``dict(ctx)``, ``list(ctx)``, and
+    ``{**ctx}`` build a copy the suite owns, and ``ctx["names"]`` reads an entry, which
+    the snapshot hands out detached. Changing one of those changes nothing the
+    framework holds, so it is not a snapshot write.
+    """
+    if isinstance(node, ast.Name):
+        return node.id in snapshot_names
+    if isinstance(node, ast.NamedExpr):
+        return _may_be_snapshot(node.value, snapshot_names)
+    if isinstance(node, ast.IfExp):
+        return _may_be_snapshot(node.body, snapshot_names) or _may_be_snapshot(
+            node.orelse, snapshot_names
+        )
+    if isinstance(node, ast.BoolOp):
+        return any(_may_be_snapshot(operand, snapshot_names) for operand in node.values)
+    return False
+
+
+def _bind(
+    target: ast.expr, value: ast.expr | None, held: frozenset[str], after: frozenset[str]
+) -> frozenset[str]:
+    """``after`` once ``target`` is bound to ``value``; ``None`` is a value not shown.
+
+    ``held`` is the snapshot's names while the right-hand side was evaluated, kept
+    apart from ``after`` so that ``a, b = b, a`` moves the snapshot instead of
+    copying it. Binding is a strong update: a name bound to anything else stops
+    holding the snapshot, which is why ``ctx = dict(ctx)`` frees ``ctx`` to be changed.
+
+    Unpacking pairs each target with its value where the source shows both sides as
+    displays of one length. Unpacked from anything else, the targets receive that
+    object's elements, never the object: ``first, second = ctx`` binds two keys. A
+    display the targets cannot be paired with, because it holds a starred element or
+    is of another length, binds every target to the snapshot if any element may be
+    it. Which target received it is not knowable here.
+    """
+    if isinstance(target, ast.Name):
+        if value is not None and _may_be_snapshot(value, held):
+            return after | {target.id}
+        return after - {target.id}
+    targets = cast(ast.Tuple | ast.List, target).elts
+    values: list[ast.expr | None] = [None] * len(targets)
+    if isinstance(value, ast.Tuple | ast.List):
+        starred = any(isinstance(element, ast.Starred) for element in value.elts)
+        if len(value.elts) == len(targets) and not starred:
+            values = list(value.elts)
+        else:
+            snapshot = next(
+                (element for element in value.elts if _may_be_snapshot(element, held)), None
+            )
+            values = [snapshot] * len(targets)
+    for element, element_value in zip(targets, values, strict=True):
+        after = _bind(element, element_value, held, after)
+    return after
+
+
+def _after_walruses(expression: ast.expr, snapshot_names: frozenset[str]) -> frozenset[str]:
+    """``snapshot_names`` plus every name a walrus in ``expression`` binds to the snapshot.
+
+    A walrus is a finding wherever it stands. The name is followed anyway, so a write
+    through it is reported in the same pass and not after the walrus is fixed. Names
+    are only added, and for the whole statement, because evaluation order inside one
+    expression is not modelled. Reading one name too many as the snapshot costs a
+    second finding on a line that already has one.
+    """
+    for node in ast.walk(expression):
+        if isinstance(node, ast.NamedExpr) and _may_be_snapshot(node.value, snapshot_names):
+            snapshot_names |= {node.target.id}
+    return snapshot_names
+
+
+def _local_assignment(statement: ast.stmt) -> tuple[list[ast.expr], ast.expr] | None:
+    """The targets and the value of a plain local assignment, or ``None``.
 
     ``x = ...``, ``x: T = ...``, and ``a, b = ...`` name locals. An assignment to an
     attribute or a subscript changes something that already exists, and a bare
@@ -259,13 +397,13 @@ def _local_assignment_value(statement: ast.stmt) -> ast.expr | None:
     if isinstance(statement, ast.Assign) and all(
         _is_local_target(target) for target in statement.targets
     ):
-        return statement.value
+        return statement.targets, statement.value
     if (
         isinstance(statement, ast.AnnAssign)
         and isinstance(statement.target, ast.Name)
         and statement.value is not None
     ):
-        return statement.value
+        return [statement.target], statement.value
     return None
 
 
@@ -284,37 +422,6 @@ def _expression_call(statement: ast.stmt) -> ast.Call | None:
 def _snapshot_name(function: _Function) -> str:
     """The second positional parameter: the snapshot ``build_suite`` reads."""
     return (function.args.posonlyargs + function.args.args)[1].arg
-
-
-def _writes_snapshot(call: ast.Call, snapshot: str) -> bool:
-    """True when ``call`` writes the setup snapshot, not some other mapping.
-
-    ``ctx.pop(...)`` and ``update(ctx)`` write it. ``names.pop()`` pops a local
-    list the suite just built, and that call may stand.
-    """
-    func = call.func
-    if isinstance(func, ast.Attribute) and func.attr in _SNAPSHOT_WRITES:
-        return _mentions(func.value, snapshot)
-    if isinstance(func, ast.Name) and func.id in _SNAPSHOT_WRITES:
-        return any(_mentions(node, snapshot) for node in _call_arguments(call))
-    return False
-
-
-def _call_arguments(call: ast.Call) -> Iterable[ast.expr]:
-    yield from call.args
-    yield from (keyword.value for keyword in call.keywords)
-
-
-def _called_name(call: ast.Call) -> str:
-    """The method or function name of a call ``_writes_snapshot`` already accepted."""
-    func = call.func
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return cast(ast.Name, func).id
-
-
-def _mentions(node: ast.AST, name: str) -> bool:
-    return any(isinstance(child, ast.Name) and child.id == name for child in ast.walk(node))
 
 
 def _is_docstring(statement: ast.stmt) -> bool:
