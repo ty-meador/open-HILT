@@ -24,7 +24,8 @@ Flagged on the ctx form:
 - a loop, a ``raise``, an assignment to ``self`` or a subscript, an augmented
   assignment, an assignment after the ``return``, and a second top-level ``return``;
 - a call that writes the snapshot (``update``, ``setdefault``, ``pop``, ``popitem``,
-  ``clear``);
+  ``clear`` on the snapshot parameter), including one nested in an assignment, an
+  argument, or an ``if`` test. The same method on a local list is not that call;
 - inside an assigned or returned expression: the same conditionals, filters, lambdas,
   ``await``, ``yield``, and walrus assignments. The ``if`` test may compare the
   snapshot. It may not hide one of those.
@@ -46,6 +47,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Iterable
+from typing import cast
 
 from hilt_check.calling_convention import takes_composition_ctx
 from hilt_check.model import Rule, SuiteModule, Violation
@@ -101,7 +103,12 @@ class PureBuildSuiteRule(Rule):
 
     def _check_body(self, module: SuiteModule, function: _Function) -> Iterable[Violation]:
         if takes_composition_ctx(function):
-            yield from self._check_ctx_statements(module, function.body, leading_docstring=True)
+            yield from self._check_ctx_statements(
+                module,
+                function.body,
+                leading_docstring=True,
+                snapshot=_snapshot_name(function),
+            )
             return
         statements = list(function.body)
         if statements and _is_docstring(statements[0]):
@@ -130,6 +137,7 @@ class PureBuildSuiteRule(Rule):
         statements: list[ast.stmt],
         *,
         leading_docstring: bool,
+        snapshot: str,
     ) -> Iterable[Violation]:
         body = list(statements)
         if leading_docstring and body and _is_docstring(body[0]):
@@ -142,7 +150,7 @@ class PureBuildSuiteRule(Rule):
             if index >= first_return:
                 yield self._statement(module, statement)
                 continue
-            allowed, inner = self._ctx_statement(module, statement)
+            allowed, inner = self._ctx_statement(module, statement, snapshot)
             if allowed:
                 yield from inner
             else:
@@ -153,10 +161,10 @@ class PureBuildSuiteRule(Rule):
             )
         for statement in returns[:1]:
             if statement.value is not None:
-                yield from self._check_expression(module, statement.value)
+                yield from self._check_expression(module, statement.value, snapshot=snapshot)
 
     def _ctx_statement(
-        self, module: SuiteModule, statement: ast.stmt
+        self, module: SuiteModule, statement: ast.stmt, snapshot: str
     ) -> tuple[bool, list[Violation]]:
         """Whether ``statement`` may stand in a ctx-form body, and findings inside it.
 
@@ -165,16 +173,20 @@ class PureBuildSuiteRule(Rule):
         """
         if isinstance(statement, ast.If):
             return True, [
-                *self._check_ctx_condition(module, statement.test),
-                *self._check_ctx_statements(module, statement.body, leading_docstring=False),
-                *self._check_ctx_statements(module, statement.orelse, leading_docstring=False),
+                *self._check_ctx_condition(module, statement.test, snapshot=snapshot),
+                *self._check_ctx_statements(
+                    module, statement.body, leading_docstring=False, snapshot=snapshot
+                ),
+                *self._check_ctx_statements(
+                    module, statement.orelse, leading_docstring=False, snapshot=snapshot
+                ),
             ]
         named = _local_assignment_value(statement)
         if named is not None:
-            return True, list(self._check_expression(module, named))
+            return True, list(self._check_expression(module, named, snapshot=snapshot))
         call = _expression_call(statement)
-        if call is not None and not _writes_snapshot(call):
-            return True, list(self._check_expression(module, call))
+        if call is not None and not _writes_snapshot(call, snapshot):
+            return True, list(self._check_expression(module, call, snapshot=snapshot))
         return False, []
 
     def _statement(self, module: SuiteModule, statement: ast.stmt) -> Violation:
@@ -184,13 +196,19 @@ class PureBuildSuiteRule(Rule):
             f"logic in build_suite: {type(statement).__name__} statement; {_CTX_STATEMENT}",
         )
 
-    def _check_expression(self, module: SuiteModule, expression: ast.expr) -> Iterable[Violation]:
-        yield from _logic_in(module, self.code, expression, allow_comparison=False)
+    def _check_expression(
+        self, module: SuiteModule, expression: ast.expr, *, snapshot: str | None = None
+    ) -> Iterable[Violation]:
+        yield from _logic_in(
+            module, self.code, expression, allow_comparison=False, snapshot=snapshot
+        )
 
     def _check_ctx_condition(
-        self, module: SuiteModule, expression: ast.expr
+        self, module: SuiteModule, expression: ast.expr, *, snapshot: str
     ) -> Iterable[Violation]:
-        yield from _logic_in(module, self.code, expression, allow_comparison=True)
+        yield from _logic_in(
+            module, self.code, expression, allow_comparison=True, snapshot=snapshot
+        )
 
 
 def _logic_in(
@@ -199,8 +217,17 @@ def _logic_in(
     expression: ast.expr,
     *,
     allow_comparison: bool,
+    snapshot: str | None,
 ) -> Iterable[Violation]:
     for node in ast.walk(expression):
+        if isinstance(node, ast.Call) and snapshot is not None and _writes_snapshot(node, snapshot):
+            yield module.violation(
+                node,
+                code,
+                f"logic in build_suite: call to {_called_name(node)} writes the snapshot; "
+                "build_suite reads ctx and does not write it",
+            )
+            continue
         if isinstance(node, _COMPREHENSIONS) and any(
             generator.ifs for generator in node.generators
         ):
@@ -254,14 +281,40 @@ def _expression_call(statement: ast.stmt) -> ast.Call | None:
     return None
 
 
-def _writes_snapshot(call: ast.Call) -> bool:
-    """True when ``call`` is one of the mapping writes the snapshot forbids."""
+def _snapshot_name(function: _Function) -> str:
+    """The second positional parameter: the snapshot ``build_suite`` reads."""
+    return (function.args.posonlyargs + function.args.args)[1].arg
+
+
+def _writes_snapshot(call: ast.Call, snapshot: str) -> bool:
+    """True when ``call`` writes the setup snapshot, not some other mapping.
+
+    ``ctx.pop(...)`` and ``update(ctx)`` write it. ``names.pop()`` pops a local
+    list the suite just built, and that call may stand.
+    """
+    func = call.func
+    if isinstance(func, ast.Attribute) and func.attr in _SNAPSHOT_WRITES:
+        return _mentions(func.value, snapshot)
+    if isinstance(func, ast.Name) and func.id in _SNAPSHOT_WRITES:
+        return any(_mentions(node, snapshot) for node in _call_arguments(call))
+    return False
+
+
+def _call_arguments(call: ast.Call) -> Iterable[ast.expr]:
+    yield from call.args
+    yield from (keyword.value for keyword in call.keywords)
+
+
+def _called_name(call: ast.Call) -> str:
+    """The method or function name of a call ``_writes_snapshot`` already accepted."""
     func = call.func
     if isinstance(func, ast.Attribute):
-        return func.attr in _SNAPSHOT_WRITES
-    if isinstance(func, ast.Name):
-        return func.id in _SNAPSHOT_WRITES
-    return False
+        return func.attr
+    return cast(ast.Name, func).id
+
+
+def _mentions(node: ast.AST, name: str) -> bool:
+    return any(isinstance(child, ast.Name) and child.id == name for child in ast.walk(node))
 
 
 def _is_docstring(statement: ast.stmt) -> bool:

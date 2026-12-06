@@ -154,6 +154,14 @@ class TestPureBuildSuiteFires:
 
 
 class TestPureBuildSuiteStaysQuiet:
+    def test_a_bare_return_has_nothing_to_walk(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    return
+        """
+        assert _lines(source) == []
+
     def test_nested_factories_fstrings_and_child_constructors(self) -> None:
         source = """
             class Suite(TestComponent):
@@ -350,6 +358,33 @@ class TestCtxFormPureBuildSuite:
         assert [violation.line for violation in violations] == [5, 6]
         assert "Assign statement" in violations[0].message
         assert "more than one return" in violations[1].message
+
+    def test_a_snapshot_write_nested_in_an_expression_is_flagged(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, state: Mapping[str, str]) -> TestComponent:
+                    saved = state.pop("incoming")
+                    names = ["flash-target"]
+                    names.insert(0, state.pop("bridge"))
+                    if state.setdefault("incoming", "1.02") == "1.02":
+                        names.append(saved)
+                    copied = update(mapping=state)
+                    return self.test("a", self._a, note=state.update({"incoming": copied}))
+        """
+        kinds = [violation.message.split(":")[1].split()[0] for violation in _check(source)]
+
+        assert kinds == ["call", "call", "call", "call", "call"]
+        assert all("writes the snapshot" in violation.message for violation in _check(source))
+
+    def test_popping_a_local_list_is_not_a_snapshot_write(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    names = ["flash-target"]
+                    names.pop()
+                    return self.sequence([self.test(name, self._flash, name) for name in names])
+        """
+        assert _lines(source) == []
 
     def test_a_bare_annotation_is_not_a_name(self) -> None:
         source = """
