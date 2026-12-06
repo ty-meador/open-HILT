@@ -16,7 +16,6 @@ from xml.etree.ElementTree import fromstring
 
 import pytest
 
-from hilt import ContractViolation
 from hilt.cli import (
     EXIT_ABORTED,
     EXIT_FAIL,
@@ -27,6 +26,7 @@ from hilt.cli import (
     UsageError,
     main,
 )
+from hilt.errors import FrameworkContractViolation
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -156,6 +156,46 @@ class Malformed(TestComponent):
         return self.sequence("stage", [])
 '''
 
+_RAISING_DECLARATION = '''
+from hilt import TestComponent
+
+
+def table() -> TestComponent:
+    raise ValueError("composition table is malformed")
+
+
+class Raising(TestComponent):
+    """A declaration whose helper raises something the framework never named."""
+
+    def build_suite(self) -> TestComponent:
+        return table()
+'''
+
+_UNFINISHED_BRANCH = '''
+from collections.abc import Mapping
+from pathlib import Path
+
+from hilt import PASS, TestComponent, TestUtils, Verdict
+
+
+class Unfinished(TestComponent):
+    """A suite that composes from ctx, with no ``return`` on the branch this unit takes."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, object]:
+        Path(__file__).with_name("configured").touch()
+        return {"revision": "b"}
+
+    def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:  # type: ignore[return]
+        if ctx["revision"] == "a":
+            return self.test("claim", self.claim)
+
+    async def claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+        return PASS
+
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+        Path(__file__).with_name("cleaned").touch()
+'''
+
 _IMPORTS_A_SUITE = """
 from examples.hello_world import HelloWorld
 
@@ -220,23 +260,80 @@ class TestExitStatus:
         assert "hilt run: Failing: Fail" in capsys.readouterr().err
 
 
-class TestRefusalAtRunEntry:
-    """A malformed declaration stops ``hilt run`` before the lifecycle starts (issue #171)."""
+class TestRefusedComposition:
+    """What the station is told depends on whether the bench was used (issues #171, #184).
 
-    def test_a_malformed_declared_suite_is_refused_before_configure_and_leaves_no_evidence(
+    A traceback and exit 1 said "this unit Failed" for a unit no step had touched. A
+    declaration refused before the run is a usage error. One refused after setup is a
+    verdict, because by then there is a unit to account for.
+    """
+
+    def test_a_malformed_declared_suite_is_one_error_line_and_exit_three(
         self, tmp_path: Path
     ) -> None:
         suite = _write(tmp_path, "malformed.py", _MALFORMED_DECLARATION)
         root = tmp_path / "evidence"
 
-        # The command does not translate the refusal: it leaves as the exception the
-        # composition raised, the way a ContractViolation out of ``run()`` always has.
-        # No verdict line is printed, because no run took place.
-        with pytest.raises(ContractViolation, match="a sequence must contain at least one child"):
-            _run("run", str(suite), "--artifact-root", str(root))
+        status, out, err = _run("run", str(suite), "--artifact-root", str(root))
 
+        assert status == EXIT_USAGE
+        assert out == ""
+        # One line: which suite, which of its lines, what was wrong, and that nothing ran.
+        assert err.count("\n") == 1
+        assert err.startswith("hilt run: error: Malformed: ")
+        assert f"{suite}:15" in err
+        assert "a sequence must contain at least one child" in err
+        assert "nothing ran and no evidence was written" in err
+        assert "Traceback" not in err
         assert not (tmp_path / "configured").exists()
         assert not root.exists()
+
+    def test_a_plain_exception_from_a_declaration_names_the_exception_and_the_line(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "raising.py", _RAISING_DECLARATION)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        # The line is the one in build_suite, not the helper's line that raised: the
+        # declaration is what the author opens first.
+        assert f"{suite}:13" in err
+        assert "ValueError: composition table is malformed" in err
+
+    def test_a_framework_fault_while_composing_keeps_its_traceback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        suite = _write(tmp_path, "passing.py", _PASSING)
+
+        def broken(_suite: object) -> object:
+            raise FrameworkContractViolation("Passing", detail="the walk lost a node")
+
+        monkeypatch.setattr("hilt.cli.declared_tree", broken)
+
+        # The author cannot fix this one and the maintainers need the traceback, so it
+        # is not folded into a usage line that tells the author to fix build_suite.
+        with pytest.raises(FrameworkContractViolation, match="the walk lost a node"):
+            _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+    def test_a_composition_refused_after_setup_is_a_fail_with_the_record_written(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "unfinished.py", _UNFINISHED_BRANCH)
+        root = tmp_path / "evidence"
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(root))
+
+        assert status == EXIT_FAIL
+        assert "hilt run: Unfinished: Fail (ContractViolation:" in err
+        assert "build_suite() returned NoneType, not a component" in err
+        assert (tmp_path / "configured").exists()
+        assert (tmp_path / "cleaned").exists()
+        (record,) = root.rglob("result.json")
+        failure = json.loads(record.read_text(encoding="utf-8"))["failure"]
+        assert failure["bug"] is True
+        assert failure["node"] == "Unfinished"
 
 
 class TestUsageErrors:

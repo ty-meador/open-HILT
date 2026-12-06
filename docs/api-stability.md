@@ -60,7 +60,10 @@ raises at that first call and the run stops there; declare it as
 `build_suite(self, ctx)` and read the value from `ctx`. That form is checked when it
 composes, after its own `configure()` and before any of its tests run, together with
 the declared components it composes (`docs/idioms.md`, When a Malformed Composition Is
-Refused).
+Refused). A refusal there is a verdict and not an exception, because the bench is in
+use: the suite settles Fail with `bug: true` and `result.json` is written. `hilt run`
+reports a declaration refused before the run as a usage error, exit `3` with one error
+line, where 1.x printed a traceback and exited `1`.
 
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse

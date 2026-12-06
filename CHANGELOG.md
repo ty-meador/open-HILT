@@ -45,6 +45,22 @@ leave a fresh Unreleased section above it. Use the
   before any of its tests run, as before. A declared component it composes is now
   checked at that moment too; before, it was refused only after its own `configure()`
   and after the siblings ahead of it had run (#171).
+- `hilt run` exits `3` with one error line when the suite's declared composition is
+  refused. The line names the suite, the line of `build_suite` to fix, and what was
+  wrong with it. Before, the command printed a traceback and exited `1`, the status
+  for Fail, for a unit no step had touched. To make the check, the command composes
+  the declared tree once before it calls `run()` (#184).
+- A composition refused after setup has used the bench is a verdict. When a
+  `build_suite(self, ctx)` raises, or a declared component it composes is malformed,
+  the suite settles **Fail** exactly as it does when its `configure()` raises: a
+  `ContractViolation` with `bug: true`, or the author's `TestFailure` as raised.
+  `cleanup()` runs and `result.json` is written (#184).
+- A `build_suite` that returns anything but a component is a `ContractViolation`
+  naming the node. Before, a branch with no `return` raised an `AttributeError` about
+  a framework attribute. A method write on the ctx `build_suite(self, ctx)` receives
+  (`pop`, `popitem`, `clear`, `update`, `del`, `|=`, or `setdefault` of a key
+  `configure()` did not provide) raises `ContextImmutable`, as the same call does on
+  the ctx a claim receives (#183).
 - In 2.0.0, leaves, cleanup, surveys, and audits receive `(ctx, utils)`.
   Setup still takes only `utils`. Read instance data through the context argument
   and call `utils.register_secret(value)` to mask a credential before setup returns

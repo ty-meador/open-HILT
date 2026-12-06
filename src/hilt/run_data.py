@@ -4,7 +4,7 @@ import json
 import math
 from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
-from typing import cast
+from typing import NoReturn, cast
 
 from hilt.errors import ContextImmutable, ContextInsufficient, ContractViolation
 from hilt.redaction import REDACTED, Redactions
@@ -120,6 +120,39 @@ class CompositionContext(Mapping[str, object]):
 
     def __setitem__(self, key: str, value: object) -> None:
         raise ContextImmutable(self._node, key=key)
+
+    # A ``Mapping`` has none of the methods below, so each one used to raise an
+    # ``AttributeError`` about this class, where the same call on the ctx a claim
+    # receives raises ``ContextImmutable``. One read-only ctx refuses a write one way,
+    # whichever view of it the author holds (issue #183).
+
+    def __delitem__(self, key: str) -> NoReturn:
+        raise ContextImmutable(self._node, key=key)
+
+    def pop(self, key: str, *default: object) -> NoReturn:
+        """Refused: the snapshot loses no keys."""
+        raise ContextImmutable(self._node, key=key)
+
+    def popitem(self) -> NoReturn:
+        """Refused: the snapshot loses no keys."""
+        raise ContextImmutable(self._node, key="popitem()")
+
+    def clear(self) -> NoReturn:
+        """Refused: the snapshot loses no keys."""
+        raise ContextImmutable(self._node, key="clear()")
+
+    def update(self, *args: object, **kwargs: object) -> NoReturn:
+        """Refused: the snapshot gains no keys."""
+        raise ContextImmutable(self._node, key="update(...)")
+
+    def setdefault(self, key: str, default: object = None) -> object:
+        """Read a key ``configure()`` provided; inserting one it did not is refused."""
+        if key not in self._values:
+            raise ContextImmutable(self._node, key=key)
+        return self[key]
+
+    def __ior__(self, other: object) -> NoReturn:
+        raise ContextImmutable(self._node, key="|=")
 
     def __contains__(self, key: object) -> bool:
         if not isinstance(key, str):

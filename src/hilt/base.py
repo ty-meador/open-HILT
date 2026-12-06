@@ -898,6 +898,29 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         )
         raise ContractViolation(self.name, detail)
 
+    @final
+    def _composed(self, *snapshot: CompositionContext) -> TestComponent[Any]:
+        """Call ``build_suite`` and refuse a return that is not a component.
+
+        Every composition goes through here, the walk at entry and the lifecycle
+        alike. A branch that falls off the end of ``build_suite`` returns ``None``, and
+        the first use of that value used to raise an ``AttributeError`` about a
+        framework attribute the author has never seen. The check names the node and
+        the fix instead (issue #183). A suite that branches on ctx is where a missing
+        ``return`` is likeliest, and it shows only on the unit that takes that branch.
+        """
+        # The annotation is the author's promise, and this is the check of it, so the
+        # value is taken as untyped before it is tested.
+        composed = cast(object, self.build_suite(*snapshot))
+        if not isinstance(composed, TestComponent):
+            raise ContractViolation(
+                self.name,
+                f"build_suite() returned {type(composed).__name__}, not a component; "
+                "return self.test(...), self.sequence(...), or self.parallel(...) "
+                "on every path through it",
+            )
+        return cast("TestComponent[Any]", composed)
+
     async def cleanup(self, ctx: CtxT, utils: TestUtils[CtxT]) -> None:
         """Restore state after the suite settles, regardless of its outcome."""
 
@@ -930,7 +953,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         suite that composes from ctx cannot be composed beforehand: its composition is
         checked when its lifecycle reaches it, after its own ``configure`` and before
         any of its tests run, and the declared components it composes are checked
-        with it.
+        with it. The bench is in use by then, so that refusal does not raise from this
+        call. The suite settles Fail as a failed setup does, and the run returns its
+        result (issue #184).
 
         ``subtree`` confines execution to one declared node: child positions from the
         root, so ``(0, 1)`` is the second child of the root's suite. Every node on the
@@ -1379,9 +1404,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             return configured
                         runtime.log_exec_routing()
                         await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
-                        if type(self)._runtime_composition:
+
+                        async def compose() -> TestComponent[Any]:
+                            if not type(self)._runtime_composition:
+                                return self._composed()
                             snapshot = cast(CompositionContext, configured.value)
-                            suite = self.build_suite(snapshot)
+                            composed = self._composed(snapshot)
                             # Taken once, when composition returns: a later read of the
                             # snapshot must not change the record, and the line must
                             # print the object the node carries, not a second rendering.
@@ -1395,9 +1423,21 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             # Walked here, a malformed one is refused before any of
                             # this suite's tests run, and not after its own configure
                             # and the siblings ahead of it have used the bench (#171).
-                            suite._pending_summary_tree()
-                        else:
-                            suite = self.build_suite()
+                            composed._pending_summary_tree()
+                            return composed
+
+                        # Composition is the last act of setup, and by now the bench
+                        # is in use. Left to raise, a refusal ended the run with no
+                        # verdict and no result.json, and the technician was handed a
+                        # traceback for a unit the station had already touched. Run
+                        # through the boundary under configure's policy, it settles
+                        # this node as a failed setup does: Fail, flagged a developer
+                        # bug unless the author raised TestFailure, with cleanup run
+                        # and the record written (Ty's ruling on #184).
+                        composition = await boundary.run(Slot.CONFIGURE, compose())
+                        if composition.state is not None:
+                            return composition
+                        suite = cast("TestComponent[Any]", composition.value)
                         if subtree is not None and subtree.positions:
                             missing = self._missing_selection(suite, subtree)
                             if missing is not None:
@@ -2066,7 +2106,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             child_trees = ()
         else:
             try:
-                child_trees = (self.build_suite()._pending_summary_tree(on_declaration_error),)
+                child_trees = (self._composed()._pending_summary_tree(on_declaration_error),)
             except Exception as error:
                 if on_declaration_error is None:
                     raise
