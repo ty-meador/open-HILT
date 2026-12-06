@@ -56,6 +56,16 @@ leave a fresh Unreleased section above it. Use the
   that parameter is its first; a `@classmethod` keeps `cls`. An author argument such
   as `judge=` is not a callback. `hilt/retired-names` reports every
   `utils.ctx`, read or written, so a suite ported halfway does not pass as clean (#174).
+- `hilt/pure-build-suite` keeps `build_suite(self)` to one `return`.
+  `build_suite(self, ctx)` may name a local, call a helper, and branch on the
+  setup snapshot, so an incoming revision can place a bridge image before the
+  target. A loop, an assignment to `self`, a filtered comprehension, a conditional
+  expression, a lambda, an `await`, and a walrus stay flagged on both forms. On
+  the ctx form a write to the snapshot is flagged through the parameter or a
+  local name assigned from it, and a copy such as `dict(ctx)` is the suite's to
+  change. Every path through the ctx form must return a composition: a branch
+  that can run off the end, a bare `return`, and `return None` are flagged
+  (#178).
 
 ### Fixed
 

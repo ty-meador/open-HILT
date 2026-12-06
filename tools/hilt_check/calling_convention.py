@@ -88,6 +88,28 @@ def context_parameter(method: FunctionDef) -> str | None:
     return positional[ctx_slot].arg
 
 
+def takes_composition_ctx(method: FunctionDef) -> bool:
+    """Whether ``build_suite`` is the ctx form the runtime will call.
+
+    ``TestComponent.__init_subclass__`` treats two required positional parameters as
+    ``build_suite(self, ctx)``, whatever the second one is named. A default, a
+    keyword-only parameter, ``*args``, or ``**kwargs`` is not that form, and the
+    runtime rejects it. This is not ``context_parameter``. That query describes a
+    callback, which has a services parameter after ctx and a ``staticmethod`` offset.
+    ``build_suite`` is not a callback, so a ``staticmethod`` is counted the same way
+    the runtime counts it: two parameters, not ``_framework_offset``.
+    """
+    arguments = method.args
+    if (
+        arguments.vararg is not None
+        or arguments.kwarg is not None
+        or bool(arguments.kwonlyargs)
+        or bool(arguments.defaults)
+    ):
+        return False
+    return len(_positional(method)) == 2
+
+
 def services_parameters(module: SuiteModule, klass: ast.ClassDef) -> dict[FunctionDef, set[str]]:
     """For each method of ``klass``, the parameters that hold the services object.
 
