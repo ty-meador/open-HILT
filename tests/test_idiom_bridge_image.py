@@ -64,13 +64,21 @@ class _Board(RemoteInterface):
     It reports a revision and the image it holds. ``takes_flash=False`` is the board
     the claim exists for: it answers the flash with exit 0 and keeps the image it had,
     so only a read-back can tell. ``revision=None`` is a board whose bootloader does
-    not answer.
+    not answer. ``read_back`` replaces the answer to ``fwctl installed``, for a read
+    that fails or says nothing while the board's real image stays what it was.
     """
 
-    def __init__(self, *, revision: str | None, takes_flash: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        revision: str | None,
+        takes_flash: bool = True,
+        read_back: ExecResult | None = None,
+    ) -> None:
         super().__init__()
         self._revision = revision
         self._takes_flash = takes_flash
+        self._read_back = read_back
         # Mutable on purpose: the installed image is the state a flash changes, and
         # the attempts are what a test asserts on.
         self._installed = "factory"
@@ -93,6 +101,8 @@ class _Board(RemoteInterface):
                 return ExecResult(stdout="", stderr="no bootloader\n", exit_code=1)
             return ExecResult(stdout=f"{self._revision}\n", stderr="", exit_code=0)
         if command == "fwctl installed":
+            if self._read_back is not None:
+                return self._read_back
             return ExecResult(stdout=f"{self._installed}\n", stderr="", exit_code=0)
         # Anything else must be a flash. A command the board does not know would mean
         # the example and this double have drifted apart, and that is a red test.
@@ -185,10 +195,42 @@ class TestBridgeImageIdiom:
         assert [node.state for node in later] == [None] * len(later)
         assert board.flashed == (image,)
 
-    async def test_a_revision_that_cannot_be_read_fails_setup_and_composes_nothing(
-        self, install_mock_connector: ConnectorInstaller
+    @pytest.mark.parametrize(
+        "read_back",
+        [
+            # The read failed and still printed the image the claim hopes for.
+            pytest.param(ExecResult("target\n", "read failed\n", 1), id="failed read"),
+            pytest.param(ExecResult("\n", "", 0), id="empty answer"),
+        ],
+    )
+    async def test_an_installed_image_that_cannot_be_read_fails_the_claim(
+        self, install_mock_connector: ConnectorInstaller, read_back: ExecResult
     ) -> None:
-        board = _Board(revision=None)
+        board = _Board(revision="1.10", takes_flash=False, read_back=read_back)
+
+        result = await _run(board, install_mock_connector)
+
+        assert result.state is State.FAIL
+        (refused,) = _claims(result)
+        assert (refused.name, refused.state) == ("flash-target", State.FAIL)
+        failure = refused.failure
+        assert isinstance(failure, TestFailure)
+        assert failure.fail_message == "installed image unreadable"
+        # Nothing was read, so nothing is recorded as read: no evidence names an image.
+        assert refused.evidence is None
+
+    @pytest.mark.parametrize(
+        "revision",
+        [
+            pytest.param(None, id="read fails"),
+            # Exit 0 and whitespace: the bootloader answered and identified nothing.
+            pytest.param("  ", id="empty answer"),
+        ],
+    )
+    async def test_a_revision_that_cannot_be_read_fails_setup_and_composes_nothing(
+        self, install_mock_connector: ConnectorInstaller, revision: str | None
+    ) -> None:
+        board = _Board(revision=revision)
 
         result = await _run(board, install_mock_connector)
 

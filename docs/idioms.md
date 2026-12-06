@@ -392,17 +392,24 @@ from typing import Any
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
 
+async def _ask(utils: TestUtils, command: str, what: str) -> str:
+    # The unit has answered only when the command succeeded and said something.
+    # Stdout from a failed read, or an empty line, is not a reading: acting on it
+    # would pick a procedure, or pass a claim, for a board nobody identified.
+    result = await utils.exec(command)
+    answer = result.stdout.strip()
+    if result.exit_code != 0 or not answer:
+        received = f"exit {result.exit_code}, stdout {answer!r}"
+        raise TestFailure(f"{what} unreadable", "exit 0 and a value", received)
+    return answer
+
+
 class BridgeFirmware(TestComponent):
     """Flash a bridge image first when the incoming revision cannot take the target."""
 
     async def configure(self, utils: TestUtils) -> dict[str, str]:
-        # The revision belongs to the unit on the bench, so the unit is asked. One
-        # that cannot be read Fails here: a guess would pick a procedure for a board
-        # nobody identified.
-        revision = await utils.exec("fwctl revision")
-        if revision.exit_code != 0:
-            raise TestFailure("incoming revision unreadable", "exit 0", str(revision.exit_code))
-        return {"incoming": revision.stdout.strip()}
+        # The revision belongs to the unit on the bench, so the unit is asked.
+        return {"incoming": await _ask(utils, "fwctl revision", "incoming revision")}
 
     def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
         images = ["target"]
@@ -415,7 +422,7 @@ class BridgeFirmware(TestComponent):
         # Exit 0 from the flash says the tool ran. The claim is that the unit now
         # holds this image, so the verdict is read back from the unit.
         await utils.exec(f"fwctl flash {image}")
-        installed = (await utils.exec("fwctl installed")).stdout.strip()
+        installed = await _ask(utils, "fwctl installed", "installed image")
         reading = {"installed": installed}
         if installed == image:
             return PASS(reading)
@@ -428,7 +435,11 @@ returned. A claim reads a live handle. `build_suite` does not: reading one is a
 `ContractViolation`. `"1.02"` runs `flash-bridge` then `flash-target`. Any later
 revision runs `flash-target` alone. Each flash is judged by the image the unit reports
 afterwards, and that reading travels with the verdict. A unit that accepts the command
-and keeps its old image Fails the claim, and the flash after it does not run. A parent
+and keeps its old image Fails the claim, and the flash after it does not run. Both
+readings go through `_ask`, because one rule holds for each: a read that exits non-zero,
+or answers with nothing, is not the unit's answer, whatever it printed. An unreadable
+revision Fails setup and nothing is flashed. An unreadable image Fails the claim that
+flashed it. A parent
 that only places this component keeps `build_suite(self)`, and a preview of that parent
 shows the component and not the flashes.
 
