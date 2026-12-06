@@ -81,6 +81,21 @@ class UsageError(Exception):
     """The invocation cannot reach a run. The message names what to change."""
 
 
+def _one_line(text: str) -> str:
+    """Fold ``text`` onto one line, so one usage error is one line on ``stderr``.
+
+    A station script takes each ``error:`` line as one diagnostic. Much of a usage
+    error is text the command did not write: an exception an author raised, a
+    constructor's complaint, the saved-run reader's words. A line break inside any of
+    them would hand that script half a diagnostic and then a line it cannot place.
+
+    The fold is made where the line is written and not where a message is composed,
+    so no message has to be kept to one line by whoever raises it.
+    """
+    lines = (line.strip() for line in text.splitlines())
+    return " ".join(line for line in lines if line)
+
+
 _FRAMEWORK_SOURCE = Path(__file__).resolve().parent
 
 
@@ -380,7 +395,7 @@ class HiltCommand:
                 return self._inspect(args)
             return self._run_suite(args)
         except UsageError as exc:
-            self._stderr.write(f"{prefix}: error: {exc}\n")
+            self._stderr.write(f"{prefix}: error: {_one_line(str(exc))}\n")
             return EXIT_USAGE
 
     def _inspect(self, args: argparse.Namespace) -> int:

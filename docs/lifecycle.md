@@ -293,14 +293,19 @@ For the fan example, whose suite is a sequence:
 In a `self.parallel`, one test failing does not stop the others.
 
 A mistake in `build_suite` itself, such as a sequence with no tests in it, is not in the
-table because it is not a result. The error is raised out of `build_suite`, most often
-as a `ContractViolation`, and the run ends with it instead of a verdict:
+table because what it becomes depends on whether the bench had been used when HILT
+found it:
 
-- From `build_suite(self)` it is raised before the run starts, when HILT first reads the
-  suite. No `configure` has run anywhere, so there is nothing to tear down.
-- From `build_suite(self, ctx)`, and from any component such a suite contains, it is
-  raised when that suite is built: after its own `configure` and before any of its
-  tests. `cleanup` still runs.
+- **Before the run starts.** HILT reads every `build_suite(self)` it can reach from the
+  root before the first `configure`. A mistake found there is not a result. Nothing
+  ran, so there is nothing to tear down and no `result.json`. `run()` raises the
+  error, most often a `ContractViolation`, and `hilt run` prints one error line and
+  exits `3`.
+- **After setup.** A `build_suite(self, ctx)`, and any component such a suite places,
+  cannot be read that early: it is built after its own `configure` and before any of
+  its tests. A mistake found once a `configure` has run is a result, because by then
+  there is a unit to account for. The suite is `Fail`, flagged as a bug in the suite,
+  `cleanup` runs, `result.json` is written, and `hilt run` exits `1`.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other

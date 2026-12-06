@@ -171,6 +171,17 @@ class Raising(TestComponent):
         return table()
 '''
 
+_TWO_LINE_REFUSAL = '''
+from hilt import TestComponent
+
+
+class TwoLines(TestComponent):
+    """A declaration whose own error text carries a line break."""
+
+    def build_suite(self) -> TestComponent:
+        raise ValueError("missing settings\\nexpected a revision")
+'''
+
 _UNFINISHED_BRANCH = '''
 from collections.abc import Mapping
 from pathlib import Path
@@ -356,6 +367,17 @@ class TestRefusedComposition:
         # declaration is what the author opens first.
         assert f"{suite}:13" in err
         assert "ValueError: composition table is malformed" in err
+
+    def test_a_refusal_whose_text_spans_lines_is_still_one_error_line(self, tmp_path: Path) -> None:
+        suite = _write(tmp_path, "two_lines.py", _TWO_LINE_REFUSAL)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        # The author's text broke the line. A station script would have read the second
+        # half as a diagnostic of its own, so the break is folded and both halves stay.
+        assert err.count("\n") == 1
+        assert "ValueError: missing settings expected a revision. " in err
 
     def test_a_framework_fault_while_composing_keeps_its_traceback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -554,6 +576,23 @@ class TestUsageErrors:
 
         assert status == EXIT_USAGE
         assert "hilt run: error: Passing:" in err
+
+    def test_a_usage_error_is_one_line_whatever_text_it_carries(self, tmp_path: Path) -> None:
+        # The fold is made where the line is written, so it holds for text no refusal
+        # composed: here a constructor's own complaint, with a blank line and an indent.
+        source = _PASSING.replace(
+            "class Passing(TestComponent):",
+            "class Passing(TestComponent):\n"
+            "    def __init__(self, *, name: str) -> None:\n"
+            '        raise TypeError("rack table missing\\n\\n  give a rack")\n',
+        )
+        path = _write(tmp_path, "two_line_complaint.py", source)
+
+        status, _, err = _run("run", str(path))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        assert "(rack table missing give a rack)" in err
 
 
 class TestSelection:
