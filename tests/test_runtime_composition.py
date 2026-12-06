@@ -1,6 +1,7 @@
 """Runtime composition records the setup data that determined the procedure."""
 
 import json
+import re
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypedDict, cast
 
@@ -8,6 +9,7 @@ import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.base import declared_tree
+from hilt.errors import ContextImmutable, ContextInsufficient
 from hilt.lifecycle import State
 from hilt.run_data import JsonObject
 
@@ -25,6 +27,55 @@ HANDLE_READS: list[Callable[[Mapping[str, Any]], object]] = [
 class FirmwareState(TypedDict):
     incoming: str
     session: object
+
+
+type _Write = Callable[[dict[str, Any]], object]
+
+
+def _pop(ctx: dict[str, Any]) -> object:
+    return ctx.pop("volts")
+
+
+def _pop_with_a_default(ctx: dict[str, Any]) -> object:
+    return ctx.pop("volts", None)
+
+
+def _popitem(ctx: dict[str, Any]) -> object:
+    return ctx.popitem()
+
+
+def _clear(ctx: dict[str, Any]) -> None:
+    ctx.clear()
+
+
+def _update(ctx: dict[str, Any]) -> None:
+    ctx.update(volts=5.0)
+
+
+def _setdefault_of_a_new_key(ctx: dict[str, Any]) -> object:
+    return ctx.setdefault("amps", 1.0)
+
+
+def _del(ctx: dict[str, Any]) -> None:
+    del ctx["volts"]
+
+
+def _merge_in_place(ctx: dict[str, Any]) -> None:
+    ctx |= {"volts": 5.0}
+
+
+# Each write an author can make on a dict without a subscript assignment, and the key
+# or operation the refusal names for it.
+_METHOD_WRITES = [
+    pytest.param(_pop, "volts", id="pop"),
+    pytest.param(_pop_with_a_default, "volts", id="pop with a default"),
+    pytest.param(_popitem, "popitem()", id="popitem"),
+    pytest.param(_clear, "clear()", id="clear"),
+    pytest.param(_update, "update(...)", id="update"),
+    pytest.param(_setdefault_of_a_new_key, "amps", id="setdefault of a new key"),
+    pytest.param(_del, "volts", id="del"),
+    pytest.param(_merge_in_place, "|=", id="|="),
+]
 
 
 class TestRuntimeComposition:
@@ -109,8 +160,11 @@ class TestRuntimeComposition:
             async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
                 events.append("cleanup")
 
-        with pytest.raises(ContractViolation, match=r"station.*build_suite.*session"):
-            await Station(name="station").run()
+        result = await Station(name="station").run()
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContractViolation)
+        assert re.search(r"station.*build_suite.*session", str(result.failure))
         assert events == ["cleanup"]
 
     async def test_snapshot_is_local_detached_and_records_optional_absences(self) -> None:
@@ -162,8 +216,115 @@ class TestRuntimeComposition:
                 _ = ctx["volts"]
                 pytest.fail("the invalid context access reached the suite")
 
-        with pytest.raises(ContractViolation, match=r"station.*volts"):
+        result = await Station(name="station").run()
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContextImmutable if write else ContextInsufficient)
+        assert re.search(r"station.*volts", str(result.failure))
+
+    @pytest.mark.parametrize(("write", "named"), _METHOD_WRITES)
+    async def test_a_method_write_is_refused_the_way_the_claim_side_ctx_refuses_it(
+        self, write: _Write, named: str
+    ) -> None:
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                return {"volts": 3.3}
+
+            def build_suite(self, ctx: dict[str, Any]) -> TestComponent:
+                write(ctx)
+                pytest.fail("the write reached the snapshot")
+
+        result = await Station(name="station").run()
+
+        # Before, each of these was an AttributeError about CompositionContext, a
+        # class the author never named (issue #183).
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContextImmutable)
+        assert result.failure.node == "station"
+        assert repr(named) in str(result.failure)
+
+    async def test_setdefault_reads_a_key_configure_provided(self) -> None:
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                return {"volts": 3.3}
+
+            def build_suite(self, ctx: dict[str, Any]) -> TestComponent:
+                assert ctx.setdefault("volts", 5.0) == 3.3
+                return self.test("inspect", self._inspect)
+
+            async def _inspect(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return PASS
+
+        result = await Station(name="station").run()
+
+        assert result.state is State.PASS
+        # It decided nothing the record does not show: the read is recorded like any other.
+        assert result.summary_tree.ctx == {"volts": 3.3}
+
+    @pytest.mark.parametrize("returned", [None, "a table of contents", 3])
+    async def test_a_ctx_form_return_that_is_not_a_component_fails_the_node_by_name(
+        self, returned: object
+    ) -> None:
+        events: list[str] = []
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                return {"revision": "b"}
+
+            def build_suite(self, ctx: Mapping[str, Any]) -> TestComponent:
+                if ctx["revision"] == "a":
+                    return self.test("inspect", self._inspect)
+                # The branch this unit takes was never finished.
+                return cast(TestComponent, returned)
+
+            async def _inspect(self, ctx: Mapping[str, Any], utils: TestUtils) -> Verdict:
+                return PASS
+
+            async def cleanup(self, ctx: Mapping[str, Any], utils: TestUtils) -> None:
+                events.append("cleanup")
+
+        result = await Station(name="station").run()
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContractViolation)
+        assert result.failure.node == "station"
+        assert f"build_suite() returned {type(returned).__name__}, not a component" in str(
+            result.failure
+        )
+        assert "on every path" in str(result.failure)
+        assert events == ["cleanup"]
+
+    async def test_a_declared_return_that_is_not_a_component_is_refused_at_entry(self) -> None:
+        events: list[str] = []
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                events.append("configure")
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return cast(TestComponent, None)
+
+        with pytest.raises(ContractViolation, match=r"station.*build_suite\(\) returned NoneType"):
             await Station(name="station").run()
+        assert events == []
+
+    @pytest.mark.parametrize("name", ["_compose", "_composed"])
+    async def test_a_suite_method_named_like_the_return_check_does_not_replace_it(
+        self, name: str
+    ) -> None:
+        def takes_over(self: TestComponent, *snapshot: object) -> TestComponent:
+            pytest.fail("the suite's own method composed in place of the framework's check")
+
+        def build_suite(self: TestComponent) -> TestComponent:
+            return cast(TestComponent, None)
+
+        # The check is a module function, so no attribute of the suite can stand in
+        # for it. `_composed` is the name it had while it was a method.
+        station = type("Station", (TestComponent,), {"build_suite": build_suite, name: takes_over})
+
+        with pytest.raises(ContractViolation, match=r"build_suite\(\) returned NoneType"):
+            await station(name="station").run()
 
     def test_extra_optional_and_keyword_only_parameters_are_refused_at_definition(self) -> None:
         def optional(self: TestComponent, ctx: object = None) -> TestComponent:

@@ -63,10 +63,12 @@ is a return. A helper that never returns is read as running on to the next state
 
 Tier-2 counterpart: ``__init_subclass__`` requires ``build_suite`` to exist with the
 right shape; tier 1 refuses anything but a ``TestComponent`` from it. Tier 1 for the
-snapshot: it is a read-only ``Mapping``. ``ctx[k] = v`` raises ``ContextImmutable``
-naming the node and the key, and it has none of the mutating methods, so the lookup
-raises ``AttributeError`` when the suite composes. That refusal is what stands behind
-a write this rule cannot see.
+snapshot: it is read-only. ``ctx[k] = v``, ``update``, ``pop``, ``popitem``, ``clear``,
+and a ``setdefault`` that would insert a key raise ``ContextImmutable`` naming the node
+and what was written. The suite has configured by the time it composes, so the write
+settles it ``Fail``, flagged as a bug in the suite. ``setdefault`` on a key
+``configure()`` provided inserts nothing, and tier 1 answers it as a read. That refusal
+is what stands behind a write this rule cannot see.
 """
 
 from __future__ import annotations

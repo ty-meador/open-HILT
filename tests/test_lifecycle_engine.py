@@ -495,12 +495,13 @@ class TestCleanupGuarantee:
 
 
 class TestBuildSuiteClassification:
-    """Pinned decision from the !17 review: build_suite runs outside any child boundary.
+    """What a plain exception out of ``build_suite`` becomes depends on what has run.
 
-    A plain exception raised there escapes main raw. Classification of composition-time
-    errors is deferred to the tier-2 checks (#12, #13). Where it escapes from depends on
-    the form: a declared suite is composed at run entry (issue #171), and a suite that
-    composes from ctx only after its configure.
+    A declared suite is composed at run entry (issue #171). Nothing has run, so there
+    is no verdict to give and the exception leaves ``main`` as raised. A suite that
+    composes from ctx composes after its configure, with the bench in use. Ty's ruling
+    on #184 replaces the !17 decision for that case: the composition runs inside the
+    child boundary and the node settles Fail as a failed setup does.
     """
 
     async def test_plain_build_suite_error_escapes_raw_before_anything_is_configured(
@@ -525,7 +526,9 @@ class TestBuildSuiteClassification:
         # Nothing was configured, so there is nothing for cleanup to restore.
         assert calls == []
 
-    async def test_plain_ctx_form_build_suite_error_escapes_raw_but_still_cleans_up(self) -> None:
+    async def test_plain_ctx_form_build_suite_error_settles_fail_as_a_bug_and_cleans_up(
+        self,
+    ) -> None:
         calls: list[str] = []
 
         class Suite(TestComponent):
@@ -539,7 +542,22 @@ class TestBuildSuiteClassification:
             async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
-        with pytest.raises(ValueError, match="composition table is malformed"):
-            await Suite(name="rack").main(TestUtils())
+        result = await Suite(name="rack").main(TestUtils())
 
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContractViolation)
+        assert result.failure.is_bug
+        assert "ValueError escaped the node: composition table is malformed" in str(result.failure)
         assert calls == ["configure", "cleanup"]
+
+    async def test_a_test_failure_raised_while_composing_is_the_authors_verdict(self) -> None:
+        class Suite(TestComponent):
+            def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:
+                raise TestFailure("no procedure exists for this board revision")
+
+        result = await Suite(name="rack").main(TestUtils())
+
+        # Composition is held to configure's policy, and configure signals a verdict
+        # with TestFailure. The author said Fail, so it is not flagged a bug.
+        assert result.state is State.FAIL
+        assert type(result.failure) is TestFailure

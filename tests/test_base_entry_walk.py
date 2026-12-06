@@ -5,11 +5,14 @@ is touched. Left to the lifecycle, a node first composes after its own ``configu
 after every ``configure`` above it, so the refusal used to arrive with the bench already
 in use. These tests hold each way of starting a run to the promise for the declared
 form, and to the narrower one for a suite that composes from ctx, whose children do not
-exist until its ``configure`` has returned.
+exist until its ``configure`` has returned. That suite's refusal arrives with the bench in
+use, so it is held to a different promise: it settles as a verdict and the record is
+written (issue #184).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -172,6 +175,24 @@ async def _start(suite: TestComponent, entry: str, root: Path) -> RunResult:
     return await suite.main(TestUtils(env=env))
 
 
+def _assert_settled_as_a_bug(
+    result: RunResult, error: type[Exception], message: str, root: Path
+) -> None:
+    """The refusal is a verdict: Fail, flagged a developer bug, and on the record.
+
+    A check the factories raise by name is the failure as raised. One they never
+    wrapped is bannered by the boundary, which keeps the original as its cause.
+    """
+    assert result.state is State.FAIL
+    failure = result.failure
+    assert isinstance(failure, ContractViolation)
+    assert failure.is_bug
+    refused = failure if isinstance(failure, error) else failure.cause
+    assert isinstance(refused, error)
+    assert re.search(message, str(refused))
+    assert len(list(root.rglob("result.json"))) == 1
+
+
 def _rack(trace: list[str], last: TestComponent) -> _Node:
     """A rack whose shelf holds a board and then ``last``, three components down."""
     shelf = _declared(
@@ -309,7 +330,7 @@ class TestASuiteThatComposesFromCtx:
 
     @pytest.mark.parametrize("entry", _ENTRIES)
     @pytest.mark.parametrize(("compose", "error", "message"), _MALFORMED)
-    async def test_its_malformed_composition_is_refused_after_its_configure_and_before_its_tests(
+    async def test_its_malformed_composition_settles_fail_after_its_configure_and_before_its_tests(
         self,
         compose: _Compose,
         error: type[Exception],
@@ -327,11 +348,13 @@ class TestASuiteThatComposesFromCtx:
             "rack", trace, lambda node: node.sequence([node.claim("powered"), chooser])
         )
 
-        with pytest.raises(error, match=message):
-            await _start(rack, entry, tmp_path)
+        result = await _start(rack, entry, tmp_path)
 
-        # The bench was in use by the time the suite could compose, so what was
-        # configured is cleaned up. None of the chooser's own tests ran.
+        # The bench was in use by the time the suite could compose, so the refusal is
+        # a verdict and not an exception: the technician is owed a record for a unit
+        # the station touched. What was configured is cleaned up, and none of the
+        # chooser's own tests ran.
+        _assert_settled_as_a_bug(result, error, message, tmp_path)
         assert _slots(trace) == [
             "rack configure",
             "rack test",
@@ -392,7 +415,7 @@ class TestADeclaredComponentBelowASuiteThatComposesFromCtx:
 
     @pytest.mark.parametrize("entry", _ENTRIES)
     @pytest.mark.parametrize(("compose", "error", "message"), _MALFORMED)
-    async def test_its_malformed_composition_is_refused_before_any_test_of_the_suite_above_it(
+    async def test_its_malformed_composition_fails_the_suite_above_it_before_any_of_its_tests(
         self,
         compose: _Compose,
         error: type[Exception],
@@ -413,11 +436,12 @@ class TestADeclaredComponentBelowASuiteThatComposesFromCtx:
             ),
         )
 
-        with pytest.raises(error, match=message):
-            await _start(chooser, entry, tmp_path)
+        result = await _start(chooser, entry, tmp_path)
 
-        # Only the chooser was configured, so only the chooser is cleaned up. Its own
-        # claim and the board ahead of the fault never ran.
+        # The fault is found while the chooser composes, so it is the chooser that
+        # settles Fail. Only the chooser was configured, so only the chooser is
+        # cleaned up. Its own claim and the board ahead of the fault never ran.
+        _assert_settled_as_a_bug(result, error, message, tmp_path)
         assert trace == [
             "chooser configure",
             "chooser compose",
@@ -438,7 +462,9 @@ class TestADeclaredComponentBelowASuiteThatComposesFromCtx:
 
         # The selection names the chooser's own claim. Before, that claim ran and the
         # run raised afterwards, when the sibling left pending was read for the record.
-        with pytest.raises(ContractViolation, match="at least one child"):
-            await chooser.run(subtree=(0, 0))
+        result = await chooser.run(subtree=(0, 0))
 
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContractViolation)
+        assert "at least one child" in str(result.failure)
         assert _slots(trace) == ["chooser configure", "chooser cleanup"]

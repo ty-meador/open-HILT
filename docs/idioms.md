@@ -471,8 +471,22 @@ whether the walk at the start of the run can reach it.
   component it composes is checked at the same moment, because the check at the
   start of the run could not reach that one either.
 
-In both cases the error leaves `run()` as an exception. It is not a verdict, and no
-`result.json` is written.
+The two differ in what the person running the suite is handed, because they differ in
+whether the bench was used.
+
+- **Refused before the run starts.** Nothing ran, so there is no verdict and no
+  `result.json`. The error leaves `run()` as an exception. `hilt run` reports that
+  refusal, and no other fault, as one error line that names
+  the suite, the line of `build_suite` to fix, and what was wrong with it, then exits
+  `3`: a suite fault that never reached hardware.
+- **Refused when a ctx-form suite composes.** The bench was used, so the refusal is a
+  verdict. The suite settles **Fail** exactly as it does when its `configure()` raises:
+  a `ContractViolation` with `bug: true`, so nobody reads a broken suite as a broken
+  unit. `cleanup()` runs, `result.json` is written, and `hilt run` exits `1`.
+
+A `build_suite` that returns anything but a component is refused the same way, by
+name, and the refusal says where that `build_suite` is defined. The usual cause is a
+branch with no `return`, which shows only on the unit that takes that branch.
 
 ### `self.test()` or `configure()`?
 
