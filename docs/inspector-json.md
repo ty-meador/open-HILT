@@ -16,6 +16,11 @@ file is present for Pass, Fail, and Aborted outcomes. Its absolute path is publi
 the final entry in the root node's timeline, with artifact name `result` and artifact
 type `run-result`; consumers do not need to derive the run directory name.
 
+The result, artifact envelopes, and both timelines are UTF-8. When a bench returns
+text decoded with Python's `surrogateescape`, a byte such as `0x80` appears on disk
+as `\udc80`. Reading the JSON restores that lone surrogate. An authored literal
+backslash is escaped separately, so the two readings remain distinguishable.
+
 ## Version 2 result
 
 2.0.0 writes this record on every run, declared-form suites included. The version-1
@@ -214,6 +219,7 @@ Every `summary_tree` node contains exactly these version-2 fields:
 | `timeout` | object or null | Structured time-budget evidence for this exact node. |
 | `log_path` | string or null | POSIX path of this node's `timeline.jsonl`, relative to the run directory. Null when the node never ran or when its records rolled up into an ancestor. |
 | `ctx` | object | The keys `build_suite(self, ctx)` read, as written, with each value redacted. A redacted value is always the string `<REDACTED>`, whatever type it replaced. An empty object when the node used the declared form, read nothing, or never composed. Always present. Keys are the suite's, so the object stays open. |
+| `composition` | string or null | `"runtime"` on a suite that chooses its children during setup and has not composed them: it was previewed, never reached, or its setup stopped first. Its empty `children` then means not known, never no tests. Null on every other node. Always present. |
 | `children` | array | Ordered child nodes. Groups retain declaration order after settlement. |
 | `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})` or `TestFailure(..., evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none. |
 | `evidence_declared` | array of string or null | The keys the leaf's `@evidence` declaration promised on `PASS`, in declaration order. A declared key absent from `evidence` is a reading that was not taken; show it by name. Null when the node is not a leaf or declared nothing. |

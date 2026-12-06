@@ -265,6 +265,7 @@ class TestSchemasRefuseTheBreaksThePolicyNames:
         [
             (("format_version",), 1),
             (("summary_tree", "ctx"), None),
+            (("summary_tree", "composition"), "declared"),
             (("state",), "Skipped"),
             (("type",), "test-suite"),
             (("summary_tree", "log_path"), 7),

@@ -28,6 +28,7 @@ def _node(name: str, **changes: JsonValue) -> JsonObject:
         "evidence_declared": None,
         "measurements": [],
         "ctx": {},
+        "composition": None,
         **changes,
     }
 
@@ -302,6 +303,7 @@ class TestInspectorTree:
         path = tmp_path / "result.json"
         node = _node("rack")
         del node["ctx"]
+        del node["composition"]
         path.write_text(
             json.dumps(
                 {

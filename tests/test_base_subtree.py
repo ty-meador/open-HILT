@@ -8,14 +8,16 @@ lifecycle to that shape independently of any screen.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
+from hilt.base import SubtreePath
 from hilt.lifecycle import State
-from hilt.results import RunResult, SummaryTreeNode
+from hilt.results import NodeType, RunResult, SummaryTreeNode
 
 
 def _states(result: RunResult) -> dict[str, State | None]:
@@ -155,3 +157,102 @@ class TestSuiteTarget:
         assert recorded.suite_target == "/bench.py::Bench"
         assert recorded.to_json()["suite_target"] == "/bench.py::Bench"
         assert unrecorded.to_json()["suite_target"] is None
+
+
+class _Station(TestComponent):
+    """A suite whose one test exists only once setup has run."""
+
+    def __init__(self, trace: list[str]) -> None:
+        super().__init__(name="station")
+        self._trace = trace
+
+    def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:
+        self._trace.append("compose")
+        return self.parallel([self.test("write", self._write)])
+
+    async def _write(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+        self._trace.append("write")
+        return PASS
+
+
+def _warnings(suite: TestComponent) -> list[str]:
+    assert suite.log_path is not None
+    entries = [json.loads(line) for line in suite.log_path.read_text().splitlines()]
+    assert all(entry["level"].lower() != "error" for entry in entries)
+    return [entry["message"] for entry in entries if entry["level"].lower() == "warning"]
+
+
+class TestBelowRuntimeComposition:
+    """Positions under a suite that composes from ctx are answered after it composes (#177)."""
+
+    @pytest.mark.parametrize(
+        "subtree",
+        [
+            pytest.param((0, 0), id="positions alone"),
+            pytest.param(SubtreePath((0, 0), ("write", NodeType.TEST)), id="named"),
+        ],
+    )
+    async def test_a_node_the_suite_composes_runs(
+        self, subtree: tuple[int, ...] | SubtreePath
+    ) -> None:
+        trace: list[str] = []
+        station = _Station(trace)
+
+        result = await station.run(subtree=subtree)
+
+        assert result.state is State.PASS
+        assert trace == ["compose", "write"]
+        assert _warnings(station) == []
+
+    @pytest.mark.parametrize(
+        ("subtree", "sentence"),
+        [
+            pytest.param(
+                (0, 1),
+                "You selected entry 2 of station. On this unit, station has no entry 2, "
+                "so nothing was run. station now contains: write.",
+                id="no such position",
+            ),
+            pytest.param(
+                SubtreePath((0, 0), ("erase", NodeType.TEST)),
+                "You selected erase. On this unit, station has changed and no longer has "
+                "erase in the same place, so nothing was run. station now contains: write.",
+                id="another name in its place",
+            ),
+            pytest.param(
+                SubtreePath((0, 0), ("write", NodeType.SEQUENCE)),
+                "You selected write. On this unit, station has changed and no longer has "
+                "write in the same place, so nothing was run. station now contains: write.",
+                id="another kind under its name",
+            ),
+        ],
+    )
+    async def test_a_node_the_suite_does_not_compose_runs_nothing_and_is_not_a_failure(
+        self, subtree: tuple[int, ...] | SubtreePath, sentence: str
+    ) -> None:
+        trace: list[str] = []
+        station = _Station(trace)
+
+        result = await station.run(subtree=subtree)
+
+        assert trace == ["compose"]
+        # Not a Pass, because nothing was judged; no failure, because nothing failed.
+        assert result.state is State.ABORTED
+        assert result.failure is None
+        assert result.timeout is None
+        assert result.is_bug is False
+        assert _warnings(station) == [sentence]
+        # The composed tree is on the record, pending, for whoever chooses next.
+        (composed,) = result.summary_tree.children
+        assert [(child.name, child.state) for child in composed.children] == [("write", None)]
+
+    async def test_a_selection_at_the_suite_itself_runs_whatever_it_composes(self) -> None:
+        trace: list[str] = []
+        # The name belongs to some other run's node. At or above the composing suite
+        # nothing is held to it: what runs is the unit's to decide.
+        selected = SubtreePath((), ("some other bench", NodeType.SUITE))
+
+        result = await _Station(trace).run(subtree=selected)
+
+        assert result.state is State.PASS
+        assert trace == ["compose", "write"]

@@ -43,6 +43,12 @@ version. A version-1 `result.json` is an `unsupported-version` error that cites 
 version; it is not read as a tree. Timeline and artifact envelopes stay at
 `format_version` 1. See `docs/inspector-json.md`.
 
+Every `summary_tree` node also carries `composition`: `"runtime"` on a ctx-form suite
+that has not composed its children, as in a preview or after a setup that stopped
+first, and `null` on every other node. The field is always present, like `ctx`. The
+Inspector's Re-Run runs what the unit on the bench composes and draws a branch that
+differs from the production run; it does not refuse one. See `docs/inspector.md`.
+
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse
 the 1.x call with those same arguments. A 1.x callback that takes one framework

@@ -189,7 +189,7 @@
     },
     "summaryTreeNode": {
       "type": "object",
-      "required": ["name", "type", "state", "failure", "timeout", "log_path", "ctx", "children", "evidence", "evidence_declared", "measurements"],
+      "required": ["name", "type", "state", "failure", "timeout", "log_path", "ctx", "composition", "children", "evidence", "evidence_declared", "measurements"],
       "properties": {
         "name": { "type": "string", "description": "Stable node name." },
         "type": { "$ref": "#/$defs/nodeType" },
@@ -213,6 +213,10 @@
           "type": "object",
           "additionalProperties": true,
           "description": "The keys build_suite(self, ctx) read, with the redacted values the node's log line printed. A redacted key's value is the string \"<REDACTED>\". An empty object when the node used the declared form, read nothing, or never composed. Always present, so a reader does not ask which form wrote the node (issue #176)."
+        },
+        "composition": {
+          "enum": ["runtime", null],
+          "description": "\"runtime\" on a suite that chooses its children during setup and has not composed them: it was previewed, never reached, or its setup stopped first. Its empty children array then means not known, never no tests. Null on every other node. Always present, so a reader does not ask whether a missing field means composed (issue #177)."
         },
         "children": {
           "type": "array",

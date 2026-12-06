@@ -9,7 +9,6 @@ threads would let later records overtake earlier ones and break the chronology.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 import threading
@@ -17,6 +16,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO, final
+
+from hilt.artifacts import record_json
 
 _FORMAT_VERSION = 1
 _POINTER_FIELDS = (
@@ -95,7 +96,8 @@ class RunTimeline:
             ordinal = self._counter
         name = _UNSAFE_COMPONENT.sub("-", scope[-1]).strip(".-") or "node"
         name = name[:48]
-        digest = hashlib.sha256("\0".join(scope).encode()).hexdigest()[:12]
+        scope_bytes = "\0".join(scope).encode("utf-8", errors="surrogatepass")
+        digest = hashlib.sha256(scope_bytes).hexdigest()[:12]
         directory = self._root / f"{ordinal:04d}-{name}-{digest}"
         return TimelinePaths(
             directory=directory,
@@ -129,14 +131,16 @@ class RunTimeline:
 
         human_message = message.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
         human_line = f"{timestamp} [{level_name.upper()}]: {human_message}\n"
-        json_line = f"{json.dumps(record, allow_nan=False, ensure_ascii=False, sort_keys=True)}\n"
+        json_line = f"{record_json(record)}\n"
 
         with self._lock:
             opened = self._open.get(paths.json_lines)
             if opened is None:
                 paths.directory.mkdir(parents=True, exist_ok=True)
                 opened = _OpenTimeline(
-                    human=paths.human.open("a", encoding="utf-8", newline="\n"),
+                    human=paths.human.open(
+                        "a", encoding="utf-8", errors="backslashreplace", newline="\n"
+                    ),
                     json_lines=paths.json_lines.open("a", encoding="utf-8", newline="\n"),
                 )
                 self._open[paths.json_lines] = opened

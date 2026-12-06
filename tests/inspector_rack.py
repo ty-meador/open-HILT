@@ -199,6 +199,67 @@ async def record_parked_run(tmp_path: Path) -> SavedRun:
     return saved
 
 
+BENCH: dict[str, Any] = {"unit": "bridged", "events": []}
+"""The unit on the firmware bench, and what was done to it, for ``firmware_suite``.
+
+``"bridged"`` needs a bridge image before its target image, ``"direct"`` takes the
+target alone, and ``"staged"`` keeps the bridge's name and place and makes it a group.
+A test sets ``BENCH["unit"]`` between re-runs the way a technician swaps a board, and
+reads ``BENCH["events"]`` for what the suite did about it.
+"""
+
+
+class _Firmware(TestComponent):
+    """A suite that chooses its flashes from what setup reads off the unit on the bench."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, str]:
+        BENCH["events"].append("configure")
+        return {"unit": BENCH["unit"]}
+
+    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+        target = self.test("flash-target", self._flash, "target")
+        bridge = self.test("flash-bridge", self._flash, "bridge")
+        if ctx["unit"] == "staged":
+            bridge = self.parallel("flash-bridge", [self.test("write", self._flash, "bridge")])
+        return self.sequence([target] if ctx["unit"] == "direct" else [bridge, target])
+
+    async def _flash(self, ctx: Mapping[str, object], utils: TestUtils, image: str) -> Verdict:
+        BENCH["events"].append(f"flash {image}")
+        return PASS
+
+    async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+        BENCH["events"].append("cleanup")
+
+
+FIRMWARE_ROWS = ("firmware", "firmware", "flash-bridge", "flash-target")
+"""The bridged unit's saved rows: the component, its same-named root, and two flashes."""
+
+
+def firmware_suite() -> TestComponent:
+    """A fresh firmware suite; what it composes depends on ``BENCH["unit"]`` at setup."""
+    return _Firmware(name="firmware")
+
+
+async def record_firmware_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SavedRun:
+    """Record the bridged unit's production run and reopen it; the bench starts clean.
+
+    ``monkeypatch`` restores ``BENCH`` afterwards, so the unit one test leaves on the
+    bench is never the unit the next one finds there.
+    """
+    monkeypatch.setitem(BENCH, "unit", "bridged")
+    monkeypatch.setitem(BENCH, "events", [])
+    unit = firmware_suite()
+    await unit.run()
+    assert unit.log_path is not None
+    moved = tmp_path / "firmware"
+    unit.log_path.parent.parent.rename(moved)
+    saved = await SavedRunReader().read(moved / "result.json")
+    assert isinstance(saved, SavedRun), saved
+    assert BENCH["events"] == ["configure", "flash bridge", "flash target", "cleanup"]
+    BENCH["events"].clear()
+    return saved
+
+
 class _Drive(TestComponent):
     """One drive, authored the usual way: its root composition takes the drive's name.
 

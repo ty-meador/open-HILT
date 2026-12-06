@@ -428,3 +428,63 @@ class TestFoldedSelection:
 
         assert selection.view.merged == ()
         assert _messages(selection) == ["configure"]
+
+
+class TestDrawnIndices:
+    """A re-run's tree read through a drawn tree that does not have the same rows (#177)."""
+
+    @staticmethod
+    def _trees() -> tuple[InspectorTree, InspectorTree, dict[int, int]]:
+        # The drawn tree has two leaves under the left branch. The re-run never
+        # composed that branch, so every later row sits two earlier in its own tree.
+        left = _node("left", type="sequence", children=[_node("a"), _node("b")])
+        right = _node("right", type="sequence", log_path="right.jsonl", children=[_node("read")])
+        drawn = InspectorTree(
+            {"summary_tree": _node("rack", type="parallel", children=[left, right])}
+        )
+        bare = _node("left", type="sequence", state=None)
+        rerun = InspectorTree(
+            {
+                "summary_tree": _node(
+                    "rack", type="parallel", log_path="rack.jsonl", children=[bare, right]
+                )
+            }
+        )
+        return drawn, rerun, {0: 0, 1: 1, 4: 2, 5: 3}
+
+    async def test_a_row_is_found_by_its_drawn_index_and_keeps_that_index(
+        self, tmp_path: Path
+    ) -> None:
+        drawn, rerun, matches = self._trees()
+        (tmp_path / "right.jsonl").write_text(_stamped("read the right port", 1))
+        selection = InspectorSelection(rerun, tmp_path, layout=drawn, layout_indices=matches)
+
+        await selection.select(5)
+
+        # The record is the re-run's; the index and the owner's are the drawn tree's,
+        # because that is the tree the screen looks them up in.
+        assert selection.view.status == "ready"
+        assert selection.view.selected.index == 5
+        assert selection.view.selected.record is rerun.rows[3].record
+        assert selection.view.owner is not None
+        assert selection.view.owner.index == 4
+        assert _messages(selection) == ["read the right port"]
+
+    async def test_moving_follows_the_drawn_lines_and_an_unmatched_row_was_not_run(
+        self, tmp_path: Path
+    ) -> None:
+        drawn, rerun, matches = self._trees()
+        (tmp_path / "right.jsonl").write_text(_stamped("read the right port", 1))
+        selection = InspectorSelection(rerun, tmp_path, layout=drawn, layout_indices=matches)
+        await selection.select(1)
+        assert selection.view.status == "not-run"
+
+        await selection.move(1)
+
+        # One line down the drawn tree is ``a``, which this re-run has no row for. A
+        # step by the re-run's own index would have landed on ``right`` instead.
+        assert selection.view.selected is drawn.rows[2]
+        assert selection.view.status == "not-run"
+        await selection.move(3)
+        assert selection.view.selected.index == 5
+        assert selection.view.status == "ready"

@@ -11,14 +11,17 @@ from typing import cast
 import pytest
 from tests.inspector_rack import (
     BAY_TREE,
+    BENCH,
     DEVICE_COUNT,
     MIXED_ROWS,
     PARK,
     bay_suite,
     device_row,
+    firmware_suite,
     mixed_suite,
     parked_suite,
     record_bay_run,
+    record_firmware_run,
     record_mixed_run,
     record_parked_run,
     record_seventy_dut_run,
@@ -32,6 +35,12 @@ from textual.widgets._footer import FooterKey
 
 from hilt import PASS, TestComponent, TestUtils, Verdict
 from hilt.inspector_app import (
+    _CHANGED,  # pyright: ignore[reportPrivateUsage]
+    _LEVEL_STYLES,  # pyright: ignore[reportPrivateUsage]
+    _NOT_RERUN,  # pyright: ignore[reportPrivateUsage]
+    _PARTLY_RERUN,  # pyright: ignore[reportPrivateUsage]
+    _RUNNING_STYLE,  # pyright: ignore[reportPrivateUsage]
+    _STATE_STYLES,  # pyright: ignore[reportPrivateUsage]
     LOG_FLOOR_LINES,
     LOG_HEADER_LINES,
     ArtifactScreen,
@@ -81,13 +90,19 @@ def _row_name(line: str) -> str:
     return line[2:].lstrip(" │├└─").split("  ")[0]
 
 
+def _cursor(app: InspectorApp) -> TreeRow:
+    """The highlighted row of the tab on screen: each tab keeps a cursor over its own tree."""
+    return app.selection.view.selected if app.tab == "inspect" else app.session.tree.selected
+
+
 def _selected(app: InspectorApp) -> str:
-    return app.selection.view.selected.ancestor_names[-1]
+    return _cursor(app).ancestor_names[-1]
 
 
 def _path(app: InspectorApp) -> str:
     """The highlighted row's drawn path, which tells two rows of one name apart."""
-    return "/".join(app.saved_tree.line(app.selection.view.selected.index).path)
+    tree = app.saved_tree if app.tab == "inspect" else app.session.tree
+    return "/".join(tree.line(_cursor(app).index).path)
 
 
 def _pinned_rule(app: InspectorApp) -> int | None:
@@ -528,6 +543,84 @@ class TestRerunTab:
 BAY_ROOT_NOTE = "  (with its root's log, in time order)"
 
 
+class TestChangedBranch:
+    """Issue #177: what the Re-Run tab draws when the unit composes another procedure."""
+
+    async def test_a_test_the_unit_no_longer_has_runs_nothing_and_the_tab_shows_what_it_has(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        saved = await record_firmware_run(tmp_path, monkeypatch)
+        before = saved_bytes(saved.run_root)
+        session = RerunSession(saved, firmware_suite, scratch_parent=tmp_path)
+        app = InspectorApp(saved, session)
+        # The arrow marks the suite as the owner of the highlighted flash's log.
+        production = ("  firmware  Pass  ←", "> ├─ flash-bridge  Pass", "  └─ flash-target  Pass")
+        sentence = (
+            "You selected flash-bridge. On this unit, firmware has changed and no longer has "
+            "flash-bridge in the same place, so nothing was run. "
+            "firmware now contains: flash-target."
+        )
+
+        async with app.run_test(size=(160, 24)) as pilot:
+            await pilot.press("down", "tab")
+            await pilot.pause()
+            # Until a re-run says otherwise, the bench draws the production run's rows.
+            assert app.tree_lines == (
+                "  firmware  not re-run",
+                "> ├─ flash-bridge  not re-run",
+                "  └─ flash-target  not re-run",
+            )
+
+            monkeypatch.setitem(BENCH, "unit", "direct")
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert BENCH["events"] == ["configure", "cleanup"]
+            # The new branch, labelled in words, with the cursor on it ready for Enter.
+            # The suite above ran its setup over no test and is not drawn as a verdict.
+            assert app.tree_lines == (
+                "  firmware  partly re-run",
+                "> └─ flash-target  not re-run  differs from production run",
+            )
+            assert app.log_lines[0] == f"log: {sentence}"
+            # The same sentence is a line of the suite's own log, and not an error.
+            await pilot.press("up")
+            await pilot.pause()
+            said = [line for line in app.log_lines if sentence in line]
+            assert len(said) == 1
+            assert " warning " in said[0]
+
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+            assert BENCH["events"] == [
+                "configure",
+                "cleanup",
+                "configure",
+                "flash target",
+                "cleanup",
+            ]
+            assert app.tree_lines[1] == "> └─ flash-target  Pass  differs from production run"
+
+            # The archive is untouched, and the cursor comes back to a row it has.
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.tree_lines == production
+
+        assert saved_bytes(saved.run_root) == before
+
+    def test_the_changed_colour_belongs_to_no_state(self) -> None:
+        taken = {style for _, style in _STATE_STYLES.values()} | set(_LEVEL_STYLES.values())
+        taken |= {_RUNNING_STYLE, _NOT_RERUN[1], _PARTLY_RERUN[1], "cyan", "yellow"}
+        assert all(_CHANGED[1] not in style for style in taken)
+        row = RowDisplay("flash-target", "", "Pass", "green", (), False, False, changed=True)
+        text = _row_text(row)
+        assert text.plain == "  flash-target  Pass  differs from production run"
+        # The name and the label take the colour; the state keeps its own.
+        assert {str(span.style) for span in text.spans} == {_CHANGED[1], "green"}
+
+
 class TestFoldedTree:
     """A component and its same-named root are two saved nodes and one row on the screen."""
 
@@ -897,12 +990,12 @@ class TestSiblingJump:
             await pilot.press("tab", "alt+down")
             await pilot.pause()
             assert app.tab == "rerun"
-            assert app.selection.view.selected.index == device(3)
+            assert _cursor(app).index == device(3)
 
             for _ in range(DEVICE_COUNT):
                 await pilot.press("alt+down")
             await pilot.pause()
-            assert app.selection.view.selected.index == device(DEVICE_COUNT - 1)
+            assert _cursor(app).index == device(DEVICE_COUNT - 1)
 
     async def test_on_a_folded_tree_claims_keep_to_their_component_and_components_step(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1368,6 +1461,10 @@ class TestLogHeader:
         assert (owner.plain, page.plain) == ("log: unavailable: gone  ctx {}", "")
         owner, page = _log_header(SelectionView(row, None, "idle"), None, tree)
         assert (owner.plain, page.plain) == ("log: idle: no chronology  ctx {}", "")
+
+        row.record["composition"] = "runtime"
+        owner, _ = _log_header(SelectionView(row, None, "not-run"), None, tree)
+        assert "tests not listed: this suite chooses them during setup" in owner.plain
 
 
 class TestArtifactScreen:

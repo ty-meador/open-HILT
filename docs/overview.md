@@ -74,6 +74,8 @@ Every run of a `TestComponent` resolves to one of three peer states — no silen
    - **Harness-level:** an external integration hook (`before_each`/`after_each` on the run params) threw, halting the run before a verdict could be reached.
    - **Node-local:** the test method returned anything other than the `PASS` sentinel — a `None` fall-through or an explicit wrong value (the string `"PASS"` included). No verdict exists, so the framework refuses to forge Fail (or Pass) on its behalf. Siblings are unaffected.
 
+   A run confined with `run(subtree=...)`, as the Inspector's Re-Run bench does, can also settle Aborted with no failure at all: the selected node sits under a suite that chooses its tests during setup, and this unit's suite no longer has it. Nothing ran, so there is no verdict to give, and nothing went wrong, so there is no failure to record. The suite's log says so in one sentence ([Inspector guide](inspector.md#re-run-the-bench)).
+
    **Peer state to Pass/Fail, NOT a flavor of failure.**
 
 > The node-local Aborted cause is a deliberate deviation from the TypeScript original, which folded a missing verdict into the contract violation/Fail path. The port's position: a contract violation that *threw* produced information (Fail + violation signal); a method that *returned wrong* produced nothing, and reporting nothing as a verdict would itself be a quiet lie.
