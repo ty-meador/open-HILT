@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from hilt.errors import ContextImmutable
 from hilt.lifecycle import State
 from hilt_check import SuiteModule, Violation
 from hilt_check.cli import EXIT_VIOLATIONS, HiltCheckCommand
@@ -630,7 +631,10 @@ class TestSnapshotNamesAreFollowed:
         assert _lines(source) == []
 
 
-_ARGUMENTS = {"update": "{}", "setdefault": '"incoming"', "pop": '"incoming"'}
+# What each write is called with. ``setdefault`` names a key ``configure()`` did not
+# provide, because that is the call that would insert one: on a key it did provide,
+# ``setdefault`` is a read and tier 1 answers it.
+_ARGUMENTS = {"update": "{}", "setdefault": '"board"', "pop": '"incoming"'}
 _RUNNABLE = """
 from collections.abc import Mapping
 from typing import Any
@@ -654,10 +658,10 @@ class Suite(TestComponent):
 """
 
 
-def _runnable(method: str, *, before: str, receiver: str) -> str:
-    return _RUNNABLE.format(
-        before=before, receiver=receiver, method=method, arguments=_ARGUMENTS.get(method, "")
-    )
+def _runnable(method: str, *, before: str, receiver: str, arguments: str | None = None) -> str:
+    if arguments is None:
+        arguments = _ARGUMENTS.get(method, "")
+    return _RUNNABLE.format(before=before, receiver=receiver, method=method, arguments=arguments)
 
 
 def _suite(source: str) -> Any:
@@ -670,20 +674,38 @@ def _suite(source: str) -> Any:
 class TestSnapshotWriteMeetsTheRuntime:
     """An alias and a copy, each held to what composition does with it."""
 
-    async def test_a_write_through_an_alias_is_a_finding_and_does_not_compose(
+    async def test_a_write_through_an_alias_is_a_finding_and_fails_the_suite_as_a_bug(
         self, method: str
     ) -> None:
         source = _runnable(method, before="snapshot = ctx", receiver="snapshot")
 
         assert [v.message for v in _check(source)] == [_WRITE.format(method=method)]
-        with pytest.raises(AttributeError, match=method):
-            await _suite(source).run()
+        # The suite has configured by the time it composes, so the bench was used and
+        # the refused write is a result rather than a raise (issues #183, #184).
+        result = await _suite(source).run()
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContextImmutable)
+        assert result.is_bug
 
     async def test_a_write_to_a_copy_is_quiet_and_composes(self, method: str) -> None:
         source = _runnable(method, before="copied = dict(ctx)", receiver="copied")
 
         assert _check(source) == []
         assert (await _suite(source).run()).state is State.PASS
+
+
+async def test_setdefault_on_a_key_configure_provided_is_a_finding_and_composes() -> None:
+    """The rule is the stricter of the two here: it reads the method, not the key.
+
+    Tier 1 refuses only the insert. On a key ``configure()`` provided, ``setdefault``
+    changes nothing and hands the value back, so the suite composes.
+    """
+    source = _runnable(
+        "setdefault", before="snapshot = ctx", receiver="snapshot", arguments='"incoming"'
+    )
+
+    assert [v.message for v in _check(source)] == [_WRITE.format(method="setdefault")]
+    assert (await _suite(source).run()).state is State.PASS
 
 
 _NO_COMPOSITION = "every path through a ctx-form build_suite returns its composition"
