@@ -186,7 +186,7 @@ record.
   mistaken for zero.
 
 The same record is available as versioned JSON (`--json`, with
-[published schemas](docs/schema/)) and as JUnit XML (`--junit`) for CI and dashboards.
+[published schemas](docs/schema/)) for CI and dashboards.
 
 ## Documentation
 

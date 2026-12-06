@@ -240,7 +240,6 @@ the module is for, not what it contains; the contracts themselves are stated onc
 | `mock.py` | The in-process transport for self-tests: no hardware, no SSH. |
 | `arp.py` | MAC-to-IP resolution over the node's current exec route. |
 | `device_api.py` | The Device API (CoAP/HTTP) contract: resource requests, not an exec subclass ([hil/device-api.md](hil/device-api.md)). |
-| `junit.py` | The JUnit XML reporter over the run record, for CI systems that read that format ([junit-xml.md](junit-xml.md)). |
 | `cli.py` | The `hilt` command line: `run`, `new`, `inspect` ([hilt-run.md](hilt-run.md), [hilt-new.md](hilt-new.md), [inspector.md](inspector.md)). |
 | `scaffold.py` | Writes a gated-`PASS` suite and its self-test from a class name, so a new suite starts inside the pit of success. |
 | `inspector_*.py` (ten modules) | The Floor Technician's Inspector, split reader / model / view. Readers (`inspector_json`, `inspector_run`, `inspector_timeline`, `inspector_artifacts`) load saved evidence and execute nothing; models (`inspector_tree`, `inspector_selection`, `inspector_artifact_navigation`) turn it into rows and cursors; views (`inspector_timeline_view`, `inspector_artifact_view`, `inspector_app`) render and forward keys, deciding nothing. |

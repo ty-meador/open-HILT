@@ -51,9 +51,6 @@ leave a fresh Unreleased section above it. Use the
 - `skip_reason` on the result record and on every `summary_tree` node, and
   `RunResult.skip_reason` and `SummaryTreeNode.skip_reason` beside them (#186): the
   author's sentence on a Skipped node, `null` in every other state.
-- JUnit: a Skipped claim is `<skipped message="reason">` (#186). A pending node stays
-  `<skipped>` with no message, so the message tells a step the unit did not need from
-  a step the run never reached. Both count in the `skipped` attribute.
 - Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
   reads why beside the word without opening the log (#186). `h` still hides Pass rows
   only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and
@@ -98,8 +95,20 @@ leave a fresh Unreleased section above it. Use the
 - The documentation follows: `docs/overview.md` and `docs/contracts.md` state four
   terminal states, `docs/idioms.md` gains *A Step Some Units Need*, and
   `docs/inspector-json.md`, `docs/floor-technician.md`, `docs/hilt-run.md`,
-  `docs/junit-xml.md`, `docs/inspector.md`, and `docs/hilt-check.md` describe the
-  record, the exit status, the report, the screen, and the two rules as they stand.
+  `docs/inspector.md`, and `docs/hilt-check.md` describe the record, the exit status,
+  the screen, and the two rules as they stand.
+
+### Removed
+
+- **BREAKING:** JUnit XML support is gone: the `hilt run --junit PATH` option, the
+  `hilt.junit` module with `JunitXml`, and `docs/junit-xml.md`. `--junit` is now an
+  unknown option, a usage error: `hilt run` exits `3` and runs nothing. The report was a second rendering of
+  `result.json` that could say less than the record does. JUnit has one element,
+  `skipped`, for two things HILT keeps apart, a claim its author skipped and a
+  declared node the run never reached, and it has nothing for a reading or a skip
+  reason beyond a message string. `result.json` is the record, `--json` prints it, and
+  its schema is published. A CI system that wants JUnit XML derives it from that
+  record on its own side.
 
 ### Fixed
 

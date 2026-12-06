@@ -21,8 +21,8 @@ and every documented code block imports only that set from the package root, and
   import TestComponent` is not.
 - The documented attributes, methods, parameters, and raised exceptions of a public
   name are part of the promise. "Documented" means named in this document, in
-  `docs/contracts.md`, `docs/idioms.md`, `docs/inspector-json.md`,
-  `docs/junit-xml.md`, or `docs/hilt-check.md`, or in the name's own docstring.
+  `docs/contracts.md`, `docs/idioms.md`, `docs/inspector-json.md`, or
+  `docs/hilt-check.md`, or in the name's own docstring.
 - A public object has no attribute of a private type. Every value a suite can read
   from a public object carries a public type, so the reader can follow every name back
   to its meaning. `ScopedLogger` is promised as its `logging.LoggerAdapter` base plus
@@ -83,9 +83,6 @@ Private, with no promise attached:
   and `MockDeviceApi`. A suite author never constructs one: `TestUtils.get_http`
   and `TestUtils.get_coap` open the session and hand back a `DeviceApi`. Self-tests
   import `hilt.device_api` directly.
-- `hilt.junit.JunitXml`. The runner owns the reporter: `hilt run --junit PATH`
-  is the promised way to a JUnit report. A harness adapter that imports
-  `hilt.junit` directly does so without the promise, as `docs/junit-xml.md` says.
 - The self-test fixtures, the loopback sshd, and `MockTransport`. A transport double
   for suite authors is a feature to be designed, not a side door into the test kit.
 

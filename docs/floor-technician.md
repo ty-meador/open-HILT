@@ -27,7 +27,6 @@ that directory:
 | The verdict and the tree | `result.json` at the run-directory root |
 | What happened, in order, for a node | that node's `timeline.jsonl` (the Inspector record) and `timeline.log` (the same events as readable lines) |
 | A captured screenshot, dump, or similar | the path in an artifact-pointer log line |
-| A CI-flavored projection of the same tree | the JUnit XML the runner wrote with `--junit`, if anyone asked for one. It is not a second record. |
 
 `result.json` is present for Pass, Fail, Aborted, **and** Skipped. Absence of the file
 means the invocation never reached a run (usage error, exit 3) — there is no

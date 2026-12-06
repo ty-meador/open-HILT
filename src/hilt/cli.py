@@ -57,7 +57,6 @@ from hilt.inspector_app import InspectorApp
 from hilt.inspector_artifacts import ArtifactDiagnostic
 from hilt.inspector_rerun import RerunSession, SuiteFactory
 from hilt.inspector_run import SavedRun, SavedRunReader
-from hilt.junit import JunitXml
 from hilt.lifecycle import State
 from hilt.results import RunResult
 from hilt.scaffold import ScaffoldError, SuiteScaffolder
@@ -384,7 +383,7 @@ class HiltCommand:
                 suite_target=loader.canonical(args.target, suite_class),
             )
         )
-        self._render(result, json_out=args.json, junit=args.junit)
+        self._render(result, json_out=args.json)
         return _EXIT_BY_STATE[result.state]
 
     def _new(self, args: argparse.Namespace) -> int:
@@ -433,7 +432,6 @@ class HiltCommand:
             action="store_true",
             help="print the format_version 2 result record to stdout",
         )
-        run.add_argument("--junit", metavar="PATH", help="also write the run as a JUnit XML report")
         new = commands.add_parser(
             "new",
             help="write a gated-PASS suite and a matching self-test stub",
@@ -507,7 +505,7 @@ class HiltCommand:
         logging.basicConfig(level=logging.INFO, stream=self._stderr, format="%(message)s")
         logging.captureWarnings(True)
 
-    def _render(self, result: RunResult, *, json_out: bool, junit: str | None) -> None:
+    def _render(self, result: RunResult, *, json_out: bool) -> None:
         verdict = f"hilt run: {result.node}: {result.state.value}"
         if result.failure is not None:
             verdict = f"{verdict} ({type(result.failure).__name__}: {result.failure})"
@@ -515,16 +513,6 @@ class HiltCommand:
             # A skipped run has no failure to explain it; the author's reason does.
             verdict = f"{verdict} ({result.skip_reason})"
         self._stderr.write(f"{verdict}\n")
-        if junit is not None:
-            # The run has settled and ``result.json`` is written; a report path that
-            # cannot be written is an error line, not a traceback that exits 1 and
-            # reads as Fail. The exit status stays the verdict's.
-            try:
-                JunitXml().write(result, Path(junit))
-            except OSError as exc:
-                self._stderr.write(f"hilt run: error: junit report not written to {junit}: {exc}\n")
-            else:
-                self._stderr.write(f"hilt run: junit report written to {junit}\n")
         if json_out:
             # The same serialization as the framework's own ``result.json``.
             record = record_json(result.to_json(), indent=2)

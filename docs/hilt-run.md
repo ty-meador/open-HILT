@@ -9,7 +9,6 @@ uv run hilt run examples/hello_world.py
 uv run hilt run examples/test_composition.py::ParallelDevice
 uv run hilt run station.suites.psu --artifact-root /var/lib/hilt/psu-0042
 uv run hilt run suite.py --json > result.json
-uv run hilt run suite.py --junit report.xml
 ```
 
 ## What is public
@@ -94,11 +93,6 @@ published as evidence in the same motion (`docs/idioms.md`, TestUtils Injection)
   `docs/inspector-json.md` describes.
 - **`--json`** prints the `format_version` 2 result record to **stdout** and nothing
   else goes there, so `> result.json` captures exactly the record.
-- **`--junit PATH`** also writes the run as JUnit XML through `hilt.junit.JunitXml`
-  (`docs/junit-xml.md`). The runner owns the reporter; a harness that imports the
-  module directly does so off the promised surface. A `PATH` that cannot be written
-  is an error line on stderr; the exit status stays the verdict's, because the run
-  settled and `result.json` under the artifact root is the record.
 - The **verdict line** and the **run log** go to **stderr**:
   `hilt run: <node>: <state>` with the failure class and message when there is one,
   or the author's reason when the root is Skipped:
