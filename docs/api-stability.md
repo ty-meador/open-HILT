@@ -50,7 +50,7 @@ Inspector's Re-Run runs what the unit on the bench composes and draws a branch t
 differs from the production run; it does not refuse one. See `docs/inspector.md`.
 
 A run now composes the declared tree once before it starts, so a malformed
-`build_suite(self)` anywhere in the tree is refused before any hardware is touched: the
+`build_suite(self)` reachable in that walk is refused before any hardware is touched: the
 error leaves `run()` before the first `configure()`, no run directory is written, and
 no `cleanup()` runs. In 1.x each component first composed after its own `configure()`,
 and the same error arrived with the bench in use. A declared `build_suite` is therefore

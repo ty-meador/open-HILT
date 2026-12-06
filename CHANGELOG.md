@@ -33,10 +33,10 @@ leave a fresh Unreleased section above it. Use the
   parses to. Before, only strings were searched: with `200` registered,
   `{"code": 200}` was recorded as it stood. A key is a name and is recorded as
   written (#176).
-- A malformed declared composition is refused before any hardware is touched. `run()`
-  and `main()` compose the declared tree once before the run starts, so an error in a
-  `build_suite(self)` anywhere in that tree leaves `run()` before the first
-  `configure()`: no run directory is written and no `cleanup()` runs. Before, each
+- A malformed declared composition reachable in the run-entry walk is refused before
+  any hardware is touched. `run()` and `main()` compose the declared tree once before
+  the run starts, so an error in a `build_suite(self)` that walk reaches leaves `run()`
+  before the first `configure()`: no run directory is written and no `cleanup()` runs. Before, each
   component first composed after its own `configure()` and every one above it, so the
   same error arrived only after the bench had been used. A declared `build_suite`
   is now called once more per run, ahead of its own `configure()`; one that can only
