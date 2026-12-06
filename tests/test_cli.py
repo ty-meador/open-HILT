@@ -16,6 +16,7 @@ from xml.etree.ElementTree import fromstring
 
 import pytest
 
+from hilt import ContractViolation
 from hilt.cli import (
     EXIT_ABORTED,
     EXIT_FAIL,
@@ -138,6 +139,23 @@ class NeedsHost(TestComponent):
         raise TestFailure("no host", "a host", "(empty)")
 '''
 
+_MALFORMED_DECLARATION = '''
+from pathlib import Path
+
+from hilt import TestComponent, TestUtils
+
+
+class Malformed(TestComponent):
+    """A class that imports and constructs, and declares a stage with no tests in it."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, object]:
+        Path(__file__).with_name("configured").touch()
+        return {}
+
+    def build_suite(self) -> TestComponent:
+        return self.sequence("stage", [])
+'''
+
 _IMPORTS_A_SUITE = """
 from examples.hello_world import HelloWorld
 
@@ -200,6 +218,25 @@ class TestExitStatus:
 
         assert exit_info.value.code == EXIT_FAIL
         assert "hilt run: Failing: Fail" in capsys.readouterr().err
+
+
+class TestRefusalAtRunEntry:
+    """A malformed declaration stops ``hilt run`` before the lifecycle starts (issue #171)."""
+
+    def test_a_malformed_declared_suite_is_refused_before_configure_and_leaves_no_evidence(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "malformed.py", _MALFORMED_DECLARATION)
+        root = tmp_path / "evidence"
+
+        # The command does not translate the refusal: it leaves as the exception the
+        # composition raised, the way a ContractViolation out of ``run()`` always has.
+        # No verdict line is printed, because no run took place.
+        with pytest.raises(ContractViolation, match="a sequence must contain at least one child"):
+            _run("run", str(suite), "--artifact-root", str(root))
+
+        assert not (tmp_path / "configured").exists()
+        assert not root.exists()
 
 
 class TestUsageErrors:

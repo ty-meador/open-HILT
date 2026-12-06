@@ -67,6 +67,12 @@ See [the procedure and the claim set](idioms.md#the-procedure-comes-from-incomin
 After the post-configure surveys, the framework calls this form once. Its timeline
 entry shows which ctx keys it read and their values. The declared form emits no such entry.
 
+HILT also reads a `build_suite(self)` once ahead of its place in the lifecycle, and runs
+nothing from that reading. It is how a mistake in the suite is caught before the
+device is set up; see [When something goes wrong](#when-something-goes-wrong). The
+lifecycle then calls `build_suite` in its place, as the chart shows, so it returns the
+same suite each time.
+
 ```mermaid
 flowchart LR
     build[["`**build_suite**
@@ -286,6 +292,16 @@ For the fan example, whose suite is a sequence:
 | A test method ends without `return PASS` | Up to that test | Yes | `Aborted`: no verdict was given |
 
 In a `self.parallel`, one test failing does not stop the others.
+
+A mistake in `build_suite` itself, such as a sequence with no tests in it, is not in the
+table because it is not a result. The error is raised out of `build_suite`, most often
+as a `ContractViolation`, and the run ends with it instead of a verdict:
+
+- From `build_suite(self)` it is raised before the run starts, when HILT first reads the
+  suite. No `configure` has run anywhere, so there is nothing to tear down.
+- From `build_suite(self, ctx)`, and from any component such a suite contains, it is
+  raised when that suite is built: after its own `configure` and before any of its
+  tests. `cleanup` still runs.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other

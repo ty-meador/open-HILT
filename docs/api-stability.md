@@ -53,6 +53,19 @@ first, and `null` on every other node. The field is always present, like `ctx`. 
 Inspector's Re-Run runs what the unit on the bench composes and draws a branch that
 differs from the production run; it does not refuse one. See `docs/inspector.md`.
 
+A run now composes the declared tree once before it starts, so a malformed
+`build_suite(self)` reachable in that walk is refused before any hardware is touched: the
+error leaves `run()` before the first `configure()`, no run directory is written, and
+no `cleanup()` runs. In 1.x each component first composed after its own `configure()`,
+and the same error arrived with the bench in use. A declared `build_suite` is therefore
+called once more per run than before, ahead of its own `configure()`. One that can only
+compose after its own setup, because it reads something `configure()` left behind,
+raises at that first call and the run stops there; declare it as
+`build_suite(self, ctx)` and read the value from `ctx`. That form is checked when it
+composes, after its own `configure()` and before any of its tests run, together with
+the declared components it composes (`docs/idioms.md`, When a Malformed Composition Is
+Refused).
+
 Callback parameter and return types may be imported under `if TYPE_CHECKING:`.
 Every registration must accept the 2.0.0 call with the supplied arguments and refuse
 the 1.x call with those same arguments. A 1.x callback that takes one framework

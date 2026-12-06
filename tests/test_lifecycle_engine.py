@@ -21,6 +21,32 @@ from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.lifecycle import State
 
 
+class _BreaksAfterEntry(TestComponent):
+    """A declared suite that composes for the walk at run entry and raises when asked again.
+
+    A declaration that always raises is refused at entry and never reaches configure
+    (issue #171). The settlement tests below pin the other case: a declaration that
+    broke once the run was under way, as one that reads state its own setup changed
+    can. ``hilt/pure-build-suite`` flags such a suite, and the lifecycle still has to
+    settle it without losing the original cause. ``calls`` is shared by every instance
+    a test constructs, because a parent composes its children afresh each time.
+    """
+
+    def __init__(self, *, name: str, error: Exception, calls: list[str]) -> None:
+        super().__init__(name=name)
+        self.error = error
+        self.calls = calls
+
+    def build_suite(self) -> TestComponent:
+        self.calls.append("declare")
+        if self.calls.count("declare") == 1:
+            return self.test("claim", self._claim)
+        raise self.error
+
+    async def _claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+        return PASS
+
+
 class TestLifecycleOrder:
     async def test_configure_context_reaches_suite_and_cleanup_in_order(self) -> None:
         calls: list[tuple[str, dict[str, object]]] = []
@@ -49,6 +75,9 @@ class TestLifecycleOrder:
         assert outcome.state is State.PASS
         assert outcome.run_data == {"measurements": [], "serial": "SN-0042", "station": "west"}
         assert calls == [
+            # The declaration is composed once at entry, so a malformed one is refused
+            # before any configure (issue #171). The lifecycle's order follows.
+            ("build_suite", {}),
             ("configure", {}),
             ("build_suite", {}),
             ("test", {"serial": "SN-0042", "station": "west"}),
@@ -185,17 +214,15 @@ class TestLifecycleOrder:
     ) -> None:
         calls: list[str] = []
 
-        class Suite(TestComponent):
+        class Suite(_BreaksAfterEntry):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
                 raise ValueError("malformed readiness probe")
-
-            def build_suite(self) -> TestComponent:
-                raise error_type("invalid claim table")
 
             async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
 
-        outcome = await Suite(name="rack").main(TestUtils())
+        suite = Suite(name="rack", error=error_type("invalid claim table"), calls=calls)
+        outcome = await suite.main(TestUtils())
 
         assert outcome.state is State.FAIL
         assert isinstance(outcome.failure, ContractViolation)
@@ -204,7 +231,7 @@ class TestLifecycleOrder:
         assert outcome.summary_tree.children == ()
         assert "invalid claim table" in caplog.text
         assert ("in build_suite" in caplog.text) is (error_type is ValueError)
-        assert calls == ["cleanup"]
+        assert calls == ["declare", "cleanup", "declare"]
 
     @pytest.mark.parametrize("stop", ["timeout", "before_each"])
     async def test_invalid_declaration_preserves_the_timeout_or_halt(
@@ -212,14 +239,10 @@ class TestLifecycleOrder:
     ) -> None:
         calls: list[str] = []
 
-        class Rack(TestComponent):
+        class Rack(_BreaksAfterEntry):
             async def configure(self, utils: TestUtils) -> dict[str, object]:
                 await asyncio.Event().wait()
                 return {}
-
-            def build_suite(self) -> TestComponent:
-                calls.append("declare")
-                raise ValueError("invalid claim table")
 
             async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
                 calls.append("cleanup")
@@ -231,18 +254,17 @@ class TestLifecycleOrder:
         async def after_each(ctx: AfterEachContext) -> None:
             calls.append("after_each")
 
-        result = await Rack(name="rack").run(
-            fail_after=0.03, before_each=before_each, after_each=after_each
-        )
+        rack = Rack(name="rack", error=ValueError("invalid claim table"), calls=calls)
+        result = await rack.run(fail_after=0.03, before_each=before_each, after_each=after_each)
         if stop == "timeout":
             assert result.state is State.FAIL
             assert result.timeout is not None
-            assert calls == ["cleanup", "declare", "after_each"]
+            assert calls == ["declare", "cleanup", "declare", "after_each"]
         else:
             assert result.state is State.ABORTED
             assert isinstance(result.failure, ExternalIntegrationFailure)
             assert result.failure.hook == "before_each"
-            assert calls == ["declare", "after_each"]
+            assert calls == ["declare", "declare", "after_each"]
         assert result.summary_tree.children == ()
         assert "invalid claim table" in caplog.text
         assert "in build_suite" in caplog.text
@@ -250,16 +272,15 @@ class TestLifecycleOrder:
     async def test_halt_preserves_settled_evidence_beside_a_broken_pending_declaration(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        class Broken(TestComponent):
-            def build_suite(self) -> TestComponent:
-                raise ValueError("unreadable fixture declaration")
+        declared: list[str] = []
+        unreadable = ValueError("unreadable fixture declaration")
 
         class Rack(TestComponent):
             def build_suite(self) -> TestComponent:
                 voltage = self.test("voltage", self._voltage)
+                fixture = _BreaksAfterEntry(name="fixture", error=unreadable, calls=declared)
                 return self.sequence(
-                    "checks",
-                    [voltage, self.sequence("second sample", [voltage]), Broken(name="fixture")],
+                    "checks", [voltage, self.sequence("second sample", [voltage]), fixture]
                 )
 
             async def _voltage(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
@@ -477,13 +498,21 @@ class TestBuildSuiteClassification:
     """Pinned decision from the !17 review: build_suite runs outside any child boundary.
 
     A plain exception raised there escapes main raw. Classification of composition-time
-    errors is deferred to the tier-2 checks (#12, #13).
+    errors is deferred to the tier-2 checks (#12, #13). Where it escapes from depends on
+    the form: a declared suite is composed at run entry (issue #171), and a suite that
+    composes from ctx only after its configure.
     """
 
-    async def test_plain_build_suite_error_escapes_raw_but_still_cleans_up(self) -> None:
+    async def test_plain_build_suite_error_escapes_raw_before_anything_is_configured(
+        self,
+    ) -> None:
         calls: list[str] = []
 
         class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                calls.append("configure")
+                return {}
+
             def build_suite(self) -> TestComponent:
                 raise ValueError("composition table is malformed")
 
@@ -493,4 +522,24 @@ class TestBuildSuiteClassification:
         with pytest.raises(ValueError, match="composition table is malformed"):
             await Suite(name="rack").main(TestUtils())
 
-        assert calls == ["cleanup"]
+        # Nothing was configured, so there is nothing for cleanup to restore.
+        assert calls == []
+
+    async def test_plain_ctx_form_build_suite_error_escapes_raw_but_still_cleans_up(self) -> None:
+        calls: list[str] = []
+
+        class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                calls.append("configure")
+                return {}
+
+            def build_suite(self, ctx: Mapping[str, object]) -> TestComponent:
+                raise ValueError("composition table is malformed")
+
+            async def cleanup(self, ctx: Mapping[str, object], utils: TestUtils) -> None:
+                calls.append("cleanup")
+
+        with pytest.raises(ValueError, match="composition table is malformed"):
+            await Suite(name="rack").main(TestUtils())
+
+        assert calls == ["configure", "cleanup"]

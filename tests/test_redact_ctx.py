@@ -16,6 +16,7 @@ import logging
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +281,17 @@ class TestRedactions:
         redactions.register("abcdef")
         assert redactions.mask("x abcdef y abc z") == f"x {REDACTED} y {REDACTED} z"
 
+    def test_text_that_holds_no_secret_is_returned_as_the_object_it_was(self) -> None:
+        # A ``str`` subclass an author puts in a record is still that type after the
+        # mask has looked at it and found nothing.
+        class Mode(StrEnum):
+            FAST = "fast"
+
+        redactions = Redactions()
+        redactions.register("s3cret")
+        assert redactions.mask(Mode.FAST) is Mode.FAST
+        assert redactions.mask_json({"mode": Mode.FAST})["mode"] is Mode.FAST
+
     def test_mask_json_reaches_nested_strings_and_leaves_the_rest(self) -> None:
         redactions = Redactions()
         redactions.register("s3cret")
@@ -492,6 +504,17 @@ class TestFailureMasking:
         asyncio.run(boundary.run(Slot.TEST_METHOD, raise_it()))
         assert _SID not in str(outer)
         assert _SID not in str(inner)
+
+    def test_a_marker_in_a_failures_text_is_not_rewritten_by_a_second_secret(self) -> None:
+        # Issue #181 on the other authored text: a failure renders through the same
+        # mask as a log line.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        failure = TestFailure("login refused pw=hunter2")
+        bind_redactions(failure, redactions)
+        assert str(failure) == f"login refused pw={REDACTED}"
+        assert repr(failure) == f"TestFailure('login refused pw={REDACTED}')"
 
     def test_an_unbound_failure_renders_as_written(self) -> None:
         failure = TestFailure(f"refused {_SID}")
@@ -753,6 +776,29 @@ class TestRecordContainment:
         timeline = suite.log_path.read_text()
         assert f"session {REDACTED} opened" in timeline
         assert secret not in timeline
+
+    async def test_a_marker_just_written_is_not_rewritten_by_a_second_secret(self) -> None:
+        # The reproduction of issue #181. The marker written over ``hunter2`` spells
+        # ``RED``, and a mask that searched what it had written recorded
+        # ``pw=<<REDACTED>ACTED>``.
+        class Suite(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                utils.register_secret("hunter2")
+                utils.register_secret("RED")
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+                utils.logger.info("pw=hunter2")
+                return PASS
+
+        suite = Suite(name="pihole")
+        assert (await suite.run()).state is State.PASS
+        assert suite.log_path is not None
+        entries = [json.loads(line) for line in suite.log_path.read_text().splitlines()]
+        assert f"pw={REDACTED}" in [entry["message"] for entry in entries]
 
     async def test_returned_secret_masks_claims_without_early_registration(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
