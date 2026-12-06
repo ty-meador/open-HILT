@@ -198,6 +198,171 @@ class TestPureBuildSuiteStaysQuiet:
         assert _lines(source) == []
 
 
+_BRIDGE = """
+    class Suite(TestComponent):
+        def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+            names = ["flash-target"]
+            if ctx["incoming"] == "1.02":
+                names.insert(0, "flash-bridge")
+            return self.sequence([self.test(name, self._flash, name) for name in names])
+"""
+
+_DECLARED_ASSIGN = (
+    "logic in build_suite: Assign statement; "
+    "build_suite is a table of contents — declare the composition in one return"
+)
+_DECLARED_IF = (
+    "logic in build_suite: If statement; "
+    "build_suite is a table of contents — declare the composition in one return"
+)
+
+
+class TestCtxFormPureBuildSuite:
+    def test_local_read_and_branch_is_quiet(self) -> None:
+        assert _lines(_BRIDGE) == []
+
+    def test_a_docstring_an_annotation_an_unpack_and_an_else_are_quiet(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    \"\"\"Bridge image first when this revision cannot take the target.\"\"\"
+                    names = ["flash-target"]
+                    (image,) = names
+                    board: str = image
+                    if ctx["incoming"] == "1.02" and image:
+                        names.insert(0, "flash-bridge")
+                    else:
+                        names.append(board)
+                    return self.sequence([self.test(name, self._flash, name) for name in names])
+        """
+        assert _lines(source) == []
+
+    def test_the_second_parameter_need_not_be_named_ctx(self) -> None:
+        source = _BRIDGE.replace("ctx: Mapping[str, str]", "state: Mapping[str, str]").replace(
+            'ctx["incoming"]', 'state["incoming"]'
+        )
+        assert _lines(source) == []
+
+    def test_declared_form_reports_that_same_body(self) -> None:
+        source = _BRIDGE.replace(
+            "def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:",
+            "def build_suite(self) -> TestComponent:",
+        )
+        violations = _check(source)
+
+        assert [violation.message for violation in violations] == [_DECLARED_ASSIGN, _DECLARED_IF]
+        assert {violation.code for violation in violations} == {CODE}
+
+    def test_a_default_or_a_third_parameter_stays_declared(self) -> None:
+        optional = _BRIDGE.replace("ctx: Mapping[str, str]", "ctx: Mapping[str, str] = {}")
+        third = _BRIDGE.replace("ctx: Mapping[str, str]", "ctx: Mapping[str, str], extra: object")
+        keyword = """
+            class Suite(TestComponent):
+                def build_suite(self, *, ctx: Mapping[str, str]) -> TestComponent:
+                    names = ["flash-target"]
+                    return self.sequence(names)
+        """
+        star = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str], *extra: object) -> TestComponent:
+                    names = ["flash-target"]
+                    return self.sequence(names)
+        """
+        double = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str], **extra: object) -> TestComponent:
+                    names = ["flash-target"]
+                    return self.sequence(names)
+        """
+
+        assert [violation.message for violation in _check(optional)] == [
+            _DECLARED_ASSIGN,
+            _DECLARED_IF,
+        ]
+        assert [violation.message for violation in _check(third)] == [
+            _DECLARED_ASSIGN,
+            _DECLARED_IF,
+        ]
+        assert [violation.message for violation in _check(keyword)] == [_DECLARED_ASSIGN]
+        assert [violation.message for violation in _check(star)] == [_DECLARED_ASSIGN]
+        assert [violation.message for violation in _check(double)] == [_DECLARED_ASSIGN]
+
+    def test_self_assignment_augmented_assignment_and_a_loop_stay_flagged(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    self._children = [self.test("a", self._a)]
+                    count = 1
+                    count += 1
+                    for name in ctx["names"]:
+                        pass
+                    return self.test("a", self._a)
+        """
+        kinds = [violation.message.split(":")[1].split()[0] for violation in _check(source)]
+
+        assert kinds == ["Assign", "AugAssign", "For"]
+
+    def test_await_walrus_filter_conditional_and_a_snapshot_write_stay_flagged(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    if (chosen := ctx["incoming"]):
+                        probe = self._fast if self._quick else self._slow
+                    ctx["incoming"] = "1.02"
+                    ctx.update({"incoming": "1.02"})
+                    update(ctx)
+                    ops["clear"]()
+                    return self.sequence(
+                        [
+                            self.test(name, self._flash, name)
+                            for name in ctx["names"]
+                            if name and name != "x"
+                        ],
+                        ready=(await self._ready),
+                        label=(tag := "bridge"),
+                    )
+        """
+        kinds = [violation.message.split(":")[1].split()[0] for violation in _check(source)]
+
+        assert kinds == [
+            "NamedExpr",
+            "IfExp",
+            "Assign",
+            "Expr",
+            "Expr",
+            "ListComp",
+            "BoolOp",
+            "Compare",
+            "Await",
+            "NamedExpr",
+        ]
+
+    def test_a_statement_after_the_return_and_a_second_return_stay_flagged(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    return
+                    leftover = self.test("b", self._b)
+                    return self.test("c", self._c)
+        """
+        violations = _check(source)
+
+        assert [violation.line for violation in violations] == [5, 6]
+        assert "Assign statement" in violations[0].message
+        assert "more than one return" in violations[1].message
+
+    def test_a_bare_annotation_is_not_a_name(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+                    children: list[TestComponent]
+                    return self.test("a", self._a)
+        """
+        assert [violation.message.split(":")[1].split()[0] for violation in _check(source)] == [
+            "AnnAssign"
+        ]
+
+
 class TestPureBuildSuiteAtTheCommandLine:
     def test_seeded_fixture_is_caught_and_clean_fixture_is_not(self) -> None:
         fixtures = Path(__file__).parent / "fixtures" / "hilt_check"

@@ -44,6 +44,12 @@ leave a fresh Unreleased section above it. Use the
   that parameter is its first; a `@classmethod` keeps `cls`. An author argument such
   as `judge=` is not a callback. `hilt/retired-names` reports every
   `utils.ctx`, read or written, so a suite ported halfway does not pass as clean (#174).
+- `hilt/pure-build-suite` keeps `build_suite(self)` to one `return`.
+  `build_suite(self, ctx)` may name a local, call a helper, and branch on the
+  setup snapshot, so an incoming revision can place a bridge image before the
+  target. A loop, an assignment to `self`, a write to that snapshot, a filtered
+  comprehension, a conditional expression, a lambda, an `await`, and a walrus
+  stay flagged on both forms (#178).
 
 ### Fixed
 

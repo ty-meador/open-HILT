@@ -363,6 +363,59 @@ leaves; it does not choose among them. A comprehension with an `if` filter decid
 build time which claims exist, and `hilt/pure-build-suite` flags it. The population
 is identity, like a hook: it comes in through `__init__`, never out of `configure()`.
 
+### The procedure comes from incoming state; the claim set comes from identity
+
+Use `build_suite(self)` when the claim set is identity. Every bank, every core, every
+rail is known from the constructor, and a missing module is still a named claim that
+Fails. That is the only form a hardware-free preview sees in full. The preview walks
+`build_suite` with no setup and no hardware. It does not call `build_suite(self, ctx)`.
+Until `configure` has run, that suite is recorded as `composition: "runtime"` with no
+children, which means the procedure is not known yet, not that the suite has no tests.
+
+Use `build_suite(self, ctx)` when the procedure depends on what setup read. The incoming
+firmware revision can require a bridge image before the target image. Both claims are
+written here, and both call this class's `_flash`. The revision only chooses which of
+them run, and in what order. `hilt/pure-build-suite` allows the ctx form to name a
+local, call a helper, and branch on the snapshot. It still reports a loop, an
+assignment to `self`, a write to the snapshot, a filtered comprehension, a conditional
+expression, a lambda, an `await`, or a walrus. The declared form stays one `return`,
+and this body there is still a finding.
+
+```python
+from collections.abc import Mapping
+from typing import Any
+
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+
+
+class BridgeFirmware(TestComponent):
+    """Flash a bridge image first when the incoming revision cannot take the target."""
+
+    def __init__(self, *, name: str, incoming: str) -> None:
+        super().__init__(name=name)
+        self._incoming = incoming
+
+    async def configure(self, utils: TestUtils) -> dict[str, str]:
+        return {"incoming": self._incoming}
+
+    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+        names = ["flash-target"]
+        if ctx["incoming"] == "1.02":
+            names.insert(0, "flash-bridge")
+        return self.sequence([self.test(name, self._flash, name) for name in names])
+
+    async def _flash(self, ctx: Mapping[str, Any], utils: TestUtils, image: str) -> Verdict:
+        if image:
+            return PASS
+        raise TestFailure("no image", "a bridge or target image", "none")
+```
+
+The snapshot is the data `configure` returned. A claim reads a live handle. `build_suite`
+does not: reading one is a `ContractViolation`. `"1.02"` runs `flash-bridge` then
+`flash-target`. Any later revision runs `flash-target` alone. A parent that only places
+this component keeps `build_suite(self)`, and a preview of that parent shows the
+component and not the flashes.
+
 ### `self.test()` or `configure()`?
 
 A long operation such as a firmware flash or a provisioning step is a `self.test(...)`
