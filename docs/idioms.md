@@ -368,6 +368,7 @@ The comprehension maps a known population (every core, every rail, every channel
 leaves; it does not choose among them. A comprehension with an `if` filter decides at
 build time which claims exist, and `hilt/pure-build-suite` flags it. The population
 is identity, like a hook: it comes in through `__init__`, never out of `configure()`.
+A choice among claims is spelled one way, as an `if` statement. The next section shows it.
 
 ### The procedure comes from incoming state; the claim set comes from identity
 
@@ -377,6 +378,38 @@ Fails. That is the only form a hardware-free preview sees in full. The preview w
 `build_suite` with no setup and no hardware. It does not call `build_suite(self, ctx)`.
 Until `configure` has run, that suite is recorded as `composition: "runtime"` with no
 children, which means the procedure is not known yet, not that the suite has no tests.
+
+A claim that exists for some part numbers and not others is identity too. Decide it in
+`build_suite(self)`, with an `if` on what `__init__` stored, and return a composition on
+every path:
+
+```python
+class Firmware(TestComponent):
+    def __init__(self, *, name: str, uefi: bool) -> None:
+        super().__init__(name=name)
+        self._uefi = uefi
+
+    def build_suite(self) -> TestComponent:
+        """Independent claims: a stale version and a legacy boot are both reported."""
+        claims = [
+            self.test("vendor", self._dmi_field, field="bios_vendor"),
+            self.test("version", self._dmi_field, field="bios_version"),
+        ]
+        if self._uefi:
+            return self.parallel(self.name, [*claims, self.test("uefi-boot", self._uefi_boot)])
+        return self.parallel(self.name, claims)
+```
+
+The reader of `build_suite` sees that `uefi-boot` may be absent, and why, without
+opening `__init__`. The preview, the walk at run entry, a `run(subtree=...)` selection,
+and the Inspector's Re-Run all compose this method with no `configure()`, and each must
+get the same tree from one instance. `self` is frozen after `__init__`, so a test that
+reads only `self` keeps that promise. `hilt/pure-build-suite` therefore holds a declared
+`if` test to attribute and subscript reads of `self`, literals, and the operators that
+join them. A call, a local, or a module name is a finding: any of them could read the
+environment, a file, or the clock and give two callers two trees. The declared form may
+name a local, as `claims` is named here. A bare helper call is a finding on this form.
+It names nothing, and its only effect could change what the next call composes.
 
 Use `build_suite(self, ctx)` when the procedure depends on what setup read. The incoming
 firmware revision can require a bridge image before the target image. Both claims are
@@ -388,8 +421,9 @@ assignment to `self`, a filtered comprehension, a conditional expression, a lamb
 through a local name assigned from it; `dict(ctx)` is a copy, and that one is the
 suite's to change. Every path through the ctx form returns a composition. A branch that
 returns nothing goes unnoticed on the revision in front of the author and leaves the
-next one with nothing to run, so the rule reports it. The declared form stays one
-`return`, and this body there is still a finding.
+next one with nothing to run, so the rule reports it, on both forms. Declared, this
+body is still a finding: its `if` reads what setup returned, and `images.insert(...)` is
+a bare call.
 
 ```python
 from collections.abc import Mapping

@@ -18,6 +18,17 @@ leave a fresh Unreleased section above it. Use the
 
 ### Changed
 
+- `hilt/pure-build-suite` lets a declared `build_suite(self)` name a local and branch
+  with `if` on what `__init__` stored, so a claim that exists for some part numbers
+  and not others is chosen where the tree is built (#185). The test may read
+  attributes of `self`, subscripts of them, and literals, joined by comparisons,
+  `and`, `or`, `not`, and arithmetic. A call, a local, or a module name in the test is
+  flagged: `self` is frozen after `__init__`, and anything else could give the
+  preview and the run two different trees. A bare call statement stays flagged on
+  this form. A conditional expression and a filtered comprehension stay flagged on
+  both forms. Every path through the declared form must now return a composition,
+  as on the ctx form: a bare `return`, `return None`, and a body that runs off the
+  end are new findings.
 - Every run writes one result record, `format_version` 2, declared-form suites
   included. Each `summary_tree` node carries `ctx`: the keys
   `build_suite(self, ctx)` read, as written, with each value redacted, or `{}`
@@ -73,9 +84,8 @@ leave a fresh Unreleased section above it. Use the
   that parameter is its first; a `@classmethod` keeps `cls`. An author argument such
   as `judge=` is not a callback. `hilt/retired-names` reports every
   `utils.ctx`, read or written, so a suite ported halfway does not pass as clean (#174).
-- `hilt/pure-build-suite` keeps `build_suite(self)` to one `return`.
-  `build_suite(self, ctx)` may name a local, call a helper, and branch on the
-  setup snapshot, so an incoming revision can place a bridge image before the
+- `hilt/pure-build-suite` lets `build_suite(self, ctx)` name a local, call a helper,
+  and branch on the setup snapshot, so an incoming revision can place a bridge image before the
   target. A loop, an assignment to `self`, a filtered comprehension, a conditional
   expression, a lambda, an `await`, and a walrus stay flagged on both forms. On
   the ctx form a write to the snapshot is flagged through the parameter or a

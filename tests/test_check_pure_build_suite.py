@@ -1,4 +1,4 @@
-"""``hilt/pure-build-suite``: ``build_suite`` declares one composition and no logic."""
+"""``hilt/pure-build-suite``: ``build_suite`` declares its composition in its returns."""
 
 import io
 from pathlib import Path
@@ -26,30 +26,30 @@ def _lines(source: str) -> list[int]:
 
 
 class TestPureBuildSuiteFires:
-    def test_assignment_before_the_return(self) -> None:
+    def test_an_assignment_to_self_before_the_return(self) -> None:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    children = [self.test("a", self._a)]
-                    return self.sequence(self.name, children)
+                    self._children = [self.test("a", self._a)]
+                    return self.sequence(self.name, self._children)
         """
         violations = _check(source)
 
         assert [(v.line, v.column, v.code) for v in violations] == [(4, 9, CODE)]
         assert "Assign statement" in violations[0].message
 
-    def test_branching_between_compositions(self) -> None:
+    def test_branching_on_a_call_is_flagged_in_the_test(self) -> None:
         source = """
             class Suite(TestComponent):
                 def build_suite(self) -> TestComponent:
-                    if self._fast:
+                    if self._fast():
                         return self.test("quick", self._quick)
                     return self.parallel(self.name, [self.test("slow", self._slow)])
         """
         violations = _check(source)
 
         assert [v.line for v in violations] == [4]
-        assert "If statement" in violations[0].message
+        assert "Call in the if test" in violations[0].message
 
     def test_a_second_top_level_return_is_flagged_on_its_own(self) -> None:
         source = """
@@ -152,21 +152,13 @@ class TestPureBuildSuiteFires:
             class Base(TestComponent): ...
             class Suite(Base):
                 def build_suite(self) -> TestComponent:
-                    x = 1
+                    self._count += 1
                     return self.test("a", self._a)
         """
         assert _lines(source) == [5]
 
 
 class TestPureBuildSuiteStaysQuiet:
-    def test_a_bare_return_has_nothing_to_walk(self) -> None:
-        source = """
-            class Suite(TestComponent):
-                def build_suite(self) -> TestComponent:
-                    return
-        """
-        assert _lines(source) == []
-
     def test_nested_factories_fstrings_and_child_constructors(self) -> None:
         source = """
             class Suite(TestComponent):
@@ -211,6 +203,126 @@ class TestPureBuildSuiteStaysQuiet:
         assert _lines(source) == []
 
 
+# The body #185 was signed on: one claim exists for some part numbers and not others,
+# and the choice is made where the tree is built.
+_FIRMWARE = '''
+    class Firmware(TestComponent):
+        def build_suite(self) -> TestComponent:
+            """Independent claims: a stale version and a legacy boot are both reported."""
+            claims = [
+                self.test("bom-check", self._bom_check),
+                self.test("vendor", self._dmi_field, field="bios_vendor"),
+                self.test("version", self._dmi_field, field="bios_version"),
+            ]
+            if self._uefi:
+                return self.parallel(self.name, [*claims, self.test("uefi-boot", self._uefi_boot)])
+            return self.parallel(self.name, claims)
+'''
+
+# Tests that read only what ``__init__`` stored, joined by operators.
+_READS_IDENTITY = [
+    "self._uefi",
+    "not self._uefi",
+    "self._eeprom is None",
+    'self._mode == "a"',
+    'self._mode in ("a", "b")',
+    "self._a and not self._b or self._c",
+    "self._slots[0] is None",
+    'self._limits["rail"] > 2',
+    "self._ports[1:]",
+    "self._count - 1 > 0",
+    "self._by_part[self._part]",
+    "self.board.ports",
+]
+# Tests that read something else, with the one node each is reported on.
+_READS_SOMETHING_ELSE = {
+    "self._probe()": "Call",
+    "len(self._links) > 1": "Call",
+    'os.environ.get("UEFI")': "Call",
+    "time.monotonic() > 0": "Call",
+    "uefi": "Name",
+    "self._part in UEFI_PARTS": "Name",
+    "self._by_part[part]": "Name",
+    "(found := self._uefi)": "NamedExpr",
+    "self._a if self._b else self._c": "IfExp",
+    "[p for p in self._ports if p]": "ListComp",
+    "self._make().uefi": "Call",
+}
+
+
+def _branching_on(test: str, *, form: str = "self") -> str:
+    """A suite whose ``build_suite`` returns one of two compositions on ``test``."""
+    parameters = "self" if form == "self" else "self, ctx: Mapping[str, str]"
+    return "\n".join(
+        [
+            "class Suite(TestComponent):",
+            f"    def build_suite({parameters}) -> TestComponent:",
+            f"        if {test}:",
+            '            return self.test("uefi-boot", self._uefi_boot)',
+            '        return self.test("legacy-boot", self._legacy_boot)',
+            "",
+        ]
+    )
+
+
+class TestDeclaredFormBranchesOnIdentity:
+    def test_the_signed_firmware_body_is_quiet(self) -> None:
+        assert _check(_FIRMWARE) == []
+
+    @pytest.mark.parametrize("test", _READS_IDENTITY)
+    def test_a_test_that_reads_what_init_stored_is_quiet(self, test: str) -> None:
+        assert _check(_branching_on(test)) == []
+
+    @pytest.mark.parametrize(("test", "kind"), _READS_SOMETHING_ELSE.items())
+    def test_a_test_that_reads_anything_else_is_one_finding_in_the_test(
+        self, test: str, kind: str
+    ) -> None:
+        violations = _check(_branching_on(test))
+
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [(3, kind)]
+        assert violations[0].message.endswith(
+            "a declared build_suite branches only on what __init__ stored, "
+            "an attribute of self or a literal"
+        )
+
+    def test_a_local_bound_from_self_is_still_a_local_in_the_test(self) -> None:
+        # The rule does not follow what a local holds. Read ``self._uefi`` in the test.
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    uefi = self._uefi
+                    if uefi:
+                        return self.test("uefi-boot", self._uefi_boot)
+                    return self.test("legacy-boot", self._legacy_boot)
+        """
+
+        assert [(v.line, v.column) for v in _check(source)] == [(5, 12)]
+
+    def test_the_receiver_is_read_by_position_not_by_name(self) -> None:
+        source = _branching_on("this._uefi").replace("build_suite(self)", "build_suite(this)")
+        named_self = _branching_on("self._uefi").replace("build_suite(self)", "build_suite(this)")
+
+        assert _check(source) == []
+        assert [v.message.split(":")[1].split()[0] for v in _check(named_self)] == ["Name"]
+        assert _check(named_self)[0].message.endswith("an attribute of this or a literal")
+
+    def test_the_ctx_form_test_is_not_narrowed_to_identity(self) -> None:
+        # A call in a ctx-form test reads the snapshot, which is the point of that form.
+        assert _check(_branching_on('len(ctx["names"]) > 1', form="ctx")) == []
+        assert _check(_branching_on("self._probe()", form="ctx")) == []
+
+    def test_a_bare_call_is_a_statement_on_the_declared_form(self) -> None:
+        source = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    self._note("composing")
+                    return self.test("a", self._a)
+        """
+        violations = _check(source)
+
+        assert [(v.line, v.message) for v in violations] == [(4, _DECLARED_CALL_STATEMENT)]
+
+
 _BRIDGE = """
     class Suite(TestComponent):
         def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
@@ -220,13 +332,15 @@ _BRIDGE = """
             return self.sequence([self.test(name, self._flash, name) for name in names])
 """
 
-_DECLARED_ASSIGN = (
-    "logic in build_suite: Assign statement; "
-    "build_suite is a table of contents — declare the composition in one return"
+_DECLARED_READS_A_NAME = (
+    "logic in build_suite: Name in the if test; "
+    "a declared build_suite branches only on what __init__ stored, "
+    "an attribute of self or a literal"
 )
-_DECLARED_IF = (
-    "logic in build_suite: If statement; "
-    "build_suite is a table of contents — declare the composition in one return"
+_DECLARED_CALL_STATEMENT = (
+    "logic in build_suite: Expr statement; "
+    "a declared build_suite may name a local or branch on what __init__ stored, "
+    "and it declares the composition in its returns"
 )
 
 
@@ -263,7 +377,12 @@ class TestCtxFormPureBuildSuite:
         )
         violations = _check(source)
 
-        assert [violation.message for violation in violations] == [_DECLARED_ASSIGN, _DECLARED_IF]
+        # The local stands on both forms. The test reads ctx, which the declared form
+        # does not have, and the helper call names nothing.
+        assert [violation.message for violation in violations] == [
+            _DECLARED_READS_A_NAME,
+            _DECLARED_CALL_STATEMENT,
+        ]
         assert {violation.code for violation in violations} == {CODE}
 
     def test_a_default_or_a_third_parameter_stays_declared(self) -> None:
@@ -272,33 +391,36 @@ class TestCtxFormPureBuildSuite:
         keyword = """
             class Suite(TestComponent):
                 def build_suite(self, *, ctx: Mapping[str, str]) -> TestComponent:
-                    names = ["flash-target"]
-                    return self.sequence(names)
+                    if ctx["incoming"] == "1.02":
+                        return self.sequence(["flash-bridge"])
+                    return self.sequence(["flash-target"])
         """
         star = """
             class Suite(TestComponent):
                 def build_suite(self, ctx: Mapping[str, str], *extra: object) -> TestComponent:
-                    names = ["flash-target"]
-                    return self.sequence(names)
+                    if ctx["incoming"] == "1.02":
+                        return self.sequence(["flash-bridge"])
+                    return self.sequence(["flash-target"])
         """
         double = """
             class Suite(TestComponent):
                 def build_suite(self, ctx: Mapping[str, str], **extra: object) -> TestComponent:
-                    names = ["flash-target"]
-                    return self.sequence(names)
+                    if ctx["incoming"] == "1.02":
+                        return self.sequence(["flash-bridge"])
+                    return self.sequence(["flash-target"])
         """
 
         assert [violation.message for violation in _check(optional)] == [
-            _DECLARED_ASSIGN,
-            _DECLARED_IF,
+            _DECLARED_READS_A_NAME,
+            _DECLARED_CALL_STATEMENT,
         ]
         assert [violation.message for violation in _check(third)] == [
-            _DECLARED_ASSIGN,
-            _DECLARED_IF,
+            _DECLARED_READS_A_NAME,
+            _DECLARED_CALL_STATEMENT,
         ]
-        assert [violation.message for violation in _check(keyword)] == [_DECLARED_ASSIGN]
-        assert [violation.message for violation in _check(star)] == [_DECLARED_ASSIGN]
-        assert [violation.message for violation in _check(double)] == [_DECLARED_ASSIGN]
+        assert [violation.message for violation in _check(keyword)] == [_DECLARED_READS_A_NAME]
+        assert [violation.message for violation in _check(star)] == [_DECLARED_READS_A_NAME]
+        assert [violation.message for violation in _check(double)] == [_DECLARED_READS_A_NAME]
 
     def test_self_assignment_augmented_assignment_and_a_loop_stay_flagged(self) -> None:
         source = """
@@ -708,7 +830,7 @@ async def test_setdefault_on_a_key_configure_provided_is_a_finding_and_composes(
     assert (await _suite(source).run()).state is State.PASS
 
 
-_NO_COMPOSITION = "every path through a ctx-form build_suite returns its composition"
+_NO_COMPOSITION = "every path through build_suite returns its composition"
 _RUNS_OFF_THE_END = (2, 5, f"logic in build_suite: a path ends without a return; {_NO_COMPOSITION}")
 _RETURNS_NOTHING = f"logic in build_suite: return hands back nothing; {_NO_COMPOSITION}"
 _BRIDGE_FIRST = (
@@ -824,6 +946,49 @@ _REPORTED_AS_ITSELF: dict[str, tuple[str, ...]] = {
 }
 
 
+# Shapes whose only finding on the declared form is not the one under test: a bare
+# call is a statement there, so each of these draws that finding as well.
+_HOLDS_A_BARE_CALL = frozenset(
+    {
+        "a branch calls a helper and does not return",
+        "locals and a helper call come before the return",
+    }
+)
+
+
+def _declared_form(*body: str) -> str:
+    """The ``_ctx_form`` body with no snapshot: each ctx read becomes one ``__init__`` stored.
+
+    The two signatures are of a length, so every line and column the ctx-form tests
+    pin holds here too.
+    """
+    ctx_form = _ctx_form(*body, returns=False)
+    declared = (
+        ctx_form.replace(
+            "def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:",
+            "def build_suite(self) -> TestComponent:",
+        )
+        .replace('ctx["incoming"]', "self._incoming")
+        .replace('ctx["board"]', "self._board")
+    )
+    assert "ctx" not in declared
+    return declared
+
+
+def _both_forms(shapes: dict[str, tuple[str, ...]]) -> list[Any]:
+    """Each shape once as the ctx form and once as the declared form."""
+    return [
+        pytest.param(form(*body), id=f"{name}-{form.__name__.strip('_')}")
+        for name, body in shapes.items()
+        for form in (_ctx_lines, _declared_form)
+        if not (form is _declared_form and name in _HOLDS_A_BARE_CALL)
+    ]
+
+
+def _ctx_lines(*body: str) -> str:
+    return _ctx_form(*body, returns=False)
+
+
 def _located(violations: list[Violation]) -> list[tuple[int, int, str]]:
     return [(v.line, v.column, v.message) for v in violations]
 
@@ -832,29 +997,25 @@ def _kinds(violations: list[Violation]) -> list[tuple[int, str]]:
     return [(v.line, v.message.split(":")[1].split()[0]) for v in violations]
 
 
-class TestCtxFormReturnsOnEveryPath:
-    @pytest.mark.parametrize("shape", _A_PATH_RUNS_OFF_THE_END)
-    def test_a_path_that_runs_off_the_end_is_a_finding_on_the_def(self, shape: str) -> None:
-        source = _ctx_form(*_A_PATH_RUNS_OFF_THE_END[shape], returns=False)
-
+class TestEveryPathReturns:
+    @pytest.mark.parametrize("source", _both_forms(_A_PATH_RUNS_OFF_THE_END))
+    def test_a_path_that_runs_off_the_end_is_a_finding_on_the_def(self, source: str) -> None:
         assert _located(_check(source)) == [_RUNS_OFF_THE_END]
 
-    @pytest.mark.parametrize("shape", _EVERY_PATH_RETURNS)
-    def test_a_body_that_returns_on_every_path_is_quiet(self, shape: str) -> None:
-        source = _ctx_form(*_EVERY_PATH_RETURNS[shape], returns=False)
-
+    @pytest.mark.parametrize("source", _both_forms(_EVERY_PATH_RETURNS))
+    def test_a_body_that_returns_on_every_path_is_quiet(self, source: str) -> None:
         assert _check(source) == []
 
+    @pytest.mark.parametrize("form", [_ctx_lines, _declared_form])
     @pytest.mark.parametrize("nothing", ["return", "return None"])
     def test_a_return_that_hands_back_nothing_is_a_finding_where_it_stands(
-        self, nothing: str
+        self, nothing: str, form: Any
     ) -> None:
-        alone = _ctx_form(nothing, returns=False)
-        in_a_branch = _ctx_form(
+        alone = form(nothing)
+        in_a_branch = form(
             'if ctx["incoming"] == "1.02":',
             f"    {nothing}",
             f"return {_TARGET_ALONE}",
-            returns=False,
         )
 
         assert _located(_check(alone)) == [(3, 9, _RETURNS_NOTHING)]
@@ -907,21 +1068,15 @@ class TestCtxFormReturnsOnEveryPath:
 
         assert _located(_check(source)) == [_RUNS_OFF_THE_END]
 
-    def test_the_declared_form_is_not_held_to_it(self) -> None:
-        branch = """
-            class Suite(TestComponent):
-                def build_suite(self) -> TestComponent:
-                    if self._fast:
-                        return self.test("quick", self._quick)
-        """
-        nothing = """
-            class Suite(TestComponent):
-                def build_suite(self) -> TestComponent:
-                    return None
-        """
+    def test_a_declared_branch_that_calls_a_helper_draws_both_findings(self) -> None:
+        source = _declared_form(
+            *_A_PATH_RUNS_OFF_THE_END["a branch calls a helper and does not return"]
+        )
 
-        assert [violation.message for violation in _check(branch)] == [_DECLARED_IF]
-        assert _check(nothing) == []
+        assert _located(_check(source)) == [
+            _RUNS_OFF_THE_END,
+            (4, 13, _DECLARED_CALL_STATEMENT),
+        ]
 
 
 class TestPureBuildSuiteAtTheCommandLine:
@@ -935,5 +1090,6 @@ class TestPureBuildSuiteAtTheCommandLine:
 
         assert status == EXIT_VIOLATIONS
         lines = out.getvalue().splitlines()
-        assert lines[0].startswith(f"{fixtures / 'seeded_suite.py'}:26:9: {CODE} ")
+        # The local the seed sits in may stand on the declared form; the lambda in it may not.
+        assert lines[0].startswith(f"{fixtures / 'seeded_suite.py'}:26:44: {CODE} ")
         assert lines[-1] == "Found 1 violation."

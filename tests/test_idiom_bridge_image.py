@@ -24,13 +24,15 @@ from hilt_check.rules.pure_build_suite import PureBuildSuiteRule
 
 _IDIOMS = Path(__file__).resolve().parents[1] / "docs" / "idioms.md"
 _FENCE = re.compile(r"^```(?P<lang>[\w-]*)\s*$")
-_DECLARED_ASSIGN = (
-    "logic in build_suite: Assign statement; "
-    "build_suite is a table of contents — declare the composition in one return"
+_DECLARED_READS_A_NAME = (
+    "logic in build_suite: Name in the if test; "
+    "a declared build_suite branches only on what __init__ stored, "
+    "an attribute of self or a literal"
 )
-_DECLARED_IF = (
-    "logic in build_suite: If statement; "
-    "build_suite is a table of contents — declare the composition in one return"
+_DECLARED_CALL_STATEMENT = (
+    "logic in build_suite: Expr statement; "
+    "a declared build_suite may name a local or branch on what __init__ stored, "
+    "and it declares the composition in its returns"
 )
 _FLASH = "fwctl flash "
 
@@ -135,7 +137,12 @@ class TestBridgeImageIdiom:
         )
         violations = sorted(PureBuildSuiteRule().check(SuiteModule(Path("idioms.md"), source)))
 
-        assert [violation.message for violation in violations] == [_DECLARED_ASSIGN, _DECLARED_IF]
+        # The declared form may name the local. It may not branch on what setup read,
+        # and it may not call a helper for its effect.
+        assert [violation.message for violation in violations] == [
+            _DECLARED_READS_A_NAME,
+            _DECLARED_CALL_STATEMENT,
+        ]
 
     async def test_revision_1_02_flashes_the_bridge_before_the_target(
         self, install_mock_connector: ConnectorInstaller

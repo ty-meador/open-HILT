@@ -1,12 +1,17 @@
-"""``hilt/pure-build-suite`` — ``build_suite`` is a table of contents, not a program.
+"""``hilt/pure-build-suite`` — ``build_suite`` declares its composition in its returns.
 
 A declared ``build_suite(self)`` declares its composition the way a document declares
-its outline: one ``return`` of nested ``self.test`` / ``self.sequence`` /
-``self.parallel`` calls. That declarativeness is a defended convention, not something
-the language makes impossible to violate, which is exactly why a rule exists for it.
-Logic in the declared form hides which claims a run will make until the run happens;
-the Floor Technician reading the summary tree, and the reviewer reading the source,
-both deserve to see the same list.
+its outline: nested ``self.test`` / ``self.sequence`` / ``self.parallel`` calls. It
+may name a local and branch with ``if`` on what ``__init__`` stored, so a claim that
+exists for one part number and not another is chosen where the tree is built (issue
+#185). The test of that ``if`` reads attributes of ``self`` and literals and nothing
+else. ``self`` is frozen after ``__init__``, so the preview, the run-entry walk, a
+``run(subtree=...)`` check, and the Inspector's Re-Run compare all get the same tree
+from one instance. A test that called something, or read a local, the environment, a
+file, or the clock, could hand two of those callers two different trees.
+Declarativeness is a defended convention, not something the language makes impossible
+to violate, which is exactly why a rule exists for it: the Floor Technician reading the
+summary tree, and the reviewer reading the source, both deserve to see the list.
 
 ``build_suite(self, ctx)`` composes the procedure from the setup snapshot. It may name
 locals, call a helper, and branch with ``if`` before it returns. The claims it calls
@@ -15,10 +20,18 @@ does not compose: the run stops there, after setup has already touched the bench
 
 Flagged on the declared form:
 
-- any statement other than the docstring and a single ``return``;
-- inside the returned expression: conditionals (``x if c else y``, ``and``/``or``,
-  comparisons), comprehensions that carry an ``if`` filter, lambdas, ``await``,
-  ``yield``, and walrus assignments.
+- any statement other than the docstring, a local assignment, an ``if``, and a
+  ``return``. A bare call is flagged here although the ctx form allows it: it names
+  nothing, and on this form it could only change what the next call composes;
+- in an ``if`` test, anything but an attribute or subscript read rooted at ``self``,
+  a literal, and the operators that join them. A call, a local name, a module name,
+  and a conditional expression are each a finding;
+- the ctx form's path checks below: a second top-level ``return``, a statement after
+  the ``return``, and a path that hands back no composition;
+- inside an assigned or returned expression: conditionals (``x if c else y``,
+  ``and``/``or``, comparisons), comprehensions that carry an ``if`` filter, lambdas,
+  ``await``, ``yield``, and walrus assignments. An ``if`` statement is the one way the
+  declared form chooses.
 
 Flagged on the ctx form:
 
@@ -81,12 +94,15 @@ from hilt_check.calling_convention import takes_composition_ctx
 from hilt_check.model import Rule, SuiteModule, Violation
 
 _BUILD_SUITE = "build_suite"
-_DECLARED_STATEMENT = "build_suite is a table of contents — declare the composition in one return"
+_DECLARED_STATEMENT = (
+    "a declared build_suite may name a local or branch on what __init__ stored, "
+    "and it declares the composition in its returns"
+)
 _CTX_STATEMENT = (
     "a ctx-form build_suite may name a local, call a helper, or branch on ctx, "
     "and it declares the composition in its returns"
 )
-_NO_COMPOSITION = "every path through a ctx-form build_suite returns its composition"
+_NO_COMPOSITION = "every path through build_suite returns its composition"
 # The methods a mapping changes itself through. A plain name: the tests build their
 # table from this set, so a method added here is proven against every receiver.
 SNAPSHOT_WRITES = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
@@ -112,7 +128,20 @@ _COMPREHENSIONS = (
     ast.GeneratorExp,
 )
 
-# Compound statements a ctx-form body may not hold. Each is reported as itself, and
+# What a declared ``if`` test may combine its reads with. Each hands back a value made
+# only from its operands, so it can choose nothing that ``__init__`` did not store.
+_IDENTITY_OPERATORS: tuple[type[ast.AST], ...] = (
+    ast.Compare,
+    ast.BoolOp,
+    ast.UnaryOp,
+    ast.BinOp,
+    ast.Tuple,
+    ast.List,
+    ast.Set,
+    ast.Slice,
+)
+
+# Compound statements a build_suite body may not hold. Each is reported as itself, and
 # what it does to control is not worked out: a loop may run no times, a ``with`` may
 # swallow what its body raised, a ``match`` may or may not be exhaustive.
 _UNMODELLED_FLOW: tuple[type[ast.stmt], ...] = (
@@ -133,7 +162,10 @@ class PureBuildSuiteRule(Rule):
     """Flag statements and control-flow expressions inside ``build_suite``."""
 
     code = "hilt/pure-build-suite"
-    summary = "build_suite(self) is one return; build_suite(self, ctx) may name locals and branch"
+    summary = (
+        "build_suite(self) may branch on what __init__ stored; "
+        "build_suite(self, ctx) may also branch on ctx; every path returns a composition"
+    )
 
     def check(self, module: SuiteModule) -> Iterable[Violation]:
         """Report statements and control flow inside ``build_suite``.
@@ -147,65 +179,43 @@ class PureBuildSuiteRule(Rule):
                     yield from self._check_body(module, member)
 
     def _check_body(self, module: SuiteModule, function: _Function) -> Iterable[Violation]:
+        # Both forms walk the same statements and paths. What differs is what an ``if``
+        # may test and whether a bare call may stand, so the declared form carries its
+        # receiver's name and the ctx form carries ``None``. The declared form has no
+        # snapshot, so no name can hold one.
         if takes_composition_ctx(function):
-            findings, _ = self._check_ctx_statements(
-                module,
-                function.body,
-                frozenset({_snapshot_name(function)}),
-                leading_docstring=True,
-            )
-            yield from findings
-            if _can_end_without_return(function.body):
-                # Anchored on the ``def``: the path is a property of the whole body,
-                # and the statement it leaves through may be a correct ``if``.
-                yield module.violation(
-                    function,
-                    self.code,
-                    f"logic in build_suite: a path ends without a return; {_NO_COMPOSITION}",
-                )
-            return
-        statements = list(function.body)
-        if statements and _is_docstring(statements[0]):
-            statements = statements[1:]
-        returns = [s for s in statements if isinstance(s, ast.Return)]
-        for statement in statements:
-            if isinstance(statement, ast.Return):
-                continue
+            receiver, snapshot_names = None, frozenset({_snapshot_name(function)})
+        else:
+            receiver, snapshot_names = _receiver_name(function), frozenset[str]()
+        findings, _ = self._check_statements(
+            module, function.body, snapshot_names, receiver=receiver, leading_docstring=True
+        )
+        yield from findings
+        if _can_end_without_return(function.body):
+            # Anchored on the ``def``: the path is a property of the whole body, and
+            # the statement it leaves through may be a correct ``if``.
             yield module.violation(
-                statement,
+                function,
                 self.code,
-                "logic in build_suite: "
-                f"{type(statement).__name__} statement; {_DECLARED_STATEMENT}",
+                f"logic in build_suite: a path ends without a return; {_NO_COMPOSITION}",
             )
-        for statement in returns[1:]:
-            yield module.violation(
-                statement, self.code, "logic in build_suite: more than one return"
-            )
-        for statement in returns[:1]:
-            if statement.value is not None:
-                # The declared form has no snapshot, so no name can hold one.
-                yield from _logic_in(
-                    module,
-                    self.code,
-                    statement.value,
-                    allow_comparison=False,
-                    snapshot_names=frozenset(),
-                )
 
-    def _check_ctx_statements(
+    def _check_statements(
         self,
         module: SuiteModule,
         statements: list[ast.stmt],
         snapshot_names: frozenset[str],
         *,
+        receiver: str | None,
         leading_docstring: bool,
     ) -> tuple[list[Violation], frozenset[str]]:
-        """Findings in one block of a ctx-form body, and the snapshot's names after it.
+        """Findings in one block of a ``build_suite`` body, and the snapshot's names after it.
 
         ``snapshot_names`` is every name that may hold the snapshot where the block
         starts. The set is carried from statement to statement because one spelling,
         ``saved.pop()``, is a snapshot write or a harmless call depending on what
-        ``saved`` was last bound to.
+        ``saved`` was last bound to. ``receiver`` names ``self`` on the declared form
+        and is ``None`` on the ctx form.
         """
         body = list(statements)
         if leading_docstring and body and _is_docstring(body[0]):
@@ -230,33 +240,56 @@ class PureBuildSuiteRule(Rule):
                         )
                     )
                 else:
-                    findings.extend(self._check_ctx_expression(module, value, snapshot_names))
+                    findings.extend(self._check_expression(module, value, snapshot_names))
                 returned = True
             elif returned:
-                findings.append(self._statement(module, statement))
+                findings.append(self._statement(module, statement, receiver))
             else:
-                inner, snapshot_names = self._ctx_statement(module, statement, snapshot_names)
+                inner, snapshot_names = self._body_statement(
+                    module, statement, snapshot_names, receiver
+                )
                 findings.extend(inner)
         return findings, snapshot_names
 
-    def _ctx_statement(
-        self, module: SuiteModule, statement: ast.stmt, snapshot_names: frozenset[str]
+    def _body_statement(
+        self,
+        module: SuiteModule,
+        statement: ast.stmt,
+        snapshot_names: frozenset[str],
+        receiver: str | None,
     ) -> tuple[list[Violation], frozenset[str]]:
-        """Findings in one statement of a ctx-form body, and the snapshot's names after it.
+        """Findings in one statement of a ``build_suite`` body, and the snapshot's names after it.
 
-        A local name, a helper call, and an ``if`` may stand. Anything else is the
-        finding itself. The rule does not look inside a statement it reports, so a
-        name bound in there is not followed: the body is already red.
+        A local name and an ``if`` may stand on both forms, and a helper call on the ctx
+        form. Anything else is the finding itself. The rule does not look inside a
+        statement it reports, so a name bound in there is not followed: the body is
+        already red.
         """
         if isinstance(statement, ast.If):
-            test = self._check_ctx_expression(
-                module, statement.test, snapshot_names, condition=True
+            if receiver is None:
+                test = self._check_expression(
+                    module, statement.test, snapshot_names, condition=True
+                )
+            else:
+                test = [
+                    module.violation(
+                        node,
+                        self.code,
+                        f"logic in build_suite: {type(node).__name__} in the if test; "
+                        "a declared build_suite branches only on what __init__ stored, "
+                        f"an attribute of {receiver} or a literal",
+                    )
+                    for node in _outside_identity(statement.test, receiver)
+                ]
+            body, after_body = self._check_statements(
+                module, statement.body, snapshot_names, receiver=receiver, leading_docstring=False
             )
-            body, after_body = self._check_ctx_statements(
-                module, statement.body, snapshot_names, leading_docstring=False
-            )
-            orelse, after_orelse = self._check_ctx_statements(
-                module, statement.orelse, snapshot_names, leading_docstring=False
+            orelse, after_orelse = self._check_statements(
+                module,
+                statement.orelse,
+                snapshot_names,
+                receiver=receiver,
+                leading_docstring=False,
             )
             # Either branch may have run, so a name either one left holding the
             # snapshot may hold it. A missed write stops a run after setup; a finding
@@ -270,20 +303,23 @@ class PureBuildSuiteRule(Rule):
             after = snapshot_names
             for target in targets:
                 after = _bind(target, value, snapshot_names, after)
-            return self._check_ctx_expression(module, value, snapshot_names), after
+            return self._check_expression(module, value, snapshot_names), after
         call = _expression_call(statement)
-        if call is not None:
-            return self._check_ctx_expression(module, call, snapshot_names), snapshot_names
-        return [self._statement(module, statement)], snapshot_names
+        if call is not None and receiver is None:
+            return self._check_expression(module, call, snapshot_names), snapshot_names
+        return [self._statement(module, statement, receiver)], snapshot_names
 
-    def _statement(self, module: SuiteModule, statement: ast.stmt) -> Violation:
+    def _statement(
+        self, module: SuiteModule, statement: ast.stmt, receiver: str | None
+    ) -> Violation:
+        allowed = _CTX_STATEMENT if receiver is None else _DECLARED_STATEMENT
         return module.violation(
             statement,
             self.code,
-            f"logic in build_suite: {type(statement).__name__} statement; {_CTX_STATEMENT}",
+            f"logic in build_suite: {type(statement).__name__} statement; {allowed}",
         )
 
-    def _check_ctx_expression(
+    def _check_expression(
         self,
         module: SuiteModule,
         expression: ast.expr,
@@ -291,9 +327,10 @@ class PureBuildSuiteRule(Rule):
         *,
         condition: bool = False,
     ) -> list[Violation]:
-        """Findings in one expression of a ctx-form body.
+        """Findings in an assigned or returned expression, or in a ctx-form ``if`` test.
 
-        ``condition`` marks an ``if`` test, the one place a comparison may stand.
+        ``condition`` marks a ctx-form ``if`` test, the one place a comparison may stand.
+        A declared ``if`` test is held to ``_outside_identity`` instead.
         """
         findings = _logic_in(
             module,
@@ -350,10 +387,41 @@ def _logic_in(
             )
 
 
+def _outside_identity(test: ast.expr, receiver: str) -> Iterable[ast.expr]:
+    """The parts of a declared ``if`` test that read something ``__init__`` did not store.
+
+    An attribute or subscript read rooted at ``receiver`` reads the frozen instance,
+    and a literal is the same on every call. ``_IDENTITY_OPERATORS`` only join those.
+    Anything else is yielded once, without looking inside it: a call may read the
+    clock or a file, a local may hold what a call returned, and a module name may be
+    rebound. Each of those could hand two callers two trees from one instance. A
+    subscript's index is a read of its own and is held to the same test.
+    """
+    if isinstance(test, ast.Constant):
+        return
+    if isinstance(test, ast.Attribute | ast.Subscript):
+        if isinstance(test, ast.Subscript):
+            yield from _outside_identity(test.slice, receiver)
+        base = test.value
+        if isinstance(base, ast.Name) and base.id == receiver:
+            return
+        if isinstance(base, ast.Attribute | ast.Subscript):
+            yield from _outside_identity(base, receiver)
+            return
+        yield base
+        return
+    if isinstance(test, _IDENTITY_OPERATORS):
+        for child in ast.iter_child_nodes(test):
+            if isinstance(child, ast.expr):
+                yield from _outside_identity(child, receiver)
+        return
+    yield test
+
+
 def _can_end_without_return(statements: list[ast.stmt]) -> bool:
     """Whether control can run off the end of ``statements`` and hand back ``None``.
 
-    Exact for what a ctx-form body may hold. A local assignment and a helper call run
+    Exact for what either form's body may hold. A local assignment and a helper call run
     on to the next statement. A ``return`` does not. An ``if`` runs on unless both
     branches end, and a missing ``else`` is an empty branch, which always runs on:
     that is the ``if`` whose only ``return`` sits inside it.
@@ -467,6 +535,16 @@ def _expression_call(statement: ast.stmt) -> ast.Call | None:
     if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
         return statement.value
     return None
+
+
+def _receiver_name(function: _Function) -> str:
+    """The first positional parameter: the instance a declared ``if`` may read.
+
+    ``self`` when there is none. Tier 2 refuses such a ``build_suite``, so the name
+    only shapes the message.
+    """
+    positional = function.args.posonlyargs + function.args.args
+    return positional[0].arg if positional else "self"
 
 
 def _snapshot_name(function: _Function) -> str:

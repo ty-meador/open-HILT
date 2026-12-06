@@ -29,9 +29,10 @@ Integration hooks retain their separate before/after context objects.
 
 A declared `build_suite(self)` still builds from construction inputs. A suite can
 now declare `build_suite(self, ctx: MyCtx)` to choose its procedure after setup.
-`hilt/pure-build-suite` keeps the declared form to one `return`. The ctx form may
-name a local, call a helper, and branch on the snapshot, and every path through it
-returns a composition. A hardware-free preview walks only the declared form. See
+`hilt/pure-build-suite` lets the declared form name a local and branch with `if` on
+what `__init__` stored: the test reads attributes of `self` and literals only (#185).
+The ctx form may also call a helper and branch on the snapshot. Every path through
+either form returns a composition. A hardware-free preview walks only the declared form. See
 [the idiom](idioms.md#the-procedure-comes-from-incoming-state-the-claim-set-comes-from-identity).
 The snapshot contains this instance's setup return. Read entries as plain JSON
 data. Lists and dictionaries come back as detached copies. An entry containing
