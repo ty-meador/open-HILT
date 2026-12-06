@@ -48,15 +48,16 @@ leave a fresh Unreleased section above it. Use the
 - `hilt run` exits `3` with one error line when the suite's declared composition is
   refused. The line names the suite, the line of `build_suite` to fix, and what was
   wrong with it. Before, the command printed a traceback and exited `1`, the status
-  for Fail, for a unit no step had touched. To make the check, the command composes
-  the declared tree once before it calls `run()` (#184).
+  for Fail, for a unit no step had touched. The command makes no check of its own:
+  it reports what the one walk at the start of `run()` refused, and a fault from
+  later in the run is never reported this way (#184).
 - A composition refused after setup has used the bench is a verdict. When a
   `build_suite(self, ctx)` raises, or a declared component it composes is malformed,
   the suite settles **Fail** exactly as it does when its `configure()` raises: a
   `ContractViolation` with `bug: true`, or the author's `TestFailure` as raised.
   `cleanup()` runs and `result.json` is written (#184).
 - A `build_suite` that returns anything but a component is a `ContractViolation`
-  naming the node. Before, a branch with no `return` raised an `AttributeError` about
+  naming the node and where that `build_suite` is defined. Before, a branch with no `return` raised an `AttributeError` about
   a framework attribute. A method write on the ctx `build_suite(self, ctx)` receives
   (`pop`, `popitem`, `clear`, `update`, `del`, `|=`, or `setdefault` of a key
   `configure()` did not provide) raises `ContextImmutable`, as the same call does on

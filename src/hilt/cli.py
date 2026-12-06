@@ -45,11 +45,11 @@ import sys
 import traceback
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, TracebackType
 from typing import Any, NoReturn, TextIO, cast, final
 
 from hilt.artifacts import record_json
-from hilt.base import TestComponent, declared_tree
+from hilt.base import TestComponent, refused_at_entry
 from hilt.errors import FrameworkContractViolation, HiltError
 from hilt.inspector_app import InspectorApp
 from hilt.inspector_artifacts import ArtifactDiagnostic
@@ -84,8 +84,12 @@ class UsageError(Exception):
 _FRAMEWORK_SOURCE = Path(__file__).resolve().parent
 
 
-def _authored_line(error: BaseException) -> str | None:
-    """Name the line of ``build_suite`` an error came through, as ``file:line``, or ``None``.
+def _authored_line(walk: TracebackType) -> str | None:
+    """Name the line of ``build_suite`` a refusal came through, as ``file:line``, or ``None``.
+
+    ``walk`` is the traceback from the walk at run entry down. The frames above it are
+    the command's own and the event loop's, and the loop's would otherwise pass for a
+    line the author wrote.
 
     The innermost frame is rarely the author's: it is the framework's factory, or a
     library their helper called, and neither says which declaration to open. The
@@ -93,7 +97,7 @@ def _authored_line(error: BaseException) -> str | None:
     package whose caller is inside it is the ``build_suite`` that was being composed,
     at the line the refusal came back through.
     """
-    frames = traceback.extract_tb(error.__traceback__)
+    frames = traceback.extract_tb(walk)
     foreign = [Path(frame.filename).resolve().parent != _FRAMEWORK_SOURCE for frame in frames]
     for index in range(len(frames) - 1, 0, -1):
         if foreign[index] and not foreign[index - 1]:
@@ -170,31 +174,35 @@ class SuiteLoader:
             raise UsageError(f"{suite_class.__qualname__}: {exc}") from exc
 
     @staticmethod
-    def check_declaration(suite: TestComponent) -> None:
-        """Compose the declared tree once, or raise ``UsageError`` naming what to fix.
+    def entry_refusal(suite: TestComponent, error: Exception) -> UsageError | None:
+        """The usage error for a composition refused at run entry, or ``None`` for any other fault.
 
-        ``run()`` makes this same walk and raises what it finds, which suits a
-        developer's own harness. From the command line that exception was a traceback
-        and exit status 1, which a station script reads as a unit that Failed, for a
-        unit no step had touched. Made here, the refusal is what it is: a suite that
-        could not be put together, reported in one line, with nothing run (issue #184).
+        ``run()`` composes the declared tree once before it starts anything and raises
+        what it finds, which suits a developer's own harness. From the command line
+        that exception was a traceback and exit status 1, which a station script reads
+        as a unit that Failed, for a unit no step had touched. Translated here, the
+        refusal is what it is: a suite that could not be put together, reported in
+        one line, with nothing run (issue #184).
+
+        The walk inside ``run()`` is the only one made. A check of the command's own
+        ahead of it would compose a tree that ``run()`` then composes again, and a
+        declaration that answers differently the second time would leave as a
+        traceback after all.
 
         Only what the suite's own code raised is translated. A framework fault keeps
         its traceback, because the maintainers need it and the author cannot act on it.
         """
-        try:
-            declared_tree(suite)
-        except FrameworkContractViolation:
-            raise
-        except Exception as exc:
-            name = type(suite).__qualname__
-            where = _authored_line(exc)
-            at = "" if where is None else f" at {where}"
-            what = str(exc) if isinstance(exc, HiltError) else f"{type(exc).__name__}: {exc}"
-            raise UsageError(
-                f"{name}: the suite's declared composition was refused{at}: {what}. "
-                "Fix that build_suite and run again; nothing ran and no evidence was written"
-            ) from exc
+        walk = refused_at_entry(error)
+        if walk is None or isinstance(error, FrameworkContractViolation):
+            return None
+        name = type(suite).__qualname__
+        where = _authored_line(walk)
+        at = "" if where is None else f" at {where}"
+        what = str(error) if isinstance(error, HiltError) else f"{type(error).__name__}: {error}"
+        return UsageError(
+            f"{name}: the suite's declared composition was refused{at}: {what}. "
+            "Fix that build_suite and run again; nothing ran and no evidence was written"
+        )
 
     @staticmethod
     def canonical(target: str, suite_class: type[TestComponent]) -> str:
@@ -420,14 +428,19 @@ class HiltCommand:
         loader = SuiteLoader()
         suite_class = loader.load(args.target)
         suite = loader.construct(suite_class)
-        loader.check_declaration(suite)
         self._attach_console_log()
-        result = asyncio.run(
-            suite.run(
-                env=self._run_env(args.artifact_root),
-                suite_target=loader.canonical(args.target, suite_class),
+        try:
+            result = asyncio.run(
+                suite.run(
+                    env=self._run_env(args.artifact_root),
+                    suite_target=loader.canonical(args.target, suite_class),
+                )
             )
-        )
+        except Exception as exc:
+            refusal = loader.entry_refusal(suite, exc)
+            if refusal is None:
+                raise
+            raise refusal from exc
         self._render(result, json_out=args.json, junit=args.junit)
         return _EXIT_BY_STATE[result.state]
 

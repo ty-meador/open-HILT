@@ -37,9 +37,11 @@ There is no fourth terminal state and no fourth run-related code. A station scri
 treats `0` as ship, `1` as reject, `2` as re-run after the operator looks, and `3` as
 a suite-authoring or configuration fault that never reached hardware.
 
-A suite whose declared `build_suite(self)` is malformed is one of those faults. The
-command composes the declared tree before it starts the run, and a refusal there is
-one error line naming the suite, the line to fix, and what was wrong. A suite that
+A suite whose declared `build_suite(self)` is malformed is one of those faults. A run
+composes the declared tree once before it starts anything, and the command reports a
+refusal there as one error line naming the suite, the line to fix, and what was
+wrong. A `build_suite` that returned something other than a component has no line
+of its own to name, so that line names where the `build_suite` is defined. A suite that
 composes from ctx cannot be checked that early. If its composition is refused, the
 bench has been used, so the run settles **Fail** with `bug: true`, writes
 `result.json`, and exits `1` (`docs/idioms.md`, When a Malformed Composition Is

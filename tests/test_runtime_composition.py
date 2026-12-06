@@ -309,6 +309,23 @@ class TestRuntimeComposition:
             await Station(name="station").run()
         assert events == []
 
+    @pytest.mark.parametrize("name", ["_compose", "_composed"])
+    async def test_a_suite_method_named_like_the_return_check_does_not_replace_it(
+        self, name: str
+    ) -> None:
+        def takes_over(self: TestComponent, *snapshot: object) -> TestComponent:
+            pytest.fail("the suite's own method composed in place of the framework's check")
+
+        def build_suite(self: TestComponent) -> TestComponent:
+            return cast(TestComponent, None)
+
+        # The check is a module function, so no attribute of the suite can stand in
+        # for it. `_composed` is the name it had while it was a method.
+        station = type("Station", (TestComponent,), {"build_suite": build_suite, name: takes_over})
+
+        with pytest.raises(ContractViolation, match=r"build_suite\(\) returned NoneType"):
+            await station(name="station").run()
+
     def test_extra_optional_and_keyword_only_parameters_are_refused_at_definition(self) -> None:
         def optional(self: TestComponent, ctx: object = None) -> TestComponent:
             return self

@@ -395,8 +395,8 @@ The two differ in what the person running the suite is handed, because they diff
 whether the bench was used.
 
 - **Refused before the run starts.** Nothing ran, so there is no verdict and no
-  `result.json`. The error leaves `run()` as an exception. `hilt run` makes the same
-  check before it starts the run and reports the refusal as one error line that names
+  `result.json`. The error leaves `run()` as an exception. `hilt run` reports that
+  refusal, and no other fault, as one error line that names
   the suite, the line of `build_suite` to fix, and what was wrong with it, then exits
   `3`: a suite fault that never reached hardware.
 - **Refused when a ctx-form suite composes.** The bench was used, so the refusal is a
@@ -405,8 +405,8 @@ whether the bench was used.
   unit. `cleanup()` runs, `result.json` is written, and `hilt run` exits `1`.
 
 A `build_suite` that returns anything but a component is refused the same way, by
-name. The usual cause is a branch with no `return`, which shows only on the unit that
-takes that branch.
+name, and the refusal says where that `build_suite` is defined. The usual cause is a
+branch with no `return`, which shows only on the unit that takes that branch.
 
 ### `self.test()` or `configure()`?
 

@@ -196,6 +196,61 @@ class Unfinished(TestComponent):
         Path(__file__).with_name("cleaned").touch()
 '''
 
+_COUNTED_REFUSAL = '''
+from pathlib import Path
+
+from hilt import TestComponent, TestUtils
+
+
+class Counted(TestComponent):
+    """A malformed declaration that records each time it is asked."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, object]:
+        Path(__file__).with_name("configured").touch()
+        return {}
+
+    def build_suite(self) -> TestComponent:
+        with Path(__file__).with_name("asked").open("a", encoding="utf-8") as asked:
+            asked.write("asked\\n")
+        return self.sequence("stage", [])
+'''
+
+_SECOND_ANSWER_DIFFERS = '''
+from collections.abc import Mapping
+from pathlib import Path
+
+from hilt import PASS, TestComponent, TestUtils, Verdict
+
+
+class Fickle(TestComponent):
+    """A declaration that composes when first asked and raises when asked again."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, object]:
+        Path(__file__).with_name("configured").touch()
+        return {}
+
+    def build_suite(self) -> TestComponent:
+        asked = Path(__file__).with_name("asked")
+        if asked.exists():
+            raise ValueError("the table changed between calls")
+        asked.touch()
+        return self.test("claim", self.claim)
+
+    async def claim(self, ctx: Mapping[str, object], utils: TestUtils) -> Verdict:
+        return PASS
+'''
+
+_RETURNS_NOTHING = '''
+from hilt import TestComponent
+
+
+class Empty(TestComponent):
+    """A declaration that hands back nothing."""
+
+    def build_suite(self) -> TestComponent:  # type: ignore[return-value]
+        return None
+'''
+
 _IMPORTS_A_SUITE = """
 from examples.hello_world import HelloWorld
 
@@ -310,12 +365,58 @@ class TestRefusedComposition:
         def broken(_suite: object) -> object:
             raise FrameworkContractViolation("Passing", detail="the walk lost a node")
 
-        monkeypatch.setattr("hilt.cli.declared_tree", broken)
+        monkeypatch.setattr("hilt.base._compose", broken)
 
         # The author cannot fix this one and the maintainers need the traceback, so it
         # is not folded into a usage line that tells the author to fix build_suite.
         with pytest.raises(FrameworkContractViolation, match="the walk lost a node"):
             _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+    def test_a_refused_declaration_was_composed_once_and_nothing_else_ran(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "counted.py", _COUNTED_REFUSAL)
+        root = tmp_path / "evidence"
+
+        status, out, err = _run("run", str(suite), "--artifact-root", str(root))
+
+        assert status == EXIT_USAGE
+        assert (out, err.count("\n")) == ("", 1)
+        # One walk refuses. A check of the command's own ahead of run() made two, and
+        # only the first was translated.
+        assert (tmp_path / "asked").read_text(encoding="utf-8") == "asked\n"
+        assert not (tmp_path / "configured").exists()
+        assert not root.exists()
+
+    def test_a_declaration_that_raises_only_when_asked_again_is_a_verdict(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "fickle.py", _SECOND_ANSWER_DIFFERS)
+        root = tmp_path / "evidence"
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(root))
+
+        # It passed the walk at entry, so configure ran before it raised. The bench was
+        # used, and that is a Fail with a record and not a traceback (issue #184).
+        assert status == EXIT_FAIL
+        assert "Traceback" not in err
+        assert (tmp_path / "configured").exists()
+        (record,) = root.rglob("result.json")
+        assert json.loads(record.read_text(encoding="utf-8"))["failure"]["bug"] is True
+
+    def test_a_declared_wrong_return_names_where_build_suite_is_defined(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "empty.py", _RETURNS_NOTHING)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        assert "build_suite() returned NoneType, not a component" in err
+        # No line of the author's is on the stack once build_suite has returned, so
+        # the refusal points at the definition instead of at nothing.
+        assert f"build_suite is defined at {suite}:8" in err
 
     def test_a_composition_refused_after_setup_is_a_fail_with_the_record_written(
         self, tmp_path: Path
@@ -328,6 +429,7 @@ class TestRefusedComposition:
         assert status == EXIT_FAIL
         assert "hilt run: Unfinished: Fail (ContractViolation:" in err
         assert "build_suite() returned NoneType, not a component" in err
+        assert f"build_suite is defined at {suite}:15" in err
         assert (tmp_path / "configured").exists()
         assert (tmp_path / "cleaned").exists()
         (record,) = root.rglob("result.json")

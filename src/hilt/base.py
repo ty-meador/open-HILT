@@ -13,7 +13,7 @@ from annotationlib import Format, ForwardRef
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MethodType
+from types import MethodType, TracebackType
 from typing import Any, ClassVar, cast, final, overload
 
 from hilt.artifacts import Artifact
@@ -372,6 +372,60 @@ def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     evidence is refused instead of running the wrong node under a familiar name.
     """
     return suite._pending_summary_tree()  # pyright: ignore[reportPrivateUsage]
+
+
+def refused_at_entry(error: BaseException) -> TracebackType | None:
+    """The traceback from the walk at run entry down, when ``error`` came out of that walk.
+
+    Package-internal: ``hilt run`` asks, so that a suite that could not be put together
+    is reported as that and not as a unit that Failed (issue #184). ``run`` and
+    ``main`` make the walk through ``_declared_subtree`` and nothing else calls it, and
+    it returns before any ``configure`` starts. An error whose traceback passes through
+    it was therefore raised with the bench untouched, and a fault from later in the run
+    cannot be mistaken for one. The error itself is left as the author raised it, so a
+    developer's own harness still catches the class it always did.
+    """
+    walk = TestComponent._declared_subtree.__code__  # pyright: ignore[reportPrivateUsage]
+    step = error.__traceback__
+    while step is not None:
+        if step.tb_frame.f_code is walk:
+            return step
+        step = step.tb_next
+    return None
+
+
+def _compose(component: TestComponent[Any], *snapshot: CompositionContext) -> TestComponent[Any]:
+    """Call ``component.build_suite`` and refuse a return that is not a component.
+
+    Every composition goes through here, the walk at entry and the lifecycle alike. A
+    branch that falls off the end of ``build_suite`` returns ``None``, and the first use
+    of that value used to raise an ``AttributeError`` about a framework attribute the
+    author has never seen. The check names the node and the fix instead (issue #183). A
+    suite that branches on ctx is where a missing ``return`` is likeliest, and it shows
+    only on the unit that takes that branch.
+
+    This is a function and not a method so that no suite can replace it: a method of
+    the same name on an authored class would have taken over the check it is.
+    """
+    # The annotation is the author's promise, and this is the check of it, so the
+    # value is taken as untyped before it is tested.
+    composed = cast(object, component.build_suite(*snapshot))
+    if not isinstance(composed, TestComponent):
+        # Nothing the author wrote is on the stack by now, so no traceback can name
+        # the place. The definition is the nearest line that can be opened.
+        code = getattr(type(component).build_suite, "__code__", None)
+        defined = (
+            ""
+            if code is None
+            else f" (build_suite is defined at {code.co_filename}:{code.co_firstlineno})"
+        )
+        raise ContractViolation(
+            component.name,
+            f"build_suite() returned {type(composed).__name__}, not a component; "
+            "return self.test(...), self.sequence(...), or self.parallel(...) "
+            f"on every path through it{defined}",
+        )
+    return cast("TestComponent[Any]", composed)
 
 
 def _function(member: object) -> object:
@@ -899,29 +953,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         )
         raise ContractViolation(self.name, detail)
 
-    @final
-    def _composed(self, *snapshot: CompositionContext) -> TestComponent[Any]:
-        """Call ``build_suite`` and refuse a return that is not a component.
-
-        Every composition goes through here, the walk at entry and the lifecycle
-        alike. A branch that falls off the end of ``build_suite`` returns ``None``, and
-        the first use of that value used to raise an ``AttributeError`` about a
-        framework attribute the author has never seen. The check names the node and
-        the fix instead (issue #183). A suite that branches on ctx is where a missing
-        ``return`` is likeliest, and it shows only on the unit that takes that branch.
-        """
-        # The annotation is the author's promise, and this is the check of it, so the
-        # value is taken as untyped before it is tested.
-        composed = cast(object, self.build_suite(*snapshot))
-        if not isinstance(composed, TestComponent):
-            raise ContractViolation(
-                self.name,
-                f"build_suite() returned {type(composed).__name__}, not a component; "
-                "return self.test(...), self.sequence(...), or self.parallel(...) "
-                "on every path through it",
-            )
-        return cast("TestComponent[Any]", composed)
-
     async def cleanup(self, ctx: CtxT, utils: TestUtils[CtxT]) -> None:
         """Restore state after the suite settles, regardless of its outcome."""
 
@@ -1408,9 +1439,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
                         async def compose() -> TestComponent[Any]:
                             if not type(self)._runtime_composition:
-                                return self._composed()
+                                return _compose(self)
                             snapshot = cast(CompositionContext, configured.value)
-                            composed = self._composed(snapshot)
+                            composed = _compose(self, snapshot)
                             # Taken once, when composition returns: a later read of the
                             # snapshot must not change the record, and the line must
                             # print the object the node carries, not a second rendering.
@@ -2107,7 +2138,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             child_trees = ()
         else:
             try:
-                child_trees = (self._composed()._pending_summary_tree(on_declaration_error),)
+                child_trees = (_compose(self)._pending_summary_tree(on_declaration_error),)
             except Exception as error:
                 if on_declaration_error is None:
                     raise
