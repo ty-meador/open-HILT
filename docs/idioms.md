@@ -455,11 +455,11 @@ in the component's `configure()`, where the bench is read. `configure()` returns
 ```python
 from typing import Any
 
-from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import PASS, SKIPPED, Skip, TestComponent, TestFailure, TestUtils, Verdict
 
 
 class BridgeLoad(TestComponent):
-    async def configure(self, utils: TestUtils) -> dict[str, Any] | Verdict:
+    async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
         bootloader = (await utils.exec("fw_printenv -n bootloader_rev")).stdout.strip()
         if bootloader != "1":
             return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
@@ -498,13 +498,17 @@ On a unit that does not need the bridge image the technician reads:
 - `erase` and `write` stay on the tree as pending rows, recorded exactly as after a
   `configure()` that failed: declared, never run. Pending is not Skipped. The one
   Skipped row is the node whose author said so.
-- Anything else `configure()` returns is context. The returned skip is the verdict on
-  the suite and is not merged into ctx.
+- `configure()` returns its context or `SKIPPED("why")`, nothing else. `Skip` is the
+  type of what `SKIPPED("why")` returns, so the annotation admits exactly those two and
+  pyright refuses `return PASS` there: a pass is a test method's verdict, and a suite
+  that passed in `configure()` would have claimed nothing. Returned anyway, it is a
+  `ContractViolation` Fail that names both valid returns.
+- The returned skip is the verdict on the suite and is not merged into ctx.
 - `cleanup()` still runs and the `post-cleanup` survey still fires, because
   `configure()` ran and may have touched the bench before it decided. No other survey
   fires after the skip. `cleanup()` therefore reads ctx with `.get()`, as it does after
   a `configure()` that failed.
-- With a typed context the annotation is `-> MyCtx | Verdict`.
+- With a typed context the annotation is `-> MyCtx | Skip`.
 
 ### Identity or the Unit?
 

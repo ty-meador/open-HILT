@@ -9,7 +9,7 @@ from typing import cast
 from xml.etree.ElementTree import Element, fromstring
 
 import hilt
-from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import PASS, SKIPPED, Skip, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.junit import JunitXml
 from hilt.lifecycle import Slot, State
 from hilt.results import NodeType, RunResult, SummaryTreeNode
@@ -137,7 +137,7 @@ class TestSkipped:
         # JUnit has one element for both. A suite its own configure skipped is a
         # testcase with the reason; the claims under it were declared and never ran.
         class Suite(TestComponent):
-            async def configure(self, utils: TestUtils) -> dict[str, object] | Verdict:
+            async def configure(self, utils: TestUtils) -> dict[str, object] | Skip:
                 del utils
                 return SKIPPED("rev C has no bridge image")
 

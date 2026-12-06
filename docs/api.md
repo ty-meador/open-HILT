@@ -36,6 +36,7 @@ the module a name is defined in is an implementation detail. The policy is
 ::: hilt.RunSignal
 ::: hilt.ScopedLogger
 ::: hilt.Shell
+::: hilt.Skip
 ::: hilt.Slot
 ::: hilt.State
 ::: hilt.SummaryTreeNode

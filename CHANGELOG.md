@@ -16,19 +16,25 @@ leave a fresh Unreleased section above it. Use the
   units need and others do not, such as a bridge firmware image flashed before the
   target image, is declared and run on every unit, and its test method returns
   `SKIPPED("why")` on a unit that does not need it. `configure()` returns
-  `SKIPPED("why")` to skip its whole suite; anything else it returns is still context.
-  The Floor Technician reads the same tree on every unit, and a skipped row carries the
+  `SKIPPED("why")` to skip its whole suite; its context is the only other thing it
+  returns. The Floor Technician reads the same tree on every unit, and a skipped row carries the
   developer's reason. Only the author's sentinel produces the state: the framework
   never infers it, and a declared node that never ran is still pending, not Skipped.
-  `from hilt import SKIPPED`; `State.SKIPPED`, `Verdict.skipped`, and
+  `from hilt import SKIPPED`; `State.SKIPPED`, `Skip`, `Verdict.skipped`, and
   `Verdict.skip_reason` are public with it.
+- `Skip`, the type of what `SKIPPED("why")` returns (#186). It is a `Verdict`, so a
+  test method's `-> Verdict` already covers it. A `configure()` that may skip is
+  annotated `-> MyCtx | Skip`: the context or a skip with a reason, nothing else, and
+  pyright refuses `return PASS` there. At run time a `configure()` that returns `PASS`,
+  `None`, or anything else that is not a mapping is Fail under the `CONTRACT VIOLATION`
+  banner with `bug: true`, and the message names the two valid returns. It was a Fail
+  before, reported as an `AttributeError` about `.items`.
 - The reason is required (#186). The bare word `SKIPPED`, `SKIPPED("")`, a blank
   reason, or a reason that is not a string, returned from a test method or from
   `configure()`, is the author's bug: the node is Fail under the `CONTRACT VIOLATION`
   banner with `bug: true`, and the message carries the correction,
-  `return SKIPPED("why")`. The bare word is not a `Verdict`, so pyright refuses it
-  under `-> Verdict` first. A `configure` that may skip is annotated
-  `-> MyCtx | Verdict`.
+  `return SKIPPED("why")`. The bare word is neither a `Verdict` nor a `Skip`, so
+  pyright refuses it under either annotation first.
 - A skipped claim carries no evidence and is not held to its `@evidence` declaration
   (#186). The reason is its record. It is masked by the run's redaction like any other
   published line, and the node's timeline carries `Skipped: <reason>` at `info`.

@@ -1,6 +1,6 @@
 [project]
 name = "open-hilt"
-version = "1.1.0"
+version = "2.0.0"
 description = "Python HIL testing with a pit of success: composable tests, guardrails that make a bad test hard to write, and an engine that won't let an unhandled failure pass silently."
 dynamic = ["readme"]
 license = "Apache-2.0"

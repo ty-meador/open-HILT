@@ -17,7 +17,7 @@ and the ignore comments are the assertions, and ``make check`` is what runs them
 from collections.abc import Mapping
 from typing import Any, TypedDict, assert_type
 
-from hilt import PASS, State, TestComponent, TestUtils, Verdict
+from hilt import PASS, SKIPPED, Skip, State, TestComponent, TestUtils, Verdict
 from hilt.utils import RunContext
 
 
@@ -130,3 +130,57 @@ class TestAMisspelledKeyIsRejectedStatically:
                 return {"rail": "3v3"}  # pyright: ignore[reportReturnType]
 
         assert issubclass(WrongConfigure, TestComponent)
+
+
+class _RailSuite(TestComponent[PowerCtx]):
+    """The power suite with the framework's own ``configure``, for a subclass to widen.
+
+    ``TypedPowerSuite`` promises ``-> PowerCtx``, and a subclass may not return more
+    than its parent promised. A suite that can skip says so where it first defines
+    ``configure``.
+    """
+
+    def build_suite(self) -> TestComponent:
+        return self.test("rail", self._rail_is_up)
+
+    async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
+        return PASS
+
+
+class TestConfigureReturnsContextOrASkip:
+    """`-> MyCtx | Skip` admits the context and a skip with a reason, nothing else (#186).
+
+    `-> MyCtx | Verdict` would have let `return PASS` through the editor and left the
+    refusal to the bench. As above, each ignore marks a real pyright error.
+    """
+
+    def test_a_skip_with_a_reason_satisfies_the_annotation(self) -> None:
+        class MaySkip(_RailSuite):
+            async def configure(self, utils: TestUtils[PowerCtx]) -> PowerCtx | Skip:
+                if utils.env.get("RAIL") is None:
+                    return SKIPPED("this unit has no 3v3 rail")
+                return {"rail": "3v3", "volts": 3.3}
+
+        assert issubclass(MaySkip, TestComponent)
+        assert_type(SKIPPED("this unit has no 3v3 rail"), Skip)
+
+    def test_a_pass_from_configure_is_a_type_error(self) -> None:
+        class PassesInConfigure(_RailSuite):
+            async def configure(self, utils: TestUtils[PowerCtx]) -> PowerCtx | Skip:
+                return PASS  # pyright: ignore[reportReturnType]
+
+        assert issubclass(PassesInConfigure, TestComponent)
+
+    def test_the_bare_word_from_configure_is_a_type_error(self) -> None:
+        class BareSkip(_RailSuite):
+            async def configure(self, utils: TestUtils[PowerCtx]) -> PowerCtx | Skip:
+                return SKIPPED  # pyright: ignore[reportReturnType]
+
+        assert issubclass(BareSkip, TestComponent)
+
+    def test_a_skip_still_satisfies_a_test_method_s_verdict(self) -> None:
+        class SkipsAClaim(TypedPowerSuite):
+            async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
+                return SKIPPED("this unit has no 3v3 rail")
+
+        assert issubclass(SkipsAClaim, TestComponent)

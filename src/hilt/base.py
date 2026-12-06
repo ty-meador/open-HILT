@@ -52,7 +52,7 @@ from hilt.redaction import compile_redact_ctx
 from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.run_data import MEASUREMENTS_KEY, JsonObject, snapshot_run_data
 from hilt.utils import NodeRuntime, RunContext, TestUtils, node_runtime
-from hilt.verdict import Verdict, is_skip
+from hilt.verdict import Skip, Verdict, is_skip
 
 type _TestFunction = Callable[..., Awaitable[Verdict]]
 type _TimedCall = Callable[[tuple[TimeBudgetClock, ...], object], Awaitable[object]]
@@ -322,6 +322,20 @@ def _settled_without_failure(outcomes: Sequence[RunResult]) -> tuple[State, str 
     if outcomes and all(outcome.state is State.SKIPPED for outcome in outcomes):
         return State.SKIPPED, outcomes[0].skip_reason
     return State.PASS, None
+
+
+def _returned_kind(value: object) -> str:
+    """Name what ``configure()`` wrongly returned, by kind and never by value.
+
+    The value may be bench text or a credential the run has not registered, and the
+    author does not need it: the kind is what tells them which mistake they made. A
+    pass is named as `PASS` because that is the word they typed.
+    """
+    if value is None:
+        return "None"
+    if isinstance(value, Verdict):
+        return "PASS, a test method's verdict"
+    return f"a {type(value).__name__}"
 
 
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
@@ -816,13 +830,15 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             )
         self._audits.append(AuditHook(interval=interval, fn=fn))
 
-    async def configure(self, utils: TestUtils[CtxT]) -> CtxT | Verdict:
+    async def configure(self, utils: TestUtils[CtxT]) -> CtxT | Skip:
         """Prepare the test and return context for its suite and cleanup.
 
         Returning ``SKIPPED("why")`` instead says this unit does not need the suite:
         the node settles Skipped with that reason, no child runs, and ``cleanup``
-        still does, because ``configure`` ran and may have touched the bench. Anything
-        else returned is context for the tests (issue #186).
+        still does, because ``configure`` ran and may have touched the bench. Those
+        are the only two returns: the context mapping, or a skip with its reason.
+        ``PASS`` belongs to a test method, and it or anything else returned here is
+        the author's bug, reported as one (issue #186).
 
         The default returns an empty mapping typed as ``CtxT`` for the unparameterized
         case; the cast is the framework's, not a suite author's — see issue #75.
@@ -2018,6 +2034,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         A returned skip is the verdict on the suite, not context for it. It is handed
         back unmerged for the boundary to settle, so cleanup reads the context as it
         stood when the node began.
+
+        Anything that is neither a skip nor a mapping is refused by name here. Left to
+        the merge it surfaced as an `AttributeError` about `.items`, which tells the
+        author nothing about what `configure()` is for.
         """
         runtime = node_runtime(utils)
         runtime.enter_configure()
@@ -2030,8 +2050,15 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # TestUtils; CtxT only exists for the suite author's own annotations, so
             # the framework narrows here rather than asking user code to cast (#75).
             configured: object = await self.configure(cast("TestUtils[CtxT]", utils))
-            if not is_skip(configured):
+            if isinstance(configured, Mapping):
                 runtime.merge_context(cast("Mapping[str, Any]", configured))
+            elif not is_skip(configured):
+                raise ContractViolation(
+                    self.name,
+                    f"configure returned {_returned_kind(configured)}; configure() returns "
+                    'the context its tests read (a mapping) or SKIPPED("why") when this '
+                    "unit does not need the suite, nothing else",
+                )
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()

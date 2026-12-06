@@ -23,13 +23,13 @@ from hilt.inspector_tree import TreeRow
 from hilt.run_data import JsonObject
 
 _SKIPPED_ROOT = '''
-from hilt import PASS, SKIPPED, TestComponent, TestUtils, Verdict
+from hilt import PASS, SKIPPED, Skip, TestComponent, TestUtils, Verdict
 
 
 class Bridge(TestComponent):
     """A suite this unit does not need."""
 
-    async def configure(self, utils: TestUtils) -> dict[str, object] | Verdict:
+    async def configure(self, utils: TestUtils) -> dict[str, object] | Skip:
         return SKIPPED("rev C has no bridge image")
 
     def build_suite(self) -> TestComponent:

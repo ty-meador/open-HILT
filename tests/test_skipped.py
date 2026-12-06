@@ -22,6 +22,7 @@ from hilt import (
     ContractViolation,
     MissingVerdict,
     Phase,
+    Skip,
     State,
     SummaryTreeNode,
     TestComponent,
@@ -47,6 +48,7 @@ class TestSkipSentinel:
         verdict = SKIPPED(_NO_BRIDGE)
 
         assert isinstance(verdict, Verdict)
+        assert isinstance(verdict, Skip)
         assert verdict.skipped
         assert verdict.skip_reason == _NO_BRIDGE
         assert verdict.evidence is None
@@ -55,6 +57,7 @@ class TestSkipSentinel:
 
     def test_a_pass_is_never_a_skip(self) -> None:
         for verdict in (PASS, PASS({"volts": 12.1})):
+            assert not isinstance(verdict, Skip)
             assert not verdict.skipped
             assert verdict.skip_reason is None
             assert not is_skip(verdict)
@@ -63,6 +66,7 @@ class TestSkipSentinel:
         # A skip with no reason is the one nobody can act on. The bare word fails the
         # `-> Verdict` annotation, and the boundary still knows it for a skip.
         assert not isinstance(SKIPPED, Verdict)
+        assert not isinstance(SKIPPED, Skip)
         assert repr(SKIPPED) == "SKIPPED"
         assert is_skip(SKIPPED)
 
@@ -91,15 +95,40 @@ class TestSkipSentinel:
         assert copy.copy(verdict) is verdict
         assert copy.deepcopy(verdict) is verdict
         restored = pickle.loads(pickle.dumps(verdict))
-        assert isinstance(restored, Verdict)
+        assert isinstance(restored, Skip)
         assert restored.skipped
         assert restored.skip_reason == _NO_BRIDGE
 
     def test_a_skip_cannot_be_edited_into_a_pass(self) -> None:
         verdict = SKIPPED(_NO_BRIDGE)
 
+        # What makes it a skip is its class, and a verdict refuses every assignment,
+        # that one included.
         with pytest.raises(AttributeError, match="immutable"):
-            verdict._skipped = False  # pyright: ignore[reportPrivateUsage]
+            verdict.__class__ = Verdict  # pyright: ignore[reportAttributeAccessIssue]
+        with pytest.raises(AttributeError, match="immutable"):
+            verdict._skip_reason = None  # pyright: ignore[reportPrivateUsage]
+        assert verdict.skipped
+
+    def test_only_the_sentinel_mints_a_skip(self) -> None:
+        # Inherited from Verdict, construction would hand back the bare PASS under
+        # the name of a skip.
+        with pytest.raises(TypeError, match=r"minted by SKIPPED\("):
+            Skip()
+
+    def test_a_skip_cannot_be_called_for_evidence(self) -> None:
+        # On a pass the call mints a carrying verdict. A claim that did not apply has
+        # no readings, and a skip that could be called would turn into a pass.
+        with pytest.raises(TypeError, match="carries no evidence"):
+            SKIPPED(_NO_BRIDGE)({"volts": 12.1})
+
+    def test_no_author_can_derive_a_verdict(self) -> None:
+        # The boundary accepts whatever is a Verdict. Skip is the one subclass, so a
+        # derived class cannot become a verdict nobody imported.
+        with pytest.raises(TypeError, match="cannot be subclassed"):
+
+            class Mine(Verdict):  # pyright: ignore[reportUnusedClass]
+                pass
 
 
 class _Flash(TestComponent):
@@ -257,7 +286,7 @@ class _Bridge(TestComponent):
     def ctx_at_cleanup(self) -> dict[str, Any]:
         return self._ctx_at_cleanup
 
-    async def configure(self, utils: TestUtils) -> dict[str, Any] | Verdict:
+    async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
         self._calls.append("configure")
         return self._configured  # pyright: ignore[reportReturnType]
 
@@ -318,7 +347,7 @@ class TestSkippedFromConfigure:
         assert suite.ctx_at_cleanup == {}
         assert result.run_data == {"measurements": []}
 
-    async def test_anything_else_configure_returns_is_context(self) -> None:
+    async def test_a_mapping_configure_returns_is_context(self) -> None:
         suite = _Bridge(name="bridge", configured={"image": "bridge-2.4.bin"})
 
         result = await suite.run()
@@ -327,6 +356,42 @@ class TestSkippedFromConfigure:
         assert result.skip_reason is None
         assert suite.calls.count("claim") == 2
         assert suite.ctx_at_cleanup == {"image": "bridge-2.4.bin"}
+
+    @pytest.mark.parametrize(
+        ("configured", "named"),
+        [
+            (PASS, "PASS, a test method's verdict"),
+            (PASS({"image": "bridge-2.4.bin"}), "PASS, a test method's verdict"),
+            (None, "None"),
+            ("bridge-2.4.bin", "a str"),
+            ([("image", "bridge-2.4.bin")], "a list"),
+        ],
+    )
+    async def test_configure_returns_context_or_a_skip_and_nothing_else(
+        self, configured: object, named: str
+    ) -> None:
+        # Ty's ruling on !241: context, or skipped with a reason. A pass here would
+        # be a suite that claimed nothing and read as proven, so it is the author's
+        # bug, and the report names the two returns that are valid.
+        suite = _Bridge(name="bridge", configured=configured)
+
+        result = await suite.run()
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, ContractViolation)
+        assert result.failure.to_json()["bug"] is True
+        message = str(result.failure)
+        assert f"configure returned {named};" in message
+        assert 'SKIPPED("why")' in message
+        assert "claim" not in suite.calls
+        assert "cleanup" in suite.calls
+        assert suite.ctx_at_cleanup == {}
+
+    async def test_the_refusal_names_the_kind_and_never_the_value(self) -> None:
+        # The value may be a credential the run has not registered.
+        result = await _Bridge(name="bridge", configured="hunter2").run()
+
+        assert "hunter2" not in str(result.failure)
 
     async def test_a_bare_skip_from_configure_is_the_authors_bug(self) -> None:
         suite = _Bridge(name="bridge", configured=SKIPPED)
