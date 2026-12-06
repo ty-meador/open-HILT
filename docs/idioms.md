@@ -369,6 +369,86 @@ leaves; it does not choose among them. A comprehension with an `if` filter decid
 build time which claims exist, and `hilt/pure-build-suite` flags it. The population
 is identity, like a hook: it comes in through `__init__`, never out of `configure()`.
 
+### The procedure comes from incoming state; the claim set comes from identity
+
+Use `build_suite(self)` when the claim set is identity. Every bank, every core, every
+rail is known from the constructor, and a missing module is still a named claim that
+Fails. That is the only form a hardware-free preview sees in full. The preview walks
+`build_suite` with no setup and no hardware. It does not call `build_suite(self, ctx)`.
+Until `configure` has run, that suite is recorded as `composition: "runtime"` with no
+children, which means the procedure is not known yet, not that the suite has no tests.
+
+Use `build_suite(self, ctx)` when the procedure depends on what setup read. The incoming
+firmware revision can require a bridge image before the target image. Both claims are
+written here, and both call this class's `_flash`. The revision only chooses which of
+them run, and in what order. `hilt/pure-build-suite` allows the ctx form to name a
+local, call a helper, and branch on the snapshot. It still reports a loop, an
+assignment to `self`, a filtered comprehension, a conditional expression, a lambda, an
+`await`, or a walrus. It reports a write to the snapshot through the parameter or
+through a local name assigned from it; `dict(ctx)` is a copy, and that one is the
+suite's to change. Every path through the ctx form returns a composition. A branch that
+returns nothing goes unnoticed on the revision in front of the author and leaves the
+next one with nothing to run, so the rule reports it. The declared form stays one
+`return`, and this body there is still a finding.
+
+```python
+from collections.abc import Mapping
+from typing import Any
+
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
+
+
+async def _ask(utils: TestUtils, command: str, what: str) -> str:
+    # The unit has answered only when the command succeeded and said something.
+    # Stdout from a failed read, or an empty line, is not a reading: acting on it
+    # would pick a procedure, or pass a claim, for a board nobody identified.
+    result = await utils.exec(command)
+    answer = result.stdout.strip()
+    if result.exit_code != 0 or not answer:
+        received = f"exit {result.exit_code}, stdout {answer!r}"
+        raise TestFailure(f"{what} unreadable", "exit 0 and a value", received)
+    return answer
+
+
+class BridgeFirmware(TestComponent):
+    """Flash a bridge image first when the incoming revision cannot take the target."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, str]:
+        # The revision belongs to the unit on the bench, so the unit is asked.
+        return {"incoming": await _ask(utils, "fwctl revision", "incoming revision")}
+
+    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
+        images = ["target"]
+        if ctx["incoming"] == "1.02":
+            images.insert(0, "bridge")
+        return self.sequence([self.test(f"flash-{image}", self._flash, image) for image in images])
+
+    @evidence("installed")
+    async def _flash(self, ctx: Mapping[str, Any], utils: TestUtils, image: str) -> Verdict:
+        # Exit 0 from the flash says the tool ran. The claim is that the unit now
+        # holds this image, so the verdict is read back from the unit.
+        await utils.exec(f"fwctl flash {image}")
+        installed = await _ask(utils, "fwctl installed", "installed image")
+        reading = {"installed": installed}
+        if installed == image:
+            return PASS(reading)
+        raise TestFailure(f"{image} image is not installed", image, installed, evidence=reading)
+```
+
+`configure` asks the unit for its revision through `utils.exec`, on whatever route the
+parent declared; the class names no host. The snapshot is the data `configure`
+returned. A claim reads a live handle. `build_suite` does not: reading one is a
+`ContractViolation`. `"1.02"` runs `flash-bridge` then `flash-target`. Any later
+revision runs `flash-target` alone. Each flash is judged by the image the unit reports
+afterwards, and that reading travels with the verdict. A unit that accepts the command
+and keeps its old image Fails the claim, and the flash after it does not run. Both
+readings go through `_ask`, because one rule holds for each: a read that exits non-zero,
+or answers with nothing, is not the unit's answer, whatever it printed. An unreadable
+revision Fails setup and nothing is flashed. An unreadable image Fails the claim that
+flashed it. A parent
+that only places this component keeps `build_suite(self)`, and a preview of that parent
+shows the component and not the flashes.
+
 ### When a Malformed Composition Is Refused
 
 The factories make every check above as they are called, so a malformed tree raises out

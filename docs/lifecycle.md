@@ -63,6 +63,7 @@ before `cleanup`.
 Use `build_suite(self)` when the procedure is known at construction. In 2.0.0,
 `build_suite(self, ctx)` can choose a procedure from this component's setup data.
 For example, the incoming firmware revision can select a required bridge image.
+See [the procedure and the claim set](idioms.md#the-procedure-comes-from-incoming-state-the-claim-set-comes-from-identity).
 After the post-configure surveys, the framework calls this form once. Its timeline
 entry shows which ctx keys it read and their values. The declared form emits no such entry.
 
