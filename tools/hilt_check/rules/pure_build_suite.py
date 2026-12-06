@@ -31,9 +31,9 @@ Flagged on the ctx form:
 - a snapshot write: ``update``, ``setdefault``, ``pop``, ``popitem``, or ``clear``
   looked up on the snapshot, wherever the expression stands and whether or not it is
   called there. What decides is the object, not the spelling. The snapshot is the
-  second parameter and every local name bound to it, so ``snapshot = ctx`` and then
-  ``snapshot.pop(...)`` is that write. ``dict(ctx)`` is a copy the suite owns, and
-  ``dict(ctx).pop(...)`` is not;
+  second parameter and every local name an assignment binds to it, so
+  ``snapshot = ctx`` and then ``snapshot.pop(...)`` is that write. ``dict(ctx)`` is a
+  copy the suite owns, and ``dict(ctx).pop(...)`` is not;
 - inside an assigned or returned expression: the same conditionals, filters, lambdas,
   ``await``, ``yield``, and walrus assignments. The ``if`` test may compare the
   snapshot. It may not hide one of those.
@@ -47,14 +47,16 @@ That maps a known population onto leaves; it does not choose among them. A compr
 with an ``if`` clause chooses, and is flagged. On the declared form the rule polices
 control flow, not vocabulary.
 
-The snapshot is followed through names and no further. A helper that receives it
-(``self._trim(ctx)``, ``update(ctx)``), a container that carries it (``[ctx][0]``), and
-a name bound inside a statement the rule already reports (a loop, a ``with``) are out
-of reach. Nothing is guessed from what a helper is called: ``update(ctx)`` may copy and
-``refresh(ctx)`` may write. Where the source cannot settle it the rule errs toward the
-finding: after an ``if`` a name holds the snapshot when either branch left it there, a
-comprehension variable that reuses such a name is read as the snapshot, and a walrus
-only ever adds a name.
+The snapshot is followed through assigned names and no further. A helper that
+receives it (``self._trim(ctx)``, ``update(ctx)``) and a container that carries it
+(``[ctx][0]``) are out of reach. Nothing is guessed from what a helper is called:
+``update(ctx)`` may copy and ``refresh(ctx)`` may write. Nor does the rule look inside
+what it already reports. A name bound by a loop, a ``with``, or a walrus is not
+followed, and a receiver picked by a conditional expression is not resolved: that line
+has its finding, and the write shows once it is fixed. Where a clean line cannot settle
+it the rule errs toward the finding: after an ``if`` a name holds the snapshot when
+either branch left it there, and a comprehension variable that reuses such a name is
+read as the snapshot.
 
 The rule sees that every path returns a value, not what the value is: ``return names``
 is a return. A helper that never returns is read as running on to the next statement.
@@ -226,10 +228,7 @@ class PureBuildSuiteRule(Rule):
                         )
                     )
                 else:
-                    inner, snapshot_names = self._check_ctx_expression(
-                        module, value, snapshot_names
-                    )
-                    findings.extend(inner)
+                    findings.extend(self._check_ctx_expression(module, value, snapshot_names))
                 returned = True
             elif returned:
                 findings.append(self._statement(module, statement))
@@ -248,7 +247,7 @@ class PureBuildSuiteRule(Rule):
         name bound in there is not followed: the body is already red.
         """
         if isinstance(statement, ast.If):
-            test, snapshot_names = self._check_ctx_expression(
+            test = self._check_ctx_expression(
                 module, statement.test, snapshot_names, condition=True
             )
             body, after_body = self._check_ctx_statements(
@@ -266,14 +265,13 @@ class PureBuildSuiteRule(Rule):
         assignment = _local_assignment(statement)
         if assignment is not None:
             targets, value = assignment
-            findings, held = self._check_ctx_expression(module, value, snapshot_names)
-            after = held
+            after = snapshot_names
             for target in targets:
-                after = _bind(target, value, held, after)
-            return findings, after
+                after = _bind(target, value, snapshot_names, after)
+            return self._check_ctx_expression(module, value, snapshot_names), after
         call = _expression_call(statement)
         if call is not None:
-            return self._check_ctx_expression(module, call, snapshot_names)
+            return self._check_ctx_expression(module, call, snapshot_names), snapshot_names
         return [self._statement(module, statement)], snapshot_names
 
     def _statement(self, module: SuiteModule, statement: ast.stmt) -> Violation:
@@ -290,12 +288,11 @@ class PureBuildSuiteRule(Rule):
         snapshot_names: frozenset[str],
         *,
         condition: bool = False,
-    ) -> tuple[list[Violation], frozenset[str]]:
-        """Findings in one expression, and the snapshot's names once it has run.
+    ) -> list[Violation]:
+        """Findings in one expression of a ctx-form body.
 
         ``condition`` marks an ``if`` test, the one place a comparison may stand.
         """
-        snapshot_names = _after_walruses(expression, snapshot_names)
         findings = _logic_in(
             module,
             self.code,
@@ -303,7 +300,7 @@ class PureBuildSuiteRule(Rule):
             allow_comparison=condition,
             snapshot_names=snapshot_names,
         )
-        return list(findings), snapshot_names
+        return list(findings)
 
 
 def _logic_in(
@@ -381,8 +378,13 @@ def _is_none(value: ast.expr) -> bool:
 def _may_be_snapshot(node: ast.expr, snapshot_names: frozenset[str]) -> bool:
     """Whether ``node`` can evaluate to the snapshot object itself.
 
-    Only an expression that hands back one of its operands unchanged can: a name, a
-    walrus, either arm of a conditional expression, any operand of ``and`` / ``or``.
+    A name can, and so can ``and`` / ``or``, which hands back one of its operands
+    unchanged. That one is resolved because it may stand unreported in an ``if`` test:
+    ``if (ctx or fallback).pop(...) == ...`` is a write on a line with no other
+    finding. A walrus and a conditional expression hand back an operand too, but
+    each is a finding wherever it stands, and the rule does not look inside what it
+    already reports.
+
     Everything else yields another object. ``dict(ctx)``, ``list(ctx)``, and
     ``{**ctx}`` build a copy the suite owns, and ``ctx["names"]`` reads an entry, which
     the snapshot hands out detached. Changing one of those changes nothing the
@@ -390,12 +392,6 @@ def _may_be_snapshot(node: ast.expr, snapshot_names: frozenset[str]) -> bool:
     """
     if isinstance(node, ast.Name):
         return node.id in snapshot_names
-    if isinstance(node, ast.NamedExpr):
-        return _may_be_snapshot(node.value, snapshot_names)
-    if isinstance(node, ast.IfExp):
-        return _may_be_snapshot(node.body, snapshot_names) or _may_be_snapshot(
-            node.orelse, snapshot_names
-        )
     if isinstance(node, ast.BoolOp):
         return any(_may_be_snapshot(operand, snapshot_names) for operand in node.values)
     return False
@@ -406,10 +402,11 @@ def _bind(
 ) -> frozenset[str]:
     """``after`` once ``target`` is bound to ``value``; ``None`` is a value not shown.
 
-    ``held`` is the snapshot's names while the right-hand side was evaluated, kept
-    apart from ``after`` so that ``a, b = b, a`` moves the snapshot instead of
-    copying it. Binding is a strong update: a name bound to anything else stops
-    holding the snapshot, which is why ``ctx = dict(ctx)`` frees ``ctx`` to be changed.
+    ``held`` is the snapshot's names as they stood before the statement, which is what
+    the right-hand side was evaluated against. It is kept apart from ``after`` so that
+    ``a, b = b, a`` moves the snapshot instead of copying it. Binding is a strong
+    update: a name bound to anything else stops holding the snapshot, which is why
+    ``ctx = dict(ctx)`` frees ``ctx`` to be changed.
 
     Unpacking pairs each target with its value where the source shows both sides as
     displays of one length. Unpacked from anything else, the targets receive that
@@ -436,21 +433,6 @@ def _bind(
     for element, element_value in zip(targets, values, strict=True):
         after = _bind(element, element_value, held, after)
     return after
-
-
-def _after_walruses(expression: ast.expr, snapshot_names: frozenset[str]) -> frozenset[str]:
-    """``snapshot_names`` plus every name a walrus in ``expression`` binds to the snapshot.
-
-    A walrus is a finding wherever it stands. The name is followed anyway, so a write
-    through it is reported in the same pass and not after the walrus is fixed. Names
-    are only added, and for the whole statement, because evaluation order inside one
-    expression is not modelled. Reading one name too many as the snapshot costs a
-    second finding on a line that already has one.
-    """
-    for node in ast.walk(expression):
-        if isinstance(node, ast.NamedExpr) and _may_be_snapshot(node.value, snapshot_names):
-            snapshot_names |= {node.target.id}
-    return snapshot_names
 
 
 def _local_assignment(statement: ast.stmt) -> tuple[list[ast.expr], ast.expr] | None:

@@ -552,38 +552,46 @@ class TestSnapshotNamesAreFollowed:
         assert _lines(holds) == [5, 6]
         assert _lines(other) == []
 
-    def test_a_name_bound_by_a_walrus_is_followed_beside_the_walrus_finding(self) -> None:
+    def test_an_and_or_receiver_in_an_if_test_may_be_the_snapshot(self) -> None:
+        # ``and`` / ``or`` may stand in an ``if`` test with no finding of its own, so
+        # a write through it would otherwise sit on a clean line.
+        source = _ctx_form(
+            'names = ["a"]',
+            'if (ctx or names).pop("incoming") == "1.02":',
+            "    names.append(1)",
+            'if (names and ctx).pop("bridge") == "1.02":',
+            "    names.append(2)",
+            "if (names or names).pop() == 1:",
+            "    names.append(3)",
+        )
+        violations = _check(source)
+
+        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
+            (4, "pop"),
+            (6, "pop"),
+        ]
+
+    def test_a_write_reached_through_a_walrus_or_a_conditional_draws_only_that_finding(
+        self,
+    ) -> None:
+        # Both are findings wherever they stand, and the rule does not look inside
+        # what it already reports. The write shows once that line is fixed.
         source = _ctx_form(
             "if (snapshot := ctx):",
             '    snapshot.pop("incoming")',
-            '(held := snapshot).pop("bridge")',
-            "held.clear()",
+            '(held := ctx).pop("bridge")',
+            'names = ["a"]',
+            "(ctx if names else names).clear()",
+            "chosen = ctx if names else names",
+            "chosen.clear()",
         )
         violations = _check(source)
 
         assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
             (3, "NamedExpr"),
-            (4, "pop"),
-            (5, "pop"),
             (5, "NamedExpr"),
-            (6, "clear"),
-        ]
-
-    def test_a_receiver_that_may_be_either_operand_is_the_snapshot(self) -> None:
-        source = _ctx_form(
-            'names = ["a"]',
-            'if (ctx or names).pop("incoming") == "1.02":',
-            "    names.append(1)",
-            "(ctx if names else names).clear()",
-            "(names if ctx else names).clear()",
-        )
-        violations = _check(source)
-
-        assert [(v.line, v.message.split(":")[1].split()[0]) for v in violations] == [
-            (4, "pop"),
-            (6, "clear"),
-            (6, "IfExp"),
             (7, "IfExp"),
+            (8, "IfExp"),
         ]
 
     def test_a_comprehension_variable_named_for_the_snapshot_is_read_as_the_snapshot(
