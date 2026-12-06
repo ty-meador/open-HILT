@@ -389,36 +389,48 @@ next one with nothing to run, so the rule reports it. The declared form stays on
 from collections.abc import Mapping
 from typing import Any
 
-from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
+from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
 
 class BridgeFirmware(TestComponent):
     """Flash a bridge image first when the incoming revision cannot take the target."""
 
-    def __init__(self, *, name: str, incoming: str) -> None:
-        super().__init__(name=name)
-        self._incoming = incoming
-
     async def configure(self, utils: TestUtils) -> dict[str, str]:
-        return {"incoming": self._incoming}
+        # The revision belongs to the unit on the bench, so the unit is asked. One
+        # that cannot be read Fails here: a guess would pick a procedure for a board
+        # nobody identified.
+        revision = await utils.exec("fwctl revision")
+        if revision.exit_code != 0:
+            raise TestFailure("incoming revision unreadable", "exit 0", str(revision.exit_code))
+        return {"incoming": revision.stdout.strip()}
 
     def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
-        names = ["flash-target"]
+        images = ["target"]
         if ctx["incoming"] == "1.02":
-            names.insert(0, "flash-bridge")
-        return self.sequence([self.test(name, self._flash, name) for name in names])
+            images.insert(0, "bridge")
+        return self.sequence([self.test(f"flash-{image}", self._flash, image) for image in images])
 
+    @evidence("installed")
     async def _flash(self, ctx: Mapping[str, Any], utils: TestUtils, image: str) -> Verdict:
-        if image:
-            return PASS
-        raise TestFailure("no image", "a bridge or target image", "none")
+        # Exit 0 from the flash says the tool ran. The claim is that the unit now
+        # holds this image, so the verdict is read back from the unit.
+        await utils.exec(f"fwctl flash {image}")
+        installed = (await utils.exec("fwctl installed")).stdout.strip()
+        reading = {"installed": installed}
+        if installed == image:
+            return PASS(reading)
+        raise TestFailure(f"{image} image is not installed", image, installed, evidence=reading)
 ```
 
-The snapshot is the data `configure` returned. A claim reads a live handle. `build_suite`
-does not: reading one is a `ContractViolation`. `"1.02"` runs `flash-bridge` then
-`flash-target`. Any later revision runs `flash-target` alone. A parent that only places
-this component keeps `build_suite(self)`, and a preview of that parent shows the
-component and not the flashes.
+`configure` asks the unit for its revision through `utils.exec`, on whatever route the
+parent declared; the class names no host. The snapshot is the data `configure`
+returned. A claim reads a live handle. `build_suite` does not: reading one is a
+`ContractViolation`. `"1.02"` runs `flash-bridge` then `flash-target`. Any later
+revision runs `flash-target` alone. Each flash is judged by the image the unit reports
+afterwards, and that reading travels with the verdict. A unit that accepts the command
+and keeps its old image Fails the claim, and the flash after it does not run. A parent
+that only places this component keeps `build_suite(self)`, and a preview of that parent
+shows the component and not the flashes.
 
 ### `self.test()` or `configure()`?
 
