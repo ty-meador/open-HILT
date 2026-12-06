@@ -51,7 +51,9 @@ leave a fresh Unreleased section above it. Use the
   expression, a lambda, an `await`, and a walrus stay flagged on both forms. On
   the ctx form a write to the snapshot is flagged through the parameter or any
   local name bound to it, and a copy such as `dict(ctx)` is the suite's to
-  change (#178).
+  change. Every path through the ctx form must return a composition: a branch
+  that can run off the end, a bare `return`, and `return None` are flagged
+  (#178).
 
 ### Fixed
 

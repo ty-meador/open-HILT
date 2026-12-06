@@ -351,7 +351,7 @@ class TestCtxFormPureBuildSuite:
         source = """
             class Suite(TestComponent):
                 def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:
-                    return
+                    return self.test("a", self._a)
                     leftover = self.test("b", self._b)
                     return self.test("c", self._c)
         """
@@ -454,14 +454,19 @@ _BODY_INDENT = " " * 8
 _BODY_STARTS = 3
 
 
-def _ctx_form(*body: str) -> str:
-    """A ctx-form suite whose ``build_suite`` holds ``body`` and returns one claim."""
+def _ctx_form(*body: str, returns: bool = True) -> str:
+    """A ctx-form suite whose ``build_suite`` holds ``body``.
+
+    One claim is returned after ``body`` unless it ends in a ``return`` of its own, so
+    a test about names does not also have to close every path. ``returns=False``
+    leaves the body exactly as written.
+    """
     lines = [
         "class Suite(TestComponent):",
         "    def build_suite(self, ctx: Mapping[str, str]) -> TestComponent:",
         *(_BODY_INDENT + line for line in body),
     ]
-    if not body or not body[-1].startswith("return"):
+    if returns and not body[-1].startswith("return"):
         lines.append(_BODY_INDENT + 'return self.test("a", self._a)')
     return "\n".join(lines) + "\n"
 
@@ -671,6 +676,222 @@ class TestSnapshotWriteMeetsTheRuntime:
 
         assert _check(source) == []
         assert (await _suite(source).run()).state is State.PASS
+
+
+_NO_COMPOSITION = "every path through a ctx-form build_suite returns its composition"
+_RUNS_OFF_THE_END = (2, 5, f"logic in build_suite: a path ends without a return; {_NO_COMPOSITION}")
+_RETURNS_NOTHING = f"logic in build_suite: return hands back nothing; {_NO_COMPOSITION}"
+_BRIDGE_FIRST = (
+    'self.sequence([self.test("flash-bridge", self._a), self.test("flash-target", self._a)])'
+)
+_TARGET_ALONE = 'self.test("flash-target", self._a)'
+
+# Bodies built only from what the ctx form permits, where some path reaches the end.
+_A_PATH_RUNS_OFF_THE_END: dict[str, tuple[str, ...]] = {
+    "the only return is inside an if": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+    ),
+    "an if and an elif return and there is no else": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        'elif ctx["incoming"] == "1.10":',
+        f"    return {_TARGET_ALONE}",
+    ),
+    "the else names a local and does not return": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        "else:",
+        '    names = ["flash-target"]',
+    ),
+    "a nested if has no else": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        "else:",
+        '    if ctx["board"] == "b":',
+        f"        return {_TARGET_ALONE}",
+    ),
+    "a branch calls a helper and does not return": (
+        'if ctx["incoming"] == "1.02":',
+        '    self._note("bridge")',
+        "else:",
+        f"    return {_TARGET_ALONE}",
+    ),
+    "the body names a local and never returns": ('names = ["flash-target"]',),
+    "the body is a docstring": ('"""Bridge image first."""',),
+}
+# The same shapes with every path closed.
+_EVERY_PATH_RETURNS: dict[str, tuple[str, ...]] = {
+    "an if without an else is followed by a return": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        f"return {_TARGET_ALONE}",
+    ),
+    "both branches return": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        "else:",
+        f"    return {_TARGET_ALONE}",
+    ),
+    "an if, an elif, and an else return": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        'elif ctx["incoming"] == "1.10":',
+        f"    return {_TARGET_ALONE}",
+        "else:",
+        f"    return {_TARGET_ALONE}",
+    ),
+    "a nested if returns on both sides": (
+        'if ctx["incoming"] == "1.02":',
+        f"    return {_BRIDGE_FIRST}",
+        "else:",
+        '    if ctx["board"] == "b":',
+        f"        return {_TARGET_ALONE}",
+        "    else:",
+        f"        return {_BRIDGE_FIRST}",
+    ),
+    "a nested if without an else is followed by a return": (
+        'if ctx["incoming"] == "1.02":',
+        '    if ctx["board"] == "b":',
+        f"        return {_BRIDGE_FIRST}",
+        f"    return {_TARGET_ALONE}",
+        f"return {_TARGET_ALONE}",
+    ),
+    "locals and a helper call come before the return": (
+        'names = ["flash-target"]',
+        'if ctx["incoming"] == "1.02":',
+        '    names.insert(0, "flash-bridge")',
+        "return self.sequence([self.test(name, self._a) for name in names])",
+    ),
+}
+# Compound statements the ctx form does not permit, each closing the body with returns
+# inside it. Whether control can leave one without returning is not worked out.
+_REPORTED_AS_ITSELF: dict[str, tuple[str, ...]] = {
+    "For": ('for name in ctx["names"]:', "    return self.test(name, self._a)"),
+    "AsyncFor": ('async for name in ctx["names"]:', "    return self.test(name, self._a)"),
+    "While": ('while ctx["names"]:', f"    return {_TARGET_ALONE}"),
+    "With": ("with self._lock:", f"    return {_TARGET_ALONE}"),
+    "AsyncWith": ("async with self._lock:", f"    return {_TARGET_ALONE}"),
+    "Try": (
+        "try:",
+        f"    return {_BRIDGE_FIRST}",
+        "except KeyError:",
+        f"    return {_TARGET_ALONE}",
+    ),
+    "TryStar": (
+        "try:",
+        f"    return {_BRIDGE_FIRST}",
+        "except* KeyError:",
+        "    pass",
+    ),
+    "Match": (
+        'match ctx["incoming"]:',
+        '    case "1.02":',
+        f"        return {_BRIDGE_FIRST}",
+        "    case _:",
+        f"        return {_TARGET_ALONE}",
+    ),
+}
+
+
+def _located(violations: list[Violation]) -> list[tuple[int, int, str]]:
+    return [(v.line, v.column, v.message) for v in violations]
+
+
+def _kinds(violations: list[Violation]) -> list[tuple[int, str]]:
+    return [(v.line, v.message.split(":")[1].split()[0]) for v in violations]
+
+
+class TestCtxFormReturnsOnEveryPath:
+    @pytest.mark.parametrize("shape", _A_PATH_RUNS_OFF_THE_END)
+    def test_a_path_that_runs_off_the_end_is_a_finding_on_the_def(self, shape: str) -> None:
+        source = _ctx_form(*_A_PATH_RUNS_OFF_THE_END[shape], returns=False)
+
+        assert _located(_check(source)) == [_RUNS_OFF_THE_END]
+
+    @pytest.mark.parametrize("shape", _EVERY_PATH_RETURNS)
+    def test_a_body_that_returns_on_every_path_is_quiet(self, shape: str) -> None:
+        source = _ctx_form(*_EVERY_PATH_RETURNS[shape], returns=False)
+
+        assert _check(source) == []
+
+    @pytest.mark.parametrize("nothing", ["return", "return None"])
+    def test_a_return_that_hands_back_nothing_is_a_finding_where_it_stands(
+        self, nothing: str
+    ) -> None:
+        alone = _ctx_form(nothing, returns=False)
+        in_a_branch = _ctx_form(
+            'if ctx["incoming"] == "1.02":',
+            f"    {nothing}",
+            f"return {_TARGET_ALONE}",
+            returns=False,
+        )
+
+        assert _located(_check(alone)) == [(3, 9, _RETURNS_NOTHING)]
+        assert _located(_check(in_a_branch)) == [(4, 13, _RETURNS_NOTHING)]
+
+    def test_a_returned_name_is_a_return_whatever_it_holds(self) -> None:
+        # The rule sees that a value is handed back, not what the value is.
+        source = _ctx_form('names = ["flash-target"]', "return names", returns=False)
+
+        assert _check(source) == []
+
+    def test_a_raise_ends_its_path_and_is_reported_only_as_itself(self) -> None:
+        closes_the_body = _ctx_form(
+            'if ctx["incoming"] == "1.02":',
+            f"    return {_BRIDGE_FIRST}",
+            'raise TestFailure("unknown revision")',
+            returns=False,
+        )
+        leaves_the_else_open = _ctx_form(
+            'if ctx["incoming"] == "0.90":',
+            '    raise TestFailure("unsupported revision")',
+            returns=False,
+        )
+
+        assert _kinds(_check(closes_the_body)) == [(5, "Raise")]
+        assert _kinds(_check(leaves_the_else_open)) == [(2, "a"), (4, "Raise")]
+
+    @pytest.mark.parametrize("kind", _REPORTED_AS_ITSELF)
+    def test_a_compound_statement_the_form_refuses_is_reported_and_not_followed(
+        self, kind: str
+    ) -> None:
+        source = _ctx_form(*_REPORTED_AS_ITSELF[kind], returns=False)
+
+        assert _kinds(_check(source)) == [(3, kind)]
+
+    def test_a_simple_statement_the_form_refuses_still_runs_on(self) -> None:
+        source = _ctx_form("count = 1", "count += 1", returns=False)
+
+        assert _kinds(_check(source)) == [(2, "a"), (4, "AugAssign")]
+
+    def test_a_helper_that_never_returns_is_read_as_running_on(self) -> None:
+        # ``_refuse`` may raise every time. That is not visible from here, and the
+        # finding is the safe reading: the fix is a return the author can see.
+        source = _ctx_form(
+            'if ctx["incoming"] == "1.02":',
+            f"    return {_BRIDGE_FIRST}",
+            'self._refuse(ctx["incoming"])',
+            returns=False,
+        )
+
+        assert _located(_check(source)) == [_RUNS_OFF_THE_END]
+
+    def test_the_declared_form_is_not_held_to_it(self) -> None:
+        branch = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    if self._fast:
+                        return self.test("quick", self._quick)
+        """
+        nothing = """
+            class Suite(TestComponent):
+                def build_suite(self) -> TestComponent:
+                    return None
+        """
+
+        assert [violation.message for violation in _check(branch)] == [_DECLARED_IF]
+        assert _check(nothing) == []
 
 
 class TestPureBuildSuiteAtTheCommandLine:

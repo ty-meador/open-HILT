@@ -380,8 +380,10 @@ local, call a helper, and branch on the snapshot. It still reports a loop, an
 assignment to `self`, a filtered comprehension, a conditional expression, a lambda, an
 `await`, or a walrus. It reports a write to the snapshot through the parameter or
 through any local name bound to it; `dict(ctx)` is a copy, and that one is the suite's
-to change. The declared form stays one `return`, and this body there is still a
-finding.
+to change. Every path through the ctx form returns a composition. A branch that
+returns nothing goes unnoticed on the revision in front of the author and leaves the
+next one with nothing to run, so the rule reports it. The declared form stays one
+`return`, and this body there is still a finding.
 
 ```python
 from collections.abc import Mapping

@@ -24,6 +24,10 @@ Flagged on the ctx form:
 
 - a loop, a ``raise``, an assignment to ``self`` or a subscript, an augmented
   assignment, an assignment after the ``return``, and a second top-level ``return``;
+- a path that hands back no composition: one that can run off the end of the body,
+  a bare ``return``, and ``return None``. Branching is what the ctx form is for, and
+  a branch with no ``return`` composes nothing on exactly the unit that takes it,
+  so the suite passes on one revision and cannot run on the next;
 - a snapshot write: ``update``, ``setdefault``, ``pop``, ``popitem``, or ``clear``
   looked up on the snapshot, wherever the expression stands and whether or not it is
   called there. What decides is the object, not the spelling. The snapshot is the
@@ -52,6 +56,9 @@ finding: after an ``if`` a name holds the snapshot when either branch left it th
 comprehension variable that reuses such a name is read as the snapshot, and a walrus
 only ever adds a name.
 
+The rule sees that every path returns a value, not what the value is: ``return names``
+is a return. A helper that never returns is read as running on to the next statement.
+
 Tier-2 counterpart: ``__init_subclass__`` requires ``build_suite`` to exist with the
 right shape; tier 1 refuses anything but a ``TestComponent`` from it. Tier 1 for the
 snapshot: it is a read-only ``Mapping``. ``ctx[k] = v`` raises ``ContextImmutable``
@@ -75,6 +82,7 @@ _CTX_STATEMENT = (
     "a ctx-form build_suite may name a local, call a helper, or branch on ctx, "
     "and it declares the composition in its returns"
 )
+_NO_COMPOSITION = "every path through a ctx-form build_suite returns its composition"
 # The methods a mapping changes itself through. A plain name: the tests build their
 # table from this set, so a method added here is proven against every receiver.
 SNAPSHOT_WRITES = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
@@ -98,6 +106,20 @@ _COMPREHENSIONS = (
     ast.SetComp,
     ast.DictComp,
     ast.GeneratorExp,
+)
+
+# Compound statements a ctx-form body may not hold. Each is reported as itself, and
+# what it does to control is not worked out: a loop may run no times, a ``with`` may
+# swallow what its body raised, a ``match`` may or may not be exhaustive.
+_UNMODELLED_FLOW: tuple[type[ast.stmt], ...] = (
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.With,
+    ast.AsyncWith,
+    ast.Try,
+    ast.TryStar,
+    ast.Match,
 )
 
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -129,6 +151,14 @@ class PureBuildSuiteRule(Rule):
                 leading_docstring=True,
             )
             yield from findings
+            if _can_end_without_return(function.body):
+                # Anchored on the ``def``: the path is a property of the whole body,
+                # and the statement it leaves through may be a correct ``if``.
+                yield module.violation(
+                    function,
+                    self.code,
+                    f"logic in build_suite: a path ends without a return; {_NO_COMPOSITION}",
+                )
             return
         statements = list(function.body)
         if statements and _is_docstring(statements[0]):
@@ -180,15 +210,24 @@ class PureBuildSuiteRule(Rule):
         returned = False
         for statement in body:
             if isinstance(statement, ast.Return):
+                value = statement.value
                 if returned:
                     findings.append(
                         module.violation(
                             statement, self.code, "logic in build_suite: more than one return"
                         )
                     )
-                elif statement.value is not None:
+                elif value is None or _is_none(value):
+                    findings.append(
+                        module.violation(
+                            statement,
+                            self.code,
+                            f"logic in build_suite: return hands back nothing; {_NO_COMPOSITION}",
+                        )
+                    )
+                else:
                     inner, snapshot_names = self._check_ctx_expression(
-                        module, statement.value, snapshot_names
+                        module, value, snapshot_names
                     )
                     findings.extend(inner)
                 returned = True
@@ -310,6 +349,33 @@ def _logic_in(
                 f"logic in build_suite: {type(node).__name__} decides the composition "
                 "at build time; the suite must declare its claims, not compute them",
             )
+
+
+def _can_end_without_return(statements: list[ast.stmt]) -> bool:
+    """Whether control can run off the end of ``statements`` and hand back ``None``.
+
+    Exact for what a ctx-form body may hold. A local assignment and a helper call run
+    on to the next statement. A ``return`` does not. An ``if`` runs on unless both
+    branches end, and a missing ``else`` is an empty branch, which always runs on:
+    that is the ``if`` whose only ``return`` sits inside it.
+
+    A ``raise`` ends its path and hands nothing back, so it is not this finding. A
+    loop, ``with``, ``try``, or ``match`` is reported in its own right and the path
+    into it is left alone: the body is already red, and saying it falls through
+    would be a guess. Every other reported statement is simple and runs on.
+    """
+    for statement in statements:
+        if isinstance(statement, (ast.Return, ast.Raise, *_UNMODELLED_FLOW)):
+            return False
+        if isinstance(statement, ast.If) and not (
+            _can_end_without_return(statement.body) or _can_end_without_return(statement.orelse)
+        ):
+            return False
+    return True
+
+
+def _is_none(value: ast.expr) -> bool:
+    return isinstance(value, ast.Constant) and value.value is None
 
 
 def _may_be_snapshot(node: ast.expr, snapshot_names: frozenset[str]) -> bool:
