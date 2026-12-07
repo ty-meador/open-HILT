@@ -5,8 +5,14 @@ bootloader query for "not rev 1", skipped the bridge image, and flashed the targ
 image (Ikora's review of !241). The code is lifted out of the page and run against
 scripted command results, so the reference cannot go back to authorizing a flash on
 a unit nobody identified without this file going red.
+
+The same text is handed to ``hilt-check``. The page once returned its pass at the
+bottom of the method, after the guards, which is the shape ``hilt/gated-pass``
+exists to refuse (Ikora's second review of !241). A reference that breaks the rules
+the project teaches sends its reader to the linter's first complaint.
 """
 
+import io
 import re
 from pathlib import Path
 from typing import Any, cast
@@ -22,6 +28,7 @@ from hilt import (
     TestFailure,
 )
 from hilt.executor import ExecResult, LocalExec
+from hilt_check.cli import EXIT_CLEAN, HiltCheckCommand
 
 _IDIOMS = Path(__file__).resolve().parents[1] / "docs" / "idioms.md"
 _SECTION = re.compile(
@@ -44,8 +51,8 @@ def _failed(stdout: str = "") -> ExecResult:
     return ExecResult(stdout=stdout, stderr="no such variable", exit_code=1)
 
 
-def _documented() -> dict[str, Any]:
-    """The page's example, executed: the suite whose bridge claim skips itself.
+def _printed() -> str:
+    """The page's example as source: the suite whose bridge claim skips itself.
 
     It is the only code the section prints. A suite is not skipped from
     ``configure()``, so there is no second form for a developer to copy.
@@ -54,8 +61,13 @@ def _documented() -> dict[str, Any]:
     assert section is not None, "the SKIPPED section of docs/idioms.md moved"
     blocks = _PYTHON_BLOCK.findall(section.group(1))
     assert len(blocks) == 1, "the SKIPPED section no longer holds its one example"
+    return cast(str, blocks[0])
+
+
+def _documented() -> dict[str, Any]:
+    """The page's example, executed."""
     documented: dict[str, Any] = {}
-    exec(compile(blocks[0], "idioms.md: a step some units need", "exec"), documented)
+    exec(compile(_printed(), "idioms.md: a step some units need", "exec"), documented)
     return documented
 
 
@@ -169,3 +181,16 @@ class TestTheClaimThatSkips:
 
         assert result.state is State.FAIL
         assert bench.issued == [_READ, _FLASH_BRIDGE]
+
+
+class TestThePageKeepsTheRulesItTeaches:
+    def test_the_example_is_clean_under_hilt_check_as_printed(self, tmp_path: Path) -> None:
+        # What a developer does with the page: paste it into a suite file and lint it.
+        # Every rule runs, because the page is not excused from any of them.
+        suite = tmp_path / "firmware_suite.py"
+        suite.write_text(_printed(), encoding="utf-8")
+        out = io.StringIO()
+
+        status = HiltCheckCommand(stdout=out, stderr=io.StringIO()).run([str(suite)])
+
+        assert status == EXIT_CLEAN, out.getvalue()

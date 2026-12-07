@@ -8,8 +8,10 @@ and a skipped line carries the developer's reason. The framework never infers th
 state, and a skip without a reason is the author's bug.
 """
 
+import asyncio
 import copy
 import json
+import logging
 import pickle
 from pathlib import Path
 from typing import Any
@@ -237,7 +239,9 @@ class TestBoundary:
                 assert outcome.skip_reason == _NO_BRIDGE
             else:
                 # No other slot owes a verdict, so none of them settles a node with
-                # one. What configure() returned is judged where it is merged.
+                # one. That is all the boundary decides. What configure() returned is
+                # judged where it is merged, and what a survey or an audit returned
+                # where it is published: TestAVerdictReturnedOutsideATestMethod.
                 assert outcome.state is None
                 assert outcome.skip_reason is None
 
@@ -249,6 +253,141 @@ class TestBoundary:
 
         assert outcome.state is State.ABORTED
         assert isinstance(outcome.failure, MissingVerdict)
+
+
+_MISPLACED = [
+    pytest.param(SKIPPED(_NO_BRIDGE), "Verdict", id="a-skip-with-its-reason"),
+    pytest.param(SKIPPED, "SkipSentinel", id="the-bare-word"),
+    pytest.param(PASS, "Verdict", id="a-pass"),
+]
+
+
+class _Watched(TestComponent):
+    """One claim, and a scripted return from one slot that owes no verdict."""
+
+    def __init__(self, *, name: str, slot: Slot, returned: object) -> None:
+        super().__init__(name=name)
+        self._slot = slot
+        self._returned = returned
+        self._calls: list[str] = []
+        if slot is Slot.SURVEY:
+            self.use_survey(self._hook)
+        if slot is Slot.AUDIT:
+            self.use_audit(interval=0.001, fn=self._hook)
+
+    @property
+    def calls(self) -> list[str]:
+        return self._calls
+
+    def build_suite(self) -> TestComponent:
+        return self.test("claim", self._claim)
+
+    async def _hook(self, utils: TestUtils) -> object:
+        return self._returned
+
+    async def _claim(self, utils: TestUtils) -> Verdict:
+        if self._slot is not Slot.AUDIT:
+            return PASS
+        # Held open so that nothing but the audit can end this claim.
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self._calls.append("claim cancelled")
+            raise
+        raise TestFailure("unreachable")
+
+    async def cleanup(self, utils: TestUtils) -> None:
+        self._calls.append("cleanup")
+        return self._returned if self._slot is Slot.CLEANUP else None  # pyright: ignore[reportReturnType]
+
+
+class TestAVerdictReturnedOutsideATestMethod:
+    """What the suite runner does with a verdict from a slot that owes none.
+
+    The boundary test above shows only that these slots settle no node. The runner
+    does more with a hook's return than the boundary does: a survey or an audit that
+    returns anything but ``None`` has handed over an observation, and the framework
+    publishes it. A verdict is not an observation and cannot be written, so the
+    publication fails, and what that failure costs is the slot's own rule for any
+    failure in it. A survey's is logged; an audit's is the run's verdict. The first
+    statement of this in !241 said such a return was ignored, which was true of
+    ``cleanup()`` alone (Ikora's second review). The same holds for ``PASS``, and
+    did before there was a skip to return.
+    """
+
+    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    async def test_cleanup_return_is_not_read(self, returned: object, kind: str) -> None:
+        del kind
+        suite = _Watched(name="rack", slot=Slot.CLEANUP, returned=returned)
+
+        result = await suite.run()
+
+        assert result.state is State.PASS
+        assert result.failure is None
+        assert result.skip_reason is None
+        assert suite.calls == ["cleanup"]
+
+    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    async def test_before_each_and_after_each_returns_are_not_read(
+        self, returned: object, kind: str
+    ) -> None:
+        del kind
+        suite = _Watched(name="rack", slot=Slot.BEFORE_EACH, returned=returned)
+
+        async def integration(ctx: object) -> Any:
+            del ctx
+            return returned
+
+        result = await suite.run(before_each=integration, after_each=integration)
+
+        assert result.state is State.PASS
+        assert result.failure is None
+        assert result.skip_reason is None
+
+    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    async def test_a_survey_that_returns_one_publishes_nothing_and_costs_nothing(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        returned: object,
+        kind: str,
+    ) -> None:
+        suite = _Watched(name="rack", slot=Slot.SURVEY, returned=returned)
+
+        with caplog.at_level(logging.ERROR, logger="hilt"):
+            result = await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+
+        assert result.state is State.PASS
+        assert result.failure is None
+        assert result.skip_reason is None
+        assert await asyncio.to_thread(lambda: list(tmp_path.rglob("*.artifact"))) == []
+        refused = [
+            record.getMessage()
+            for record in caplog.records
+            if "verdict unaffected" in record.getMessage()
+        ]
+        # Once per phase boundary: the survey is dispatched at all six.
+        assert len(refused) == len(Phase)
+        assert all(f"Object of type {kind} is not JSON serializable" in line for line in refused)
+
+    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    async def test_an_audit_that_returns_one_fails_the_run_as_the_authors_bug(
+        self, tmp_path: Path, returned: object, kind: str
+    ) -> None:
+        suite = _Watched(name="rack", slot=Slot.AUDIT, returned=returned)
+
+        result = await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+
+        # Never Skipped and never ignored: the audit's publication failed, and a
+        # failure in an audit cancels the claim under it and becomes the verdict.
+        assert result.state is State.FAIL
+        assert result.slot is Slot.AUDIT
+        assert result.skip_reason is None
+        assert isinstance(result.failure, ContractViolation)
+        assert f"Object of type {kind} is not JSON serializable" in result.failure.fail_message
+        assert result.to_json()["failure"]["bug"] is True
+        assert suite.calls == ["claim cancelled", "cleanup"]
+        assert await asyncio.to_thread(lambda: list(tmp_path.rglob("*.artifact"))) == []
 
 
 class _Bridge(TestComponent):

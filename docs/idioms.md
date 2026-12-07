@@ -435,16 +435,18 @@ class FirmwareLoad(TestComponent):
         if flashed.exit_code != 0:
             raise TestFailure("bridge image did not flash", "exit 0", f"exit {flashed.exit_code}")
         # The version is published as the evidence of this pass, so the readback is
-        # held to the same standard as the flash it vouches for.
+        # held to the same standard as the flash it vouches for. The pass is stated
+        # as its own condition: a check nobody thought to write ends at the failure
+        # below it, never at a pass.
         readback = await utils.exec("fwtool version")
         version = readback.stdout.strip()
-        if readback.exit_code != 0 or readback.truncated or not version:
-            raise TestFailure(
-                "bridge version was not read back",
-                "a version, exit 0",
-                f"{version!r}, exit {readback.exit_code}",
-            )
-        return PASS({"bridge_version": version})
+        if readback.exit_code == 0 and not readback.truncated and version:
+            return PASS({"bridge_version": version})
+        raise TestFailure(
+            "bridge version was not read back",
+            "a version, exit 0",
+            f"{version!r}, exit {readback.exit_code}",
+        )
 
     async def _flash_target(self, utils: TestUtils) -> Verdict:
         flashed = await utils.exec("fwtool flash target.bin")

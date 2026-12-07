@@ -324,9 +324,10 @@ class SlotPolicy:
 
     demands_verdict: bool
     """The return value must be a `Verdict`: a pass, or a skip with its reason. True
-    for test methods alone — `configure` returns ctx, hooks and cleanup return nothing
-    meaningful. A skip is a verdict, so the one slot that owes a verdict is the one
-    slot that may skip (issue #186)."""
+    for test methods alone — `configure` returns ctx, a survey or an audit returns an
+    observation to publish, and cleanup returns nothing that is read. A skip is a
+    verdict, so the one slot that owes a verdict is the one slot that may skip
+    (issue #186)."""
 
     swallows_errors: bool
     """Errors are logged and discarded rather than recorded as a verdict. True for
