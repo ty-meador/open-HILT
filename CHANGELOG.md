@@ -89,14 +89,6 @@ leave a fresh Unreleased section above it. Use the
   nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from
   the test method or from `configure()`. The extra parameter used to surface as a bare
   `TypeError` out of `run()`.
-- `run(subtree=...)` runs the tree its positions were checked against (#186). The tree
-  is composed once, before any `configure()`, and each suite on the way is held to it.
-  A `build_suite` that names a different tree once `configure()` has run raises a
-  `ContractViolation` out of `run()` before any claim of the new tree is called, after
-  that node's cleanup. Where the two trees read the same, the claim bound at the check
-  is the one that executes. A selection is positions, and before this a suite that
-  read `self.run_data` in `build_suite` ran a different method in the selected slot
-  and reported it Pass. A run without `subtree=` composes after `configure()` as before.
 - `hilt/pure-build-suite` flags a read of `self.run_data` or `self.log_path` anywhere
   in `build_suite`, and of the framework slots behind them (#186). They are attributes
   of `self` and are not what `__init__` stored: the run fills them in after the tree

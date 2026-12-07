@@ -60,8 +60,7 @@ Nor does it look inside a statement it already reports: a loop, a ``with``, a ``
 or a ``match`` is the finding, and what it does to control is not worked out.
 
 Tier-2 counterpart: ``__init_subclass__`` requires ``build_suite`` to exist with the
-right shape; tier 1 refuses anything but a ``TestComponent`` from it, and refuses a
-``run(subtree=...)`` whose tree changed after ``configure()``.
+right shape; tier 1 refuses anything but a ``TestComponent`` from it.
 """
 
 from __future__ import annotations

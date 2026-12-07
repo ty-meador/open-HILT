@@ -86,12 +86,6 @@ _SEALED_METHODS = frozenset(
         "_run_sequence",
         "_node_type",
         "_pending_summary_tree",
-        # What holds a selected run to the declaration it was checked against. An
-        # override of any one of them would be a way around that check.
-        "_declared_subtree",
-        "_bind_declaration",
-        "_declared_children",
-        "_composition_for_run",
         "_to_result",
         "_finish_result",
         "_aborted_result",
@@ -378,31 +372,6 @@ def _compose(component: TestComponent[Any]) -> TestComponent[Any]:
     return cast("TestComponent[Any]", composed)
 
 
-def _declaration_drift(declared: SummaryTreeNode, live: SummaryTreeNode) -> str | None:
-    """Where ``live`` stops being the tree ``declared`` is, as a clause; ``None`` if nowhere.
-
-    Names and kinds are what a selection was checked against and what the technician
-    was shown, so they are what is compared. The first difference from the root is
-    the one reported: everything beneath a changed node differs because of it.
-    """
-    if (declared.name, declared.type) != (live.name, live.type):
-        return (
-            f"{declared.type.value} {declared.name!r} before configure() and "
-            f"{live.type.value} {live.name!r} after it"
-        )
-    if len(declared.children) != len(live.children):
-        before, after = (
-            "1 child" if len(node.children) == 1 else f"{len(node.children)} children"
-            for node in (declared, live)
-        )
-        return f"{declared.name!r} with {before} before configure() and with {after} after it"
-    for declared_child, live_child in zip(declared.children, live.children, strict=True):
-        drift = _declaration_drift(declared_child, live_child)
-        if drift is not None:
-            return drift
-    return None
-
-
 def _function(member: object) -> object:
     """Return an instance function; class/static descriptors are not authored methods."""
     if isinstance(member, (classmethod, staticmethod)):
@@ -466,7 +435,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         "_audits",
         "_children",
         "_ctx",
-        "_declared_suite",
         "_discrete_log_file",
         "_evidence_declared",
         "_fn",
@@ -535,9 +503,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         self._children: tuple[TestComponent[Any], ...] | None = None
         self._ctx: Mapping[str, Any] = {}
         self._summary_tree: SummaryTreeNode | None = None
-        # The composition a run(subtree=...) selection was checked against, held so
-        # the run executes that one. None on a run that selected nothing.
-        self._declared_suite: TestComponent[Any] | None = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject malformed authored classes before an instance can touch hardware."""
@@ -1017,78 +982,18 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     @final
     def _declared_subtree(self, subtree: Sequence[int]) -> tuple[int, ...]:
-        """Check ``subtree`` against the declared tree before the run directory exists.
-
-        The tree that is checked is kept, and it is the tree that runs. Positions are
-        all a selection is, so a ``build_suite`` that answered differently once
-        ``configure()`` had run would put another claim in the selected slot, and the
-        run would execute a method nobody checked and report it under the selection
-        (Ikora's review of !241). ``_composition_for_run`` holds each node to what is
-        bound here.
-        """
-        self._bind_declaration()
-        node: TestComponent[Any] = self
+        """Check ``subtree`` against the declared tree before the run directory exists."""
+        node = self._pending_summary_tree()
         for depth, position in enumerate(subtree):
-            children = node._declared_children()
-            if not 0 <= position < len(children):
+            if not 0 <= position < len(node.children):
                 raise ContractViolation(
                     self.name,
                     f"subtree {tuple(subtree)} names child {position} of {node.name!r}, "
-                    f"which declares {len(children)} children at depth {depth}; "
+                    f"which declares {len(node.children)} children at depth {depth}; "
                     "give positions from the declared tree",
                 )
-            node = children[position]
+            node = node.children[position]
         return tuple(subtree)
-
-    @final
-    def _bind_declaration(self) -> None:
-        """Compose the tree beneath this node once and keep it on the nodes that own it.
-
-        Every authored component in the tree gets the composition its ``build_suite``
-        returned now, before any ``configure()``. A malformed declaration raises from
-        here, as it did from the preview this replaces.
-        """
-        if self._fn is None and self._children is None and self._declared_suite is None:
-            object.__setattr__(self, "_declared_suite", _compose(self))
-        for child in self._declared_children():
-            child._bind_declaration()
-
-    @final
-    def _declared_children(self) -> tuple[TestComponent[Any], ...]:
-        """This node's children in a bound declaration; a leaf has none."""
-        if self._declared_suite is not None:
-            return (self._declared_suite,)
-        return self._children or ()
-
-    @final
-    def _composition_for_run(self) -> TestComponent[Any]:
-        """Compose after ``configure()``, and hold the answer to a bound declaration.
-
-        Without a selection the composition is simply what ``build_suite`` returns.
-        Under ``run(subtree=...)`` the node was bound before ``configure()`` ran. A
-        ``build_suite`` that now names a different tree is refused before any claim of
-        the new tree is called. One that names the same tree is not trusted with the
-        claims either: the bound composition runs, so the method that executes is the
-        one the selection was checked against even where two answers share a name.
-
-        The refusal raises like any other fault of ``build_suite`` at this point: out
-        of ``run()``, after this node's cleanup. ``build_suite`` runs outside the child
-        boundary by a pinned decision (the !17 review), and that is not changed here.
-        """
-        live = _compose(self)
-        declared = self._declared_suite
-        if declared is None:
-            return live
-        drift = _declaration_drift(declared._pending_summary_tree(), live._pending_summary_tree())
-        if drift is not None:
-            raise ContractViolation(
-                self.name,
-                f"build_suite() declared {drift}, so the node this run selected is not "
-                "the node that was checked; build_suite must return the same composition "
-                "every time it is called: branch only on what __init__ stored, and let a "
-                'claim the unit decides return SKIPPED("why")',
-            )
-        return declared
 
     @final
     async def _execute_run(
@@ -1410,7 +1315,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             return configured
                         runtime.log_exec_routing()
                         await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
-                        suite = self._composition_for_run()
+                        suite = _compose(self)
                         await self._run_surveys(boundary, utils, Phase.PRE_TEST)
                     # The authored suite is this node's only child, position 0; the
                     # selection was checked against the declared tree in ``run``.
@@ -2068,10 +1973,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             child_trees = ()
         else:
             try:
-                # A bound node shows the declaration it was checked against, which is
-                # also the one it runs.
-                suite = self._declared_suite or _compose(self)
-                child_trees = (suite._pending_summary_tree(on_declaration_error),)
+                child_trees = (_compose(self)._pending_summary_tree(on_declaration_error),)
             except Exception as error:
                 if on_declaration_error is None:
                     raise
