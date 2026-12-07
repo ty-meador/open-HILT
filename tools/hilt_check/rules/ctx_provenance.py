@@ -23,10 +23,6 @@ only — any class whose ``configure()`` return cannot be read statically: a ``*
 computed key, a call, a name bound outside the method. The rule stays silent on such a
 class's reads rather than guess; tier 3 is skippable by design and tier 1 is the guard.
 
-``return SKIPPED("why")`` from ``configure()`` is not one of those unreadable returns
-(issue #186). It skips the suite: nothing is merged and no test method runs on that
-path, so the keys are read from the returns that do provide context.
-
 Tier-1 counterpart: a ``[]`` read of a missing key raises ``ContractViolation`` naming
 the test and the key; a write after ``configure()`` raises ``ContractViolation`` naming
 the test and the key; ``get`` and ``in`` never do.
@@ -48,7 +44,6 @@ _NON_READERS = frozenset({"__init__", "build_suite"})
 _REGISTRARS = frozenset({"use_survey", "use_audit"})
 _MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
 _VERDICT = "Verdict"
-_SKIPPED = "SKIPPED"
 _TYPED_DICT = "TypedDict"
 _BASE_CLASS = "TestComponent"
 _CTX = "ctx"
@@ -308,29 +303,13 @@ def _provided_keys(module: SuiteModule, klass: ast.ClassDef) -> frozenset[str] |
     for node in ast.walk(configure):
         if not isinstance(node, ast.Return) or module.enclosing_function(node) is not configure:
             continue
-        if node.value is None or _is_skip_exit(node.value):
-            # A skip is the suite's verdict, not its context: nothing is merged and no
-            # test method runs on that path, so it says nothing about what the other
-            # returns provide. Read as an unknown mapping, one early
-            # `return SKIPPED("why")` switched the rule off for the whole class.
+        if node.value is None:
             continue
         returned = _returned_keys(_uncast(node.value), local_dicts)
         if returned is None:
             return None
         keys |= returned
     return frozenset(keys)
-
-
-def _is_skip_exit(value: ast.expr) -> bool:
-    """Whether a returned expression is the skip sentinel, called or bare.
-
-    ``SKIPPED("why")`` and ``hilt.SKIPPED("why")`` are the documented exit. The bare
-    word is a ``ContractViolation`` at run time and equally not a mapping. A skip held
-    in a local, or chosen by a conditional expression, is not recognized and keeps the
-    conservative reading: the return is unknown and the class's reads go unjudged.
-    """
-    sentinel = value.func if isinstance(value, ast.Call) else value
-    return _simple_name(sentinel) == _SKIPPED
 
 
 def _returned_keys(

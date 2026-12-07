@@ -38,8 +38,8 @@ class TestNoVerdictInCleanupFires:
         assert "return is discarded" in violations[0].message
 
     def test_return_skipped(self) -> None:
-        # Only a test method and configure may skip (issue #186). By cleanup the node
-        # has its state, and the reason would be read by nobody.
+        # Only a test method may skip (issue #186). By cleanup the node has its
+        # state, and the reason would be read by nobody.
         source = """
             class Suite(TestComponent):
                 async def cleanup(self, utils: TestUtils) -> None:

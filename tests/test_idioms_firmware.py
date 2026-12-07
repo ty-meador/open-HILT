@@ -14,15 +14,12 @@ from typing import Any, cast
 import pytest
 
 from hilt import (
-    PASS,
     ContractViolation,
     RunResult,
     State,
     SummaryTreeNode,
     TestComponent,
     TestFailure,
-    TestUtils,
-    Verdict,
 )
 from hilt.executor import ExecResult, LocalExec
 
@@ -47,21 +44,19 @@ def _failed(stdout: str = "") -> ExecResult:
     return ExecResult(stdout=stdout, stderr="no such variable", exit_code=1)
 
 
-def _documented() -> tuple[dict[str, Any], dict[str, Any]]:
-    """The page's two examples, executed: the claim that skips, then the suite that does.
+def _documented() -> dict[str, Any]:
+    """The page's example, executed: the suite whose bridge claim skips itself.
 
-    The second example calls ``read_bootloader`` and the revision names "above", so
-    it runs in a namespace that already holds what the first one defined.
+    It is the only code the section prints. A suite is not skipped from
+    ``configure()``, so there is no second form for a developer to copy.
     """
     section = _SECTION.search(_IDIOMS.read_text(encoding="utf-8"))
     assert section is not None, "the SKIPPED section of docs/idioms.md moved"
     blocks = _PYTHON_BLOCK.findall(section.group(1))
-    assert len(blocks) == 2, "the SKIPPED section no longer holds its two examples"
-    claim: dict[str, Any] = {}
-    exec(compile(blocks[0], "idioms.md: a step some units need", "exec"), claim)
-    suite = dict(claim)
-    exec(compile(blocks[1], "idioms.md: skipping a whole suite", "exec"), suite)
-    return claim, suite
+    assert len(blocks) == 1, "the SKIPPED section no longer holds its one example"
+    documented: dict[str, Any] = {}
+    exec(compile(blocks[0], "idioms.md: a step some units need", "exec"), documented)
+    return documented
 
 
 class _Bench:
@@ -98,8 +93,7 @@ _NO_ANSWER = [
 
 class TestTheClaimThatSkips:
     async def _run(self, tmp_path: Path) -> RunResult:
-        claim, _ = _documented()
-        suite = cast(TestComponent, claim["FirmwareLoad"](name="firmware"))
+        suite = cast(TestComponent, _documented()["FirmwareLoad"](name="firmware"))
         return await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
 
     async def test_rev_1_takes_the_bridge_image_then_the_target(
@@ -175,57 +169,3 @@ class TestTheClaimThatSkips:
 
         assert result.state is State.FAIL
         assert bench.issued == [_READ, _FLASH_BRIDGE]
-
-
-class TestTheSuiteThatSkips:
-    async def _run(self, tmp_path: Path) -> RunResult:
-        """Run the page's suite form, with the claims it leaves to the reader filled in."""
-        _, documented = _documented()
-
-        async def passes(self: TestComponent, utils: TestUtils) -> Verdict:
-            del self, utils
-            return PASS
-
-        # The page prints the two components without the bodies of their claims. They
-        # are supplied here and nothing the page prints is replaced.
-        bridge = type(
-            "BridgeLoad", (documented["BridgeLoad"],), {"_erase": passes, "_write": passes}
-        )
-        documented["BridgeLoad"] = bridge
-        firmware = type("FirmwareLoad", (documented["FirmwareLoad"],), {"_flash_target": passes})
-        suite = cast(TestComponent, firmware(name="firmware"))
-        return await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
-
-    async def test_rev_2_skips_the_bridge_suite_and_the_target_step_runs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _Bench(monkeypatch, {_READ: _ok("2\n")})
-        result = await self._run(tmp_path)
-
-        leaves = _leaves(result)
-        assert result.state is State.PASS
-        assert leaves["bridge image"].state is State.SKIPPED
-        assert leaves["flash target image"].state is State.PASS
-
-    async def test_rev_1_runs_the_bridge_suite(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _Bench(monkeypatch, {_READ: _ok("1\n")})
-        result = await self._run(tmp_path)
-
-        leaves = _leaves(result)
-        assert result.state is State.PASS
-        assert leaves["bridge image"].state is State.PASS
-        assert leaves["flash target image"].state is State.PASS
-
-    @pytest.mark.parametrize("read", _NO_ANSWER)
-    async def test_no_answer_from_the_bootloader_fails_the_suite_and_leaves_the_target_pending(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: ExecResult
-    ) -> None:
-        _Bench(monkeypatch, {_READ: read})
-        result = await self._run(tmp_path)
-
-        leaves = _leaves(result)
-        assert result.state is State.FAIL
-        assert leaves["bridge image"].state is State.FAIL
-        assert leaves["flash target image"].state is None

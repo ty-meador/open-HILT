@@ -370,9 +370,8 @@ folds:
   is a level they meant to show. It keeps its row.
 - A pair whose states differ keeps both rows, so the row that failed is the row the
   technician sees. A component that never reached its suite is such a pair: after a
-  `configure` that failed or returned `SKIPPED`, the component's row carries its state,
-  with the failure or the reason, and its root is a pending row above the checks that
-  never ran. A `cleanup` failure is logged without changing the verdict, so it does not
+  `configure` that failed, the component's row carries its state, with the failure,
+  and its root is a pending row above the checks that never ran. A `cleanup` failure is logged without changing the verdict, so it does not
   part the two.
 
 **What the one row shows.**

@@ -252,8 +252,8 @@ node never ran, and nobody said anything about it. `Skipped` is written only whe
 suite returned `SKIPPED("why")`, or on a composition every child of which that ran was
 skipped; the framework never infers it. A stopped sequence retains its unexecuted
 descendants with null states, so the root snapshot still describes the full declared
-tree. A suite whose `configure()` returned `SKIPPED("why")` is `Skipped` itself and
-retains its declared descendants the same way, with null states.
+tree. Only a test method returns `SKIPPED("why")`, so a `Skipped` composition never
+holds a null descendant on the skip's account: every child it ran is `Skipped` too.
 
 `log_path` is relative so that a run directory copied to another machine keeps every
 link intact. Consumers resolve it against the run directory they opened, the same

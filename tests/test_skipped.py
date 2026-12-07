@@ -1,10 +1,11 @@
 """Skipped, the fourth terminal state (issue #186).
 
 A step some units need and others do not is always declared and always run. Where
-this unit does not need it, the author returns ``SKIPPED("why")``: from the claim to
-skip the claim, from ``configure()`` to skip the suite. The Floor Technician reads
-the same tree on every unit, and a skipped line carries the developer's reason. The
-framework never infers the state, and a skip without a reason is the author's bug.
+this unit does not need it, the claim's test method returns ``SKIPPED("why")``. Only
+a test method does: a skip is a verdict on one claim, and ``configure()`` returns
+context, never a verdict. The Floor Technician reads the same tree on every unit,
+and a skipped line carries the developer's reason. The framework never infers the
+state, and a skip without a reason is the author's bug.
 """
 
 import copy
@@ -22,7 +23,6 @@ from hilt import (
     ContractViolation,
     MissingVerdict,
     Phase,
-    Skip,
     State,
     SummaryTreeNode,
     TestComponent,
@@ -48,7 +48,6 @@ class TestSkipSentinel:
         verdict = SKIPPED(_NO_BRIDGE)
 
         assert isinstance(verdict, Verdict)
-        assert isinstance(verdict, Skip)
         assert verdict.skipped
         assert verdict.skip_reason == _NO_BRIDGE
         assert verdict.evidence is None
@@ -57,7 +56,6 @@ class TestSkipSentinel:
 
     def test_a_pass_is_never_a_skip(self) -> None:
         for verdict in (PASS, PASS({"volts": 12.1})):
-            assert not isinstance(verdict, Skip)
             assert not verdict.skipped
             assert verdict.skip_reason is None
             assert not is_skip(verdict)
@@ -66,7 +64,6 @@ class TestSkipSentinel:
         # A skip with no reason is the one nobody can act on. The bare word fails the
         # `-> Verdict` annotation, and the boundary still knows it for a skip.
         assert not isinstance(SKIPPED, Verdict)
-        assert not isinstance(SKIPPED, Skip)
         assert repr(SKIPPED) == "SKIPPED"
         assert is_skip(SKIPPED)
 
@@ -95,40 +92,25 @@ class TestSkipSentinel:
         assert copy.copy(verdict) is verdict
         assert copy.deepcopy(verdict) is verdict
         restored = pickle.loads(pickle.dumps(verdict))
-        assert isinstance(restored, Skip)
+        assert isinstance(restored, Verdict)
         assert restored.skipped
         assert restored.skip_reason == _NO_BRIDGE
 
     def test_a_skip_cannot_be_edited_into_a_pass(self) -> None:
         verdict = SKIPPED(_NO_BRIDGE)
 
-        # What makes it a skip is its class, and a verdict refuses every assignment,
-        # that one included.
+        # A verdict refuses every assignment, the one that says what it is included.
         with pytest.raises(AttributeError, match="immutable"):
-            verdict.__class__ = Verdict  # pyright: ignore[reportAttributeAccessIssue]
+            verdict._skipped = False  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(AttributeError, match="immutable"):
             verdict._skip_reason = None  # pyright: ignore[reportPrivateUsage]
         assert verdict.skipped
-
-    def test_only_the_sentinel_mints_a_skip(self) -> None:
-        # Inherited from Verdict, construction would hand back the bare PASS under
-        # the name of a skip.
-        with pytest.raises(TypeError, match=r"minted by SKIPPED\("):
-            Skip()
 
     def test_a_skip_cannot_be_called_for_evidence(self) -> None:
         # On a pass the call mints a carrying verdict. A claim that did not apply has
         # no readings, and a skip that could be called would turn into a pass.
         with pytest.raises(TypeError, match="carries no evidence"):
             SKIPPED(_NO_BRIDGE)({"volts": 12.1})
-
-    def test_no_author_can_derive_a_verdict(self) -> None:
-        # The boundary accepts whatever is a Verdict. Skip is the one subclass, so a
-        # derived class cannot become a verdict nobody imported.
-        with pytest.raises(TypeError, match="cannot be subclassed"):
-
-            class Mine(Verdict):  # pyright: ignore[reportUnusedClass]
-                pass
 
 
 class _Flash(TestComponent):
@@ -243,18 +225,19 @@ class TestSkippedClaim:
 
 
 class TestBoundary:
-    async def test_only_a_test_method_and_configure_may_skip(self) -> None:
+    async def test_only_a_test_method_may_skip(self) -> None:
         async def skip() -> object:
             return SKIPPED(_NO_BRIDGE)
 
         for slot in Slot:
             outcome = await ChildBoundary("node").run(slot, skip())
 
-            if slot in (Slot.TEST_METHOD, Slot.CONFIGURE):
+            if slot is Slot.TEST_METHOD:
                 assert outcome.state is State.SKIPPED
                 assert outcome.skip_reason == _NO_BRIDGE
             else:
-                # Every other slot returns nothing the framework reads.
+                # No other slot owes a verdict, so none of them settles a node with
+                # one. What configure() returned is judged where it is merged.
                 assert outcome.state is None
                 assert outcome.skip_reason is None
 
@@ -269,11 +252,12 @@ class TestBoundary:
 
 
 class _Bridge(TestComponent):
-    """A suite whose own ``configure`` decides whether this unit needs it."""
+    """A suite whose ``configure`` return and whose claims' verdict are scripted."""
 
-    def __init__(self, *, name: str, configured: object) -> None:
+    def __init__(self, *, name: str, configured: object, verdict: Verdict = PASS) -> None:
         super().__init__(name=name)
         self._configured = configured
+        self._verdict = verdict
         self._calls: list[str] = []
         self._ctx_at_cleanup: dict[str, Any] = {}
         self.use_survey(self._survey)
@@ -286,7 +270,7 @@ class _Bridge(TestComponent):
     def ctx_at_cleanup(self) -> dict[str, Any]:
         return self._ctx_at_cleanup
 
-    async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
+    async def configure(self, utils: TestUtils) -> dict[str, Any]:
         self._calls.append("configure")
         return self._configured  # pyright: ignore[reportReturnType]
 
@@ -295,7 +279,7 @@ class _Bridge(TestComponent):
 
     async def _claim(self, utils: TestUtils) -> Verdict:
         self._calls.append("claim")
-        return PASS
+        return self._verdict
 
     async def _survey(self, utils: TestUtils) -> object:
         self._calls.append("survey")
@@ -306,46 +290,13 @@ class _Bridge(TestComponent):
         self._ctx_at_cleanup.update(utils.ctx)
 
 
-class TestSkippedFromConfigure:
-    async def test_the_suite_reads_skipped_and_no_child_runs(self) -> None:
-        suite = _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE))
+class TestConfigureReturnsContextAndNothingElse:
+    """Ty's ruling on !241: a suite is not skipped from ``configure()``.
 
-        result = await suite.run()
-
-        assert result.state is State.SKIPPED
-        assert result.skip_reason == _NO_BRIDGE
-        assert result.failure is None
-        assert "claim" not in suite.calls
-
-    async def test_the_children_are_declared_and_never_run(self) -> None:
-        # The same record a failed configure leaves: every claim named, none settled.
-        result = await _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE)).run()
-
-        composition = _root(result.summary_tree)
-        assert composition.state is None
-        assert composition.skip_reason is None
-        assert [(child.name, child.state) for child in composition.children] == [
-            ("erase", None),
-            ("write", None),
-        ]
-
-    async def test_cleanup_and_the_survey_after_it_run_and_nothing_between_does(self) -> None:
-        # configure ran and may have touched the bench, so cleanup is owed. The
-        # pre-configure survey had already read the bench; the one survey left is the
-        # one that asks whether cleanup put it back.
-        suite = _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE))
-
-        await suite.run()
-
-        assert suite.calls == ["survey", "configure", "cleanup", "survey"]
-
-    async def test_the_skip_is_not_merged_as_context(self) -> None:
-        suite = _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE))
-
-        result = await suite.run()
-
-        assert suite.ctx_at_cleanup == {}
-        assert result.run_data == {"measurements": []}
+    Skipped is a verdict, and a verdict is returned by a test method. ``configure()``
+    returns the context, so a verdict from it is the author's bug whichever verdict
+    it is, and the report says where a skip belongs.
+    """
 
     async def test_a_mapping_configure_returns_is_context(self) -> None:
         suite = _Bridge(name="bridge", configured={"image": "bridge-2.4.bin"})
@@ -360,6 +311,8 @@ class TestSkippedFromConfigure:
     @pytest.mark.parametrize(
         ("configured", "named"),
         [
+            (SKIPPED(_NO_BRIDGE), "SKIPPED, a test method's verdict"),
+            (SKIPPED, "SKIPPED, a test method's verdict"),
             (PASS, "PASS, a test method's verdict"),
             (PASS({"image": "bridge-2.4.bin"}), "PASS, a test method's verdict"),
             (None, "None"),
@@ -367,25 +320,49 @@ class TestSkippedFromConfigure:
             ([("image", "bridge-2.4.bin")], "a list"),
         ],
     )
-    async def test_configure_returns_context_or_a_skip_and_nothing_else(
+    async def test_anything_that_is_not_a_mapping_is_the_authors_bug(
         self, configured: object, named: str
     ) -> None:
-        # Ty's ruling on !241: context, or skipped with a reason. A pass here would
-        # be a suite that claimed nothing and read as proven, so it is the author's
-        # bug, and the report names the two returns that are valid.
         suite = _Bridge(name="bridge", configured=configured)
 
         result = await suite.run()
 
         assert result.state is State.FAIL
+        assert result.skip_reason is None
         assert isinstance(result.failure, ContractViolation)
         assert result.failure.to_json()["bug"] is True
-        message = str(result.failure)
-        assert f"configure returned {named};" in message
-        assert 'SKIPPED("why")' in message
+        assert (
+            f"configure returned {named}; configure() returns the context its tests "
+            "read (a mapping), nothing else"
+        ) in str(result.failure)
         assert "claim" not in suite.calls
-        assert "cleanup" in suite.calls
         assert suite.ctx_at_cleanup == {}
+
+    @pytest.mark.parametrize("skip", [SKIPPED(_NO_BRIDGE), SKIPPED])
+    async def test_a_skip_from_configure_is_told_where_it_belongs(self, skip: object) -> None:
+        # The author who writes this wants the suite skipped. Told only that a mapping
+        # was expected, they would go looking for another way to do it.
+        result = await _Bridge(name="bridge", configured=skip).run()
+
+        assert str(result.failure).endswith(
+            'A suite is not skipped from configure(): return SKIPPED("why") from the '
+            "test method whose claim this unit does not need"
+        )
+
+    async def test_the_refused_suite_is_torn_down_as_after_any_failed_configure(self) -> None:
+        # A refused skip shortens nothing a failed configure does not: both surveys
+        # around cleanup still fire, and the claims stay declared and never run.
+        suite = _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE))
+
+        result = await suite.run()
+
+        assert suite.calls == ["survey", "configure", "survey", "cleanup", "survey"]
+        composition = _root(result.summary_tree)
+        assert composition.state is None
+        assert [(child.name, child.state) for child in composition.children] == [
+            ("erase", None),
+            ("write", None),
+        ]
 
     async def test_the_refusal_names_the_kind_and_never_the_value(self) -> None:
         # The value may be a credential the run has not registered.
@@ -393,22 +370,30 @@ class TestSkippedFromConfigure:
 
         assert "hunter2" not in str(result.failure)
 
-    async def test_a_bare_skip_from_configure_is_the_authors_bug(self) -> None:
-        suite = _Bridge(name="bridge", configured=SKIPPED)
+
+class TestAComponentWhoseEveryClaimSkipped:
+    """How a whole component comes to read Skipped: each of its claims said so."""
+
+    async def test_the_component_reads_skipped_with_the_first_claims_reason(self) -> None:
+        suite = _Bridge(name="bridge", configured={}, verdict=SKIPPED(_NO_BRIDGE))
 
         result = await suite.run()
 
-        assert result.state is State.FAIL
-        assert isinstance(result.failure, ContractViolation)
-        assert "configure returned SKIPPED, a skip with no reason" in str(result.failure)
-        assert "claim" not in suite.calls
-        assert "cleanup" in suite.calls
+        assert result.state is State.SKIPPED
+        assert result.skip_reason == _NO_BRIDGE
+        assert result.failure is None
+        # Each claim ran and answered for itself, so no row is left pending.
+        assert [child.state for child in _root(result.summary_tree).children] == [
+            State.SKIPPED,
+            State.SKIPPED,
+        ]
+        assert suite.calls.count("claim") == 2
 
-    async def test_a_skipped_suite_does_not_stop_the_sequence_it_sits_in(self) -> None:
+    async def test_it_does_not_stop_the_sequence_it_sits_in(self) -> None:
         class Unit(TestComponent):
             def __init__(self, *, name: str) -> None:
                 super().__init__(name=name)
-                self._bridge = _Bridge(name="bridge", configured=SKIPPED(_NO_BRIDGE))
+                self._bridge = _Bridge(name="bridge", configured={}, verdict=SKIPPED(_NO_BRIDGE))
                 self._target = _Bridge(name="target", configured={})
 
             def build_suite(self) -> TestComponent:
@@ -504,8 +489,8 @@ class TestSequenceOrder:
 
 class TestSurveyReach:
     async def test_a_skipped_claim_leaves_every_survey_phase_in_place(self, tmp_path: Path) -> None:
-        # Only a skip from configure shortens the lifecycle. A skipped claim is a
-        # claim that ran, inside a suite that ran.
+        # A skipped claim is a claim that ran, inside a suite that ran, so no survey
+        # phase is passed over on its account.
         seen: list[int] = []
 
         class Unit(TestComponent):

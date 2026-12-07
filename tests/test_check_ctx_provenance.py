@@ -43,51 +43,6 @@ class TestCtxProvenanceFiresOnReads:
         assert '"absent" is read here but configure() does not provide it' in violations[0].message
         assert "read it with .get() if it is optional" in violations[0].message
 
-    def test_a_skip_exit_from_configure_does_not_silence_the_path_that_runs(self) -> None:
-        # The early skip is the documented way to skip a suite (issue #186). Read as an
-        # unknown mapping it abandoned every known key, so the misspelling below went
-        # unreported on exactly the units that are not skipped (Ikora's review of !241).
-        for skip in ('SKIPPED("disabled")', 'hilt.SKIPPED("disabled")', "SKIPPED"):
-            source = f"""
-                class Suite(TestComponent):
-                    async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-                        if self._disabled:
-                            return {skip}
-                        return {{"board": "X"}}
-                    async def _claim(self, utils: TestUtils) -> Verdict:
-                        utils.logger.info(utils.ctx["board"])
-                        return utils.ctx["baord"]
-            """
-            violations = _check(source)
-
-            assert [v.line for v in violations] == [9], skip
-            assert '"baord" is read here but configure() does not provide it' in (
-                violations[0].message
-            )
-
-    def test_a_skip_that_is_not_returned_directly_keeps_the_conservative_reading(self) -> None:
-        # Held in a local or chosen inside an expression, the return could be anything
-        # as far as this rule can tell, and it stays silent rather than guess.
-        held = """
-            class Suite(TestComponent):
-                async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-                    skip = SKIPPED("disabled")
-                    if self._disabled:
-                        return skip
-                    return {"board": "X"}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["baord"]
-        """
-        chosen = """
-            class Suite(TestComponent):
-                async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-                    return SKIPPED("disabled") if self._disabled else {"board": "X"}
-                async def _claim(self, utils: TestUtils) -> Verdict:
-                    return utils.ctx["baord"]
-        """
-        assert _lines(held) == []
-        assert _lines(chosen) == []
-
     def test_class_without_configure_provides_nothing(self) -> None:
         source = """
             class Suite(TestComponent):

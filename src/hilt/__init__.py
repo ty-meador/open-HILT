@@ -10,7 +10,7 @@ an implementation detail and may move.
 
 Suite authors need `TestComponent`, `TestUtils`, `Shell`, `DeviceApi`, `DeviceRequest`,
 `DeviceResponse`, `CoapCode`, `ExecResult`, `Artifact`,
-`JsonObject`, `PASS`, `SKIPPED`, `Verdict`, `Skip`, `evidence`, `measure`, `Measurement`,
+`JsonObject`, `PASS`, `SKIPPED`, `Verdict`, `evidence`, `measure`, `Measurement`,
 `TestFailure`, and `ArpResolver`. The
 rest of the failure taxonomy is exported because it appears in artifacts and logs,
 where a reader will follow a name back to its meaning (`ExternalIntegrationFailure`,
@@ -60,7 +60,7 @@ from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.routing import Shell
 from hilt.run_data import JsonObject
 from hilt.utils import RunEnv, RunSignal, ScopedLogger, TestUtils
-from hilt.verdict import PASS, SKIPPED, Skip, Verdict
+from hilt.verdict import PASS, SKIPPED, Verdict
 
 try:
     __version__ = _distribution_version("open-hilt")
@@ -100,7 +100,6 @@ __all__ = [
     "RunSignal",
     "ScopedLogger",
     "Shell",
-    "Skip",
     "Slot",
     "State",
     "SummaryTreeNode",

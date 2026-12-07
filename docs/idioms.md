@@ -483,73 +483,27 @@ class FirmwareLoad(TestComponent):
 `SKIPPED` says this unit does not need the step. A step the unit needs and the bench
 could not perform is a `TestFailure`, from the claim or from `configure()`.
 
-### Skipping a Whole Suite From `configure()`
+### A Suite Is Not Skipped From `configure()`
 
-When the step is a component with several claims of its own, the decision is made once,
-in the component's `configure()`, where the bench is read. `configure()` returns
-`SKIPPED("why")` in place of its context, and is annotated for both:
+Only a test method returns `SKIPPED("why")`. Skipped is a verdict on one claim, a peer
+of Pass, Fail, and Aborted, and a test method is where a verdict is returned.
+`configure()` returns the context its tests read and nothing else (Ty's ruling on !241,
+2026-12-06).
 
-```python
-from typing import Any
-
-from hilt import PASS, SKIPPED, Skip, TestComponent, TestFailure, TestUtils, Verdict
-
-
-class BridgeLoad(TestComponent):
-    async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-        # read_bootloader() is the function above. An unread or unknown revision is
-        # its TestFailure, so the suite fails here and is not skipped.
-        bootloader = await read_bootloader(utils)
-        if bootloader == BOOTS_TARGET:
-            return SKIPPED(f"bootloader rev {BOOTS_TARGET} boots the target image directly")
-        return {"bootloader": bootloader}
-
-    def build_suite(self) -> TestComponent:
-        return self.sequence(
-            [
-                self.test("erase", self._erase),
-                self.test("write", self._write),
-            ]
-        )
-
-
-class FirmwareLoad(TestComponent):
-    def build_suite(self) -> TestComponent:
-        return self.sequence(
-            [
-                BridgeLoad(name="bridge image"),
-                self.test("flash target image", self._flash_target),
-            ]
-        )
-```
-
-On a unit that does not need the bridge image the technician reads:
-
-```text
-  FirmwareLoad  Pass
-  ├─ bridge image  Skipped: bootloader rev 2 boots the target image directly
-  │  └─ bridge image  Pending
-  │     ├─ erase  Pending
-  │     └─ write  Pending
-  └─ flash target image  Pass
-```
-
-- `erase` and `write` stay on the tree as pending rows, recorded exactly as after a
-  `configure()` that failed: declared, never run. Pending is not Skipped. The one
-  Skipped row is the node whose author said so.
-- A unit whose revision could not be read is not this tree. `BridgeLoad` is Fail, the
-  `sequence` stops there, and `flash target image` stays pending.
-- `configure()` returns its context or `SKIPPED("why")`, nothing else. `Skip` is the
-  type of what `SKIPPED("why")` returns, so the annotation admits exactly those two and
-  pyright refuses `return PASS` there: a pass is a test method's verdict, and a suite
-  that passed in `configure()` would have claimed nothing. Returned anyway, it is a
-  `ContractViolation` Fail that names both valid returns.
-- The returned skip is the verdict on the suite and is not merged into ctx.
-- `cleanup()` still runs and the `post-cleanup` survey still fires, because
-  `configure()` ran and may have touched the bench before it decided. No other survey
-  fires after the skip. `cleanup()` therefore reads ctx with `.get()`, as it does after
-  a `configure()` that failed.
-- With a typed context the annotation is `-> MyCtx | Skip`.
+- **The bridge image is one claim.** Erasing, writing, and reading the version back are
+  the work of flashing it, and they sit in one test method, as `_flash_bridge` does
+  above. One row answers for the step on every unit: Pass with its evidence, Fail, or
+  Skipped with the reason.
+- **`configure()` may read what the claim decides on.** `read_bootloader()` runs there
+  and its answer goes into ctx. The decision to skip is still the claim's.
+- **A skip returned from `configure()` is the developer's bug.** It is a
+  `ContractViolation` Fail whose message names the test method as the place for it, and
+  the suite is torn down as after any `configure()` that failed. Pyright refuses it
+  first: `configure()` is annotated for its context, and a verdict is not one.
+- **A component reads Skipped only through its claims.** When every claim a component
+  ran returned `SKIPPED`, the component reads Skipped with the first claim's reason.
+  No row under a Skipped row is left pending by the skip: each claim ran and answered
+  for itself.
 
 ### Identity or the Unit?
 
@@ -639,7 +593,7 @@ evidence are the gateway's own, and the devices behind it are never asked.
 
 ## Pass/Fail/Aborted/Skipped Contract
 - A test method returning `PASS`, or `PASS(evidence)` with its readings → test passes (state `Pass`). The check is `isinstance(result, Verdict)`, and only `PASS` and `SKIPPED("why")` mint one. The string `"PASS"` does not pass, and a `PASS` missing a key its `@evidence` declared is a contract violation, not a pass.
-- A test method returning `SKIPPED("why")` → the claim does not apply to this unit (state `Skipped`), and the reason is its record. `configure()` returning it skips the whole suite. A skip with no usable reason (the bare word `SKIPPED`, an empty or blank string, a value that is not a string) → `ContractViolation` Fail (`bug: true`) whose message shows the fix
+- A test method returning `SKIPPED("why")` → the claim does not apply to this unit (state `Skipped`), and the reason is its record. Only a test method returns it: from `configure()` it is a `ContractViolation` Fail that names the test method as the place for it. A skip with no usable reason (the bare word `SKIPPED`, an empty or blank string, a value that is not a string) → `ContractViolation` Fail (`bug: true`) whose message shows the fix
 - A test method raising `TestFailure` (or subclass) → test fails with structured data (state `Fail`)
 - A test method raising any other exception → `ContractViolation` Fail (banner `CONTRACT VIOLATION`, `bug: true`): the developer didn't model this failure mode. The node's log carries the traceback under the banner, starting at the suite's own code
 - A test method returning anything that is not a verdict (including falling through with `None`) → node-local `Aborted`. No verdict was produced, so the framework refuses to forge one. Siblings are unaffected.
@@ -699,11 +653,8 @@ Order is not reach: when `configure` fails before `use_shell` returns, the engin
 skips `post-configure`, `pre-test`, and `post-test` and still fires `pre-cleanup` and
 `post-cleanup`, and at those two `utils.exec` is on the test host. `utils.exec_route`
 answers `"local"` there and the hop's endpoint (`"10.10.10.10"`) once the route is
-up, so a survey that compares against it never tails the wrong machine. When
-`configure` returns `SKIPPED`, only `post-cleanup` fires after it: the suite asked for
-no work, and the one question left is whether `cleanup` put back what `configure`
-touched. An empty `phases=` is a `ValueError` at registration, not a survey that
-silently never fires.
+up, so a survey that compares against it never tails the wrong machine. An empty
+`phases=` is a `ValueError` at registration, not a survey that silently never fires.
 
 Survey artifacts are named for the lifecycle dispatch point and hook index. Audit
 artifacts use the same `survey` artifact type and add the audit hook and dispatch indexes

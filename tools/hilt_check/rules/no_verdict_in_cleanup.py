@@ -8,8 +8,8 @@ method that silently does nothing the Floor Technician can act on.
 Three findings, three messages:
 
 - ``return PASS`` (bare or module-qualified) — pass logic in the wrong phase.
-- ``return SKIPPED(...)`` — a skip nobody will read. Only a test method and
-  ``configure`` may skip (issue #186); by ``cleanup`` the node has its state.
+- ``return SKIPPED(...)`` — a skip nobody will read. Only a test method may skip
+  (issue #186); by ``cleanup`` the node has its state.
 - ``raise TestFailure(...)`` — a Fail assertion the framework will not propagate.
 
 Not flagged: a plain ``ValueError`` / ``RuntimeError`` in ``cleanup`` (logged, and
@@ -67,8 +67,8 @@ class NoVerdictInCleanupRule(Rule):
                     node,
                     self.code,
                     "cleanup cannot skip — its return is discarded and the node already "
-                    'has its state. Return SKIPPED("why") from the test method, or from '
-                    "configure to skip the suite",
+                    'has its state. Return SKIPPED("why") from the test method whose '
+                    "claim this unit does not need",
                 )
                 continue
             if isinstance(node, ast.Raise) and _raised_constructor_name(node) == _TEST_FAILURE:

@@ -182,23 +182,6 @@ class TestEvidenceShadowsCtxStaysQuiet:
         """
         assert _found(source) == []
 
-    def test_a_configure_that_may_skip_is_still_read_for_its_keys(self) -> None:
-        # The key collector is shared with hilt/ctx-provenance. A skip exit provides
-        # nothing and must not turn the class into one this rule cannot read
-        # (Ikora's review of !241).
-        source = """
-            class Suite(TestComponent):
-                async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-                    if self._disabled:
-                        return SKIPPED("disabled")
-                    return {"kernel": "6.1.0"}
-
-                @evidence("kernel")
-                async def _identity(self, utils: TestUtils) -> Verdict:
-                    return PASS({"kernel": "6.1.0"})
-        """
-        assert _found(source) == [(8, 15, "kernel")]
-
     def test_an_unreadable_configure_is_left_to_tier_one(self) -> None:
         source = """
             class Suite(TestComponent):

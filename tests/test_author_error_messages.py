@@ -203,7 +203,7 @@ class TestImportTimeTypeErrors:
         assert str(raised.value) == (
             "CtxSuite.build_suite takes self and nothing else, and it declares ctx; "
             "a step only some units need is declared on every unit and returns "
-            'SKIPPED("why") from its test method, or from configure() to skip the suite'
+            'SKIPPED("why") from its test method'
         )
         _assert_names_rule_and_fix(str(raised.value))
 

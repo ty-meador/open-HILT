@@ -23,22 +23,17 @@ from hilt.inspector_tree import TreeRow
 from hilt.run_data import JsonObject
 
 _SKIPPED_ROOT = '''
-from hilt import PASS, SKIPPED, Skip, TestComponent, TestUtils, Verdict
+from hilt import SKIPPED, TestComponent, TestUtils, Verdict
 
 
 class Bridge(TestComponent):
-    """A suite this unit does not need."""
-
-    async def configure(self, utils: TestUtils) -> dict[str, object] | Skip:
-        return SKIPPED("rev C has no bridge image")
+    """A suite whose one claim this unit does not need."""
 
     def build_suite(self) -> TestComponent:
         return self.test("erase", self._erase)
 
     async def _erase(self, utils: TestUtils) -> Verdict:
-        if utils.env is not None:
-            return PASS
-        raise AssertionError("unreachable")
+        return SKIPPED("rev C has no bridge image")
 '''
 
 _SKIPPED_CLAIM = '''
@@ -95,8 +90,9 @@ class TestExitStatus:
         assert (record["state"], record["skip_reason"]) == ("Skipped", "rev C has no bridge image")
         tree = record["summary_tree"]
         assert (tree["state"], tree["skip_reason"]) == ("Skipped", "rev C has no bridge image")
+        # The claim is the node that skipped; the suite reads Skipped because it did.
         assert [(child["state"], child["skip_reason"]) for child in tree["children"]] == [
-            (None, None)
+            ("Skipped", "rev C has no bridge image")
         ]
 
 

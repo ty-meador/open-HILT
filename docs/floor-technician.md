@@ -98,9 +98,9 @@ A node whose `state` is `Skipped` did run, and its `skip_reason` is the
 developer's sentence for why this unit did not need it. The Inspector draws the
 row as `Skipped: <reason>`. The tree is the same on every unit: a unit that
 needs the step shows the row as Pass or Fail, and a unit that does not shows it
-as Skipped, so a row is never missing. When a whole component was skipped, its
-own row is Skipped with the reason and the checks under it are pending rows,
-because none of them ran.
+as Skipped, so a row is never missing. A component's row reads Skipped only when
+every check it ran was skipped, and it shows the first check's reason. Each of
+those checks has its own Skipped row with its own reason; none is left pending.
 
 ## The same records in the Inspector
 

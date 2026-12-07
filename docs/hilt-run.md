@@ -40,9 +40,8 @@ hardware, and `4` as a run that claimed nothing about the unit.
 
 Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
 script that ships on `0` does not ship the unit; nothing failed, so a script that
-rejects on `1` does not reject it. A root settles Skipped only when the suite's own
-`configure()` returned `SKIPPED("why")` or every claim it ran did. A whole run that
-skips is not an expected result, and it is not outlawed either: the code and the reason
+rejects on `1` does not reject it. A root settles Skipped only when every claim it ran
+returned `SKIPPED("why")`. A whole run that skips is not an expected result, and it is not outlawed either: the code and the reason
 on the verdict line make it obvious to whoever runs the station.
 
 ```sh

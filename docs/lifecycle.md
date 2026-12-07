@@ -307,31 +307,19 @@ the revision is one you know, and raises `TestFailure` when it is not. Written a
 `!= "1"`, an empty answer from a failed command would skip the bridge and flash the
 target image onto a unit nobody identified. `docs/idioms.md` has the whole suite.
 
-`SKIPPED` is imported from `hilt` beside `PASS`. The reason is required, because it is
-all the technician has to go on. `configure` may return `SKIPPED("why")` too, in place
-of its dict, when the unit needs none of the component's tests.
+`SKIPPED` is imported from `hilt` beside `PASS` and returned the same way. The reason
+is required, because it is all the technician has to go on. Only a test method returns
+it. `configure` returns the dict and nothing else, so there is no skipping a whole
+component from there: put the step in one test method and let that method skip.
 
 | What happened | Suite runs? | `cleanup` runs? | Result |
 |---------------|-------------|-----------------|--------|
 | A test method returns `SKIPPED("why")` | Yes, and a sequence goes on to the next test | Yes | That test is `Skipped`. The suite is `Pass` if any test passed, and `Skipped` only if every test it ran was skipped |
-| `configure` returns `SKIPPED("why")` | No. The tests are listed in the report as not run | Yes | `Skipped`: the unit did not need this component |
-| A test method or `configure` returns `SKIPPED` with no reason | Up to that point | Yes | `Fail`, flagged as a bug in the suite; the message shows the fix |
+| A test method returns `SKIPPED` with no reason | Up to that point | Yes | `Fail`, flagged as a bug in the suite; the message shows the fix |
+| `configure` returns `SKIPPED("why")` | No. The tests are listed in the report as not run | Yes | `Fail`, flagged as a bug in the suite; the message says to return it from the test method |
 
-`cleanup` runs after a skipped `configure` for the same reason it runs after a failed
-one: `configure` ran, and it may have touched the device before it decided.
-
-Surveys follow the same split. A skipped test changes nothing, because the suite ran. A
-skipped `configure` leaves one question, whether `cleanup` put the device back, so only
-the survey after `cleanup` still fires:
-
-| Survey boundary | Suite ran | `configure` failed | `configure` returned `SKIPPED` |
-|-----------------|-----------|--------------------|--------------------------------|
-| pre-configure | Fires | Fires | Fires |
-| post-configure | Fires | No | No |
-| pre-test | Fires | No | No |
-| post-test | Fires | No | No |
-| pre-cleanup | Fires | Fires | No |
-| post-cleanup | Fires | Fires | Fires |
+A skipped test changes nothing else about the run. The suite ran, so `cleanup` runs and
+every survey fires as it does around a test that passed.
 
 Skipped is for a unit that does not need the step. A step that exists for one part
 number and not another is known before any unit is on the bench, so `build_suite`

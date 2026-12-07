@@ -15,34 +15,30 @@ leave a fresh Unreleased section above it. Use the
 - `SKIPPED`, and with it a fourth terminal state, `Skipped` (#186). A step that some
   units need and others do not, such as a bridge firmware image flashed before the
   target image, is declared and run on every unit, and its test method returns
-  `SKIPPED("why")` on a unit that does not need it. `configure()` returns
-  `SKIPPED("why")` to skip its whole suite; its context is the only other thing it
-  returns. The Floor Technician reads the same tree on every unit, and a skipped row carries the
+  `SKIPPED("why")` on a unit that does not need it, the same way it returns `PASS`.
+  The Floor Technician reads the same tree on every unit, and a skipped row carries the
   developer's reason. Only the author's sentinel produces the state: the framework
   never infers it, and a declared node that never ran is still pending, not Skipped.
-  `from hilt import SKIPPED`; `State.SKIPPED`, `Skip`, `Verdict.skipped`, and
-  `Verdict.skip_reason` are public with it.
-- `Skip`, the type of what `SKIPPED("why")` returns (#186). It is a `Verdict`, so a
-  test method's `-> Verdict` already covers it. A `configure()` that may skip is
-  annotated `-> MyCtx | Skip`: the context or a skip with a reason, nothing else, and
-  pyright refuses `return PASS` there. At run time a `configure()` that returns `PASS`,
-  `None`, or anything else that is not a mapping is Fail under the `CONTRACT VIOLATION`
-  banner with `bug: true`, and the message names the two valid returns. It was a Fail
-  before, reported as an `AttributeError` about `.items`.
+  `from hilt import SKIPPED`; `State.SKIPPED`, `Verdict.skipped`, and
+  `Verdict.skip_reason` are public with it. `SKIPPED("why")` is a `Verdict`, so a test
+  method's `-> Verdict` already covers it.
+- Only a test method returns `SKIPPED` (#186). A skip is a verdict on one claim, and a
+  suite is not skipped from `configure()`: a step some units need is one test method
+  that skips itself. `configure()` returns its context and nothing else. A
+  `configure()` that returns `SKIPPED("why")`, `PASS`, `None`, or anything else that is
+  not a mapping is Fail under the `CONTRACT VIOLATION` banner with `bug: true`; the
+  message names what was returned by kind and, for a skip, the test method as the
+  place for it. A value that is not a mapping was a Fail before, reported as an
+  `AttributeError` about `.items`. Pyright refuses a verdict there first, because
+  `configure()` is annotated for its context.
 - The reason is required (#186). The bare word `SKIPPED`, `SKIPPED("")`, a blank
-  reason, or a reason that is not a string, returned from a test method or from
-  `configure()`, is the author's bug: the node is Fail under the `CONTRACT VIOLATION`
-  banner with `bug: true`, and the message carries the correction,
-  `return SKIPPED("why")`. The bare word is neither a `Verdict` nor a `Skip`, so
-  pyright refuses it under either annotation first.
+  reason, or a reason that is not a string, returned from a test method, is the
+  author's bug: the node is Fail under the `CONTRACT VIOLATION` banner with
+  `bug: true`, and the message carries the correction, `return SKIPPED("why")`. The
+  bare word is not a `Verdict`, so pyright refuses it under `-> Verdict` first.
 - A skipped claim carries no evidence and is not held to its `@evidence` declaration
   (#186). The reason is its record. It is masked by the run's redaction like any other
   published line, and the node's timeline carries `Skipped: <reason>` at `info`.
-- A suite skipped from `configure()` records its children as after a `configure()` that
-  failed: declared, pending, never run (#186). The returned skip is not merged into
-  ctx. `cleanup()` still runs and the `post-cleanup` survey still fires, because
-  `configure()` ran and may have touched the bench. The `post-configure`, `pre-test`,
-  `post-test`, and `pre-cleanup` surveys do not fire.
 - `hilt run` exits `4` when the root settles Skipped, and the verdict line prints the
   reason: `hilt run: <node>: Skipped (<reason>)` (#186). Nothing passed and nothing
   failed, so the status is neither `0` nor `1`, and a station script cannot take a run
@@ -87,7 +83,7 @@ leave a fresh Unreleased section above it. Use the
 - A class whose `build_suite` takes anything besides `self` is refused at class
   definition (#186). The composition is declared before `configure()` runs, so there is
   nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from
-  the test method or from `configure()`. The extra parameter used to surface as a bare
+  the test method. The extra parameter used to surface as a bare
   `TypeError` out of `run()`.
 - `hilt/pure-build-suite` flags a read of `self.run_data` or `self.log_path` anywhere
   in `build_suite`, and of the framework slots behind them (#186). They are attributes
@@ -100,10 +96,6 @@ leave a fresh Unreleased section above it. Use the
   `None` of a branch with no `return`, raises a `ContractViolation` that names the
   node and the fix. It was an `AttributeError` about a framework attribute. When and
   where it raises is unchanged.
-- `hilt/ctx-provenance` and `hilt/evidence-shadows-ctx` read a `configure()` that may
-  skip (#186). `return SKIPPED("why")` provides no keys and hides none, so the keys are
-  taken from the other returns. Read as an unknown mapping, one early skip silenced
-  both rules for the whole class.
 - `docs/schema/result-v2.schema.json` holds `state` and `skip_reason` together, on the
   result and on every `summary_tree` node (#186). `Skipped` carries a reason with at
   least one character that is not whitespace, and every other state, a pending node
@@ -115,8 +107,8 @@ leave a fresh Unreleased section above it. Use the
   version is checked before it is published as evidence. As first written, an empty
   answer from a failed command read as "not rev 1" and let the target flash proceed.
 - `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
-  Only a test method and `configure` may skip; `cleanup`'s return is discarded and the
-  node already has its state.
+  Only a test method may skip; `cleanup`'s return is discarded and the node already
+  has its state.
 - The documentation follows: `docs/overview.md` and `docs/contracts.md` state four
   terminal states, `docs/idioms.md` gains *A Step Some Units Need*, and
   `docs/inspector-json.md`, `docs/floor-technician.md`, `docs/hilt-run.md`,

@@ -86,8 +86,8 @@ class State(StrEnum):
 
     Nor is Skipped a flavor of pass: nothing was claimed, so nothing was proven.
     Skipped is the only one an author must ask for by name: `SKIPPED("why")` returned
-    from a test method or from `configure`. The framework never infers it, so a node
-    reads Skipped only where the developer said the claim does not apply (issue #186).
+    from a test method. The framework never infers it, so a claim reads Skipped only
+    where the developer said it does not apply (issue #186).
 
     There is no fifth. A call that settles without producing a terminal state (a
     successful `configure`, a completed `cleanup`) reports `Outcome.state is None`,
@@ -280,9 +280,7 @@ class Phase(StrEnum):
     holds. Order is not reach. After a failed ``configure`` the engine skips
     post-configure, pre-test, and post-test and still fires pre-cleanup and
     post-cleanup, so a survey scheduled "post-configure onward" guards the device
-    with ``utils.exec_route``, not with the phase. After a ``configure`` that
-    returned ``SKIPPED`` only post-cleanup fires: the suite asked for no work, and
-    the one question left is whether ``cleanup`` put back what ``configure`` touched.
+    with ``utils.exec_route``, not with the phase.
     """
 
     PRE_CONFIGURE = "pre-configure"
@@ -325,8 +323,10 @@ class SlotPolicy:
     """How one lifecycle slot differs from the others. Declared once, read once."""
 
     demands_verdict: bool
-    """The return value must be a `Verdict`. True for test methods alone —
-    `configure` returns ctx, hooks and cleanup return nothing meaningful."""
+    """The return value must be a `Verdict`: a pass, or a skip with its reason. True
+    for test methods alone — `configure` returns ctx, hooks and cleanup return nothing
+    meaningful. A skip is a verdict, so the one slot that owes a verdict is the one
+    slot that may skip (issue #186)."""
 
     swallows_errors: bool
     """Errors are logged and discarded rather than recorded as a verdict. True for
@@ -338,19 +338,14 @@ class SlotPolicy:
     for the `before_each` / `after_each` hooks, whose failure means the shop-floor
     system is broken and no verdict can be trusted."""
 
-    may_skip: bool = False
-    """A returned `SKIPPED(reason)` settles the node as Skipped. True for a test
-    method, which skips its own claim, and for `configure`, which skips its suite.
-    Every other slot returns nothing the framework reads, a skip included."""
-
 
 SLOT_POLICIES: dict[Slot, SlotPolicy] = {
     # The whole of the per-slot difference. Read only by `ChildBoundary._policy_for`.
     Slot.TEST_METHOD: SlotPolicy(
-        demands_verdict=True, swallows_errors=False, halts_run_on_error=False, may_skip=True
+        demands_verdict=True, swallows_errors=False, halts_run_on_error=False
     ),
     Slot.CONFIGURE: SlotPolicy(
-        demands_verdict=False, swallows_errors=False, halts_run_on_error=False, may_skip=True
+        demands_verdict=False, swallows_errors=False, halts_run_on_error=False
     ),
     Slot.CLEANUP: SlotPolicy(demands_verdict=False, swallows_errors=True, halts_run_on_error=False),
     Slot.SURVEY: SlotPolicy(demands_verdict=False, swallows_errors=True, halts_run_on_error=False),
@@ -675,12 +670,14 @@ class ChildBoundary:
         return policy
 
     def _classify_return(self, slot: Slot, policy: SlotPolicy, result: object) -> Outcome:
-        if policy.may_skip:
-            skipped = self._classify_skip(slot, result)
-            if skipped is not None:
-                return skipped
         if not policy.demands_verdict:
             return Outcome(slot, self._node, None, value=result)
+        # A skip is judged before a pass. A skip with its reason is a `Verdict` and
+        # would otherwise settle as Pass; the bare word `SKIPPED` is not one, and read
+        # as a missing verdict it would lose the correction it is owed.
+        skipped = self._classify_skip(slot, result)
+        if skipped is not None:
+            return skipped
         if isinstance(result, Verdict):
             verdict = cast("Verdict[Mapping[str, object]]", result)
             payload = verdict.evidence

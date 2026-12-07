@@ -52,7 +52,7 @@ from hilt.redaction import compile_redact_ctx
 from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.run_data import MEASUREMENTS_KEY, JsonObject, snapshot_run_data
 from hilt.utils import NodeRuntime, RunContext, TestUtils, node_runtime
-from hilt.verdict import Skip, Verdict, is_skip
+from hilt.verdict import Verdict, is_skip
 
 type _TestFunction = Callable[..., Awaitable[Verdict]]
 type _TimedCall = Callable[[tuple[TimeBudgetClock, ...], object], Awaitable[object]]
@@ -329,13 +329,34 @@ def _returned_kind(value: object) -> str:
 
     The value may be bench text or a credential the run has not registered, and the
     author does not need it: the kind is what tells them which mistake they made. A
-    pass is named as `PASS` because that is the word they typed.
+    pass and a skip are named by the word the author typed.
     """
     if value is None:
         return "None"
+    if is_skip(value):
+        return "SKIPPED, a test method's verdict"
     if isinstance(value, Verdict):
         return "PASS, a test method's verdict"
     return f"a {type(value).__name__}"
+
+
+def _configure_refusal(returned: object) -> str:
+    """Say why ``configure()`` may not return ``returned``, and where it belongs.
+
+    A skip gets its own sentence. An author who reaches for `SKIPPED` in `configure()`
+    wants the whole suite skipped, and being told only that a mapping was expected
+    would leave them looking for a way to do it. There is none: the claim skips.
+    """
+    refusal = (
+        f"configure returned {_returned_kind(returned)}; configure() returns the context "
+        "its tests read (a mapping), nothing else"
+    )
+    if is_skip(returned):
+        return (
+            f'{refusal}. A suite is not skipped from configure(): return SKIPPED("why") '
+            "from the test method whose claim this unit does not need"
+        )
+    return refusal
 
 
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
@@ -598,8 +619,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             msg = (
                 f"{cls.__name__}.build_suite takes self and nothing else, and it declares "
                 f"{', '.join(extra)}; a step only some units need is declared on every unit "
-                'and returns SKIPPED("why") from its test method, or from configure() to '
-                "skip the suite"
+                'and returns SKIPPED("why") from its test method'
             )
             raise TypeError(msg)
 
@@ -880,15 +900,14 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             )
         self._audits.append(AuditHook(interval=interval, fn=fn))
 
-    async def configure(self, utils: TestUtils[CtxT]) -> CtxT | Skip:
+    async def configure(self, utils: TestUtils[CtxT]) -> CtxT:
         """Prepare the test and return context for its suite and cleanup.
 
-        Returning ``SKIPPED("why")`` instead says this unit does not need the suite:
-        the node settles Skipped with that reason, no child runs, and ``cleanup``
-        still does, because ``configure`` ran and may have touched the bench. Those
-        are the only two returns: the context mapping, or a skip with its reason.
-        ``PASS`` belongs to a test method, and it or anything else returned here is
-        the author's bug, reported as one (issue #186).
+        The context mapping is the only return. ``PASS`` and ``SKIPPED("why")`` are
+        verdicts and belong to a test method: a unit that does not need a step is
+        answered by that step's own claim, never by a ``configure`` that skips the
+        suite. Either one returned here, or anything else that is not a mapping, is
+        the author's bug and is reported as one (issue #186).
 
         The default returns an empty mapping typed as ``CtxT`` for the unparameterized
         case; the cast is the framework's, not a suite author's — see issue #75.
@@ -1287,7 +1306,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 return await self._finish_result(result, utils)
 
             ran_test = False
-            configure_skipped = False
             try:
                 # The test budget begins at configure, after the pre-configure
                 # survey has read the bench.
@@ -1297,7 +1315,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     active_clocks: tuple[TimeBudgetClock, ...],
                     lineage: object,
                 ) -> Outcome:
-                    nonlocal boundary, ran_test, suite, summary_children, configure_skipped
+                    nonlocal boundary, ran_test, suite, summary_children
                     boundary = ChildBoundary(
                         self.name,
                         run_abort,
@@ -1311,7 +1329,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             Slot.CONFIGURE, self._configure_and_merge_context(utils)
                         )
                         if configured.state is not None:
-                            configure_skipped = configured.state is State.SKIPPED
                             return configured
                         runtime.log_exec_routing()
                         await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
@@ -1398,11 +1415,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                         await self._run_surveys(boundary, utils, Phase.POST_TEST)
                 finally:
                     try:
-                        # A suite its own configure skipped did no work for a survey
-                        # to read before cleanup. Cleanup still runs, and the survey
-                        # after it still asks whether the bench was put back (#186).
-                        if not configure_skipped:
-                            await self._run_surveys(boundary, utils, Phase.PRE_CLEANUP)
+                        await self._run_surveys(boundary, utils, Phase.PRE_CLEANUP)
                     finally:
                         try:
                             await self._run_cleanup(boundary, utils)
@@ -2074,20 +2087,18 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return result
 
     @final
-    async def _configure_and_merge_context(self, utils: TestUtils) -> object:
+    async def _configure_and_merge_context(self, utils: TestUtils) -> Mapping[str, Any]:
         """Keep configure and its required ctx merge inside one child boundary.
 
         The context closes and the route-declaration window shuts when configure
         settles, whether it returned or raised: cleanup after a failed configure reads
         the context and the route and may not write either.
 
-        A returned skip is the verdict on the suite, not context for it. It is handed
-        back unmerged for the boundary to settle, so cleanup reads the context as it
-        stood when the node began.
-
-        Anything that is neither a skip nor a mapping is refused by name here. Left to
-        the merge it surfaced as an `AttributeError` about `.items`, which tells the
-        author nothing about what `configure()` is for.
+        Anything that is not a mapping is refused by name here, a verdict included.
+        Left to the merge it surfaced as an `AttributeError` about `.items`, which
+        tells the author nothing about what `configure()` is for. The refusal is the
+        developer's bug, so the node is Fail and nothing is merged: cleanup reads the
+        context as it stood when the node began.
         """
         runtime = node_runtime(utils)
         runtime.enter_configure()
@@ -2099,16 +2110,13 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # The framework calls every node's configure() through the same erased
             # TestUtils; CtxT only exists for the suite author's own annotations, so
             # the framework narrows here rather than asking user code to cast (#75).
-            configured: object = await self.configure(cast("TestUtils[CtxT]", utils))
-            if isinstance(configured, Mapping):
-                runtime.merge_context(cast("Mapping[str, Any]", configured))
-            elif not is_skip(configured):
-                raise ContractViolation(
-                    self.name,
-                    f"configure returned {_returned_kind(configured)}; configure() returns "
-                    'the context its tests read (a mapping) or SKIPPED("why") when this '
-                    "unit does not need the suite, nothing else",
-                )
+            # The annotation is the author's promise, and this is the check of it, so
+            # the value is taken as untyped before it is tested.
+            returned = cast(object, await self.configure(cast("TestUtils[CtxT]", utils)))
+            if not isinstance(returned, Mapping):
+                raise ContractViolation(self.name, _configure_refusal(returned))
+            configured = cast("Mapping[str, Any]", returned)
+            runtime.merge_context(configured)
         finally:
             current_utils.reset(measuring)
             runtime.exit_configure()
