@@ -10,6 +10,13 @@ check, and the Inspector's Re-Run compare all get the same tree from one instanc
 test that called something, or read a local, the environment, a file, or the clock,
 could hand two of those callers two different trees.
 
+"Frozen" holds against the author and not against the framework. ``self.run_data``
+is empty until ``configure()`` returns and ``self.log_path`` is ``None`` until the node
+runs, so a body that reads either builds one tree for the preview and another for the
+run. A ``run(subtree=...)`` selection checked against the first would then execute a
+claim from the second (Ikora's review of !241). Those reads are a finding wherever in
+the body they stand, the ``if`` test included.
+
 A choice that depends on the unit, and so is not known until the bench is read, is
 not made here at all. That claim is declared on every unit and returns
 ``SKIPPED("why")`` on the units that do not need it.
@@ -26,6 +33,9 @@ Flagged:
 - in an ``if`` test, anything but an attribute or subscript read rooted at ``self``,
   a literal, and the operators that join them. A call, a local name, a module name,
   and a conditional expression are each a finding;
+- a read of ``self.run_data`` or ``self.log_path``, or of the framework's own slots
+  behind them, anywhere in the body: the run fills those in after the tree has been
+  previewed;
 - a second top-level ``return`` and any statement after a ``return``;
 - a path that hands back no composition: one that can run off the end of the body,
   a bare ``return``, and ``return None``. A branch with no ``return`` composes nothing
@@ -50,7 +60,8 @@ Nor does it look inside a statement it already reports: a loop, a ``with``, a ``
 or a ``match`` is the finding, and what it does to control is not worked out.
 
 Tier-2 counterpart: ``__init_subclass__`` requires ``build_suite`` to exist with the
-right shape; tier 1 refuses anything but a ``TestComponent`` from it.
+right shape; tier 1 refuses anything but a ``TestComponent`` from it, and refuses a
+``run(subtree=...)`` whose tree changed after ``configure()``.
 """
 
 from __future__ import annotations
@@ -98,6 +109,15 @@ _IDENTITY_OPERATORS: tuple[type[ast.AST], ...] = (
     ast.Slice,
 )
 
+# What the run writes on the instance. ``self`` is frozen against the author, and the
+# framework still fills these in: ``run_data`` when ``configure()`` returns, the rest
+# as the node starts and settles. The public names are the ones an author would reach
+# for; the slots behind them are listed so the rule cannot be stepped around by one
+# underscore.
+_LIFECYCLE_STATE = frozenset(
+    {"run_data", "log_path", "_ctx", "_log_path", "_run_position", "_summary_tree"}
+)
+
 # Compound statements a build_suite body may not hold. Each is reported as itself, and
 # what it does to control is not worked out: a loop may run no times, a ``with`` may
 # swallow what its body raised, a ``match`` may or may not be exhaustive.
@@ -137,6 +157,15 @@ class PureBuildSuiteRule(Rule):
     def _check_body(self, module: SuiteModule, function: _Function) -> Iterable[Violation]:
         receiver = _receiver_name(function)
         yield from self._check_statements(module, function.body, receiver, leading_docstring=True)
+        for read in _lifecycle_reads(function, receiver):
+            yield module.violation(
+                read,
+                self.code,
+                f"logic in build_suite: {receiver}.{read.attr} is filled in by the run, so "
+                "the tree previewed before configure() is not the tree that runs after it; "
+                "branch only on what __init__ stored, and let a claim the unit decides "
+                'return SKIPPED("why")',
+            )
         if _can_end_without_return(function.body):
             # Anchored on the ``def``: the path is a property of the whole body, and
             # the statement it leaves through may be a correct ``if``.
@@ -280,6 +309,24 @@ def _outside_identity(test: ast.expr, receiver: str) -> Iterable[ast.expr]:
                 yield from _outside_identity(child, receiver)
         return
     yield test
+
+
+def _lifecycle_reads(function: _Function, receiver: str) -> list[ast.Attribute]:
+    """Every read of run-written state on ``receiver`` in the body, in source order.
+
+    The whole body is walked, not only the ``if`` tests. A leaf named from
+    ``self.run_data`` or a comprehension sized by it changes the tree as surely as a
+    branch does, and an attribute read is otherwise allowed in an expression.
+    """
+    reads = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == receiver
+        and node.attr in _LIFECYCLE_STATE
+    ]
+    return sorted(reads, key=lambda node: (node.lineno, node.col_offset))
 
 
 def _can_end_without_return(statements: list[ast.stmt]) -> bool:

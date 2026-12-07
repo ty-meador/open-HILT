@@ -460,7 +460,12 @@ takes `subtree=`, the child positions from the root to the pressed node. Every n
 the path to it runs its own configure and cleanup, because that is their lifecycle and
 the only way the pressed node meets the hop its ancestors own; every leaf outside the
 subtree is left pending, never executed. The framework continues to own configure and
-cleanup. This is not the legacy `↑ctx` ancestor-configure replay, which stays
+cleanup. The tree the positions were checked against is the tree that runs: it is
+composed once, before any configure, and each suite on the way is held to it. A
+`build_suite` that names a different tree once its `configure()` has run is refused with
+a `ContractViolation` before any claim of the new tree is called, and where the two
+trees read the same the claim bound at the check is the one that executes. A position
+therefore cannot come to mean a different method between the check and the run. This is not the legacy `↑ctx` ancestor-configure replay, which stays
 prohibited: no parent's configure is replayed outside the lifecycle to make a device
 runnable, and the
 [instance-local context idiom](idioms.md#immutable-self-convention) is untouched.

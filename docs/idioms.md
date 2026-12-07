@@ -389,12 +389,32 @@ from typing import Any
 
 from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
+# The revisions this procedure was written for. Rev 1 takes the target image only
+# after the bridge image; rev 2 boots the target image directly.
+NEEDS_BRIDGE = "1"
+BOOTS_TARGET = "2"
+
+
+async def read_bootloader(utils: TestUtils) -> str:
+    # Only the bench can say which bootloader this unit shipped with, and the answer
+    # chooses which image is written. A read that failed, was cut short, or named a
+    # revision this procedure does not know is no answer. Taken as "not rev 1", it
+    # would skip the bridge and flash the target image onto a unit nobody identified.
+    read = await utils.exec("fw_printenv -n bootloader_rev")
+    revision = read.stdout.strip()
+    known = revision in (NEEDS_BRIDGE, BOOTS_TARGET)
+    if read.exit_code != 0 or read.truncated or not known:
+        raise TestFailure(
+            "bootloader revision was not read",
+            f"rev {NEEDS_BRIDGE} or rev {BOOTS_TARGET}, exit 0",
+            f"{revision!r}, exit {read.exit_code}",
+        )
+    return revision
+
 
 class FirmwareLoad(TestComponent):
     async def configure(self, utils: TestUtils) -> dict[str, Any]:
-        # Only the bench can say which bootloader this unit shipped with.
-        bootloader = (await utils.exec("fw_printenv -n bootloader_rev")).stdout.strip()
-        return {"bootloader": bootloader}
+        return {"bootloader": await read_bootloader(utils)}
 
     def build_suite(self) -> TestComponent:
         # Both steps are declared on every unit, so every unit shows the same two rows.
@@ -407,14 +427,24 @@ class FirmwareLoad(TestComponent):
 
     @evidence("bridge_version")
     async def _flash_bridge(self, utils: TestUtils) -> Verdict:
-        bootloader = utils.ctx["bootloader"]
-        if bootloader != "1":
-            return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
+        # Skipped on the revision that was read, never on one that merely was not
+        # rev 1: read_bootloader() admitted two answers and this is the other.
+        if utils.ctx["bootloader"] == BOOTS_TARGET:
+            return SKIPPED(f"bootloader rev {BOOTS_TARGET} boots the target image directly")
         flashed = await utils.exec("fwtool flash bridge.bin")
-        version = (await utils.exec("fwtool version")).stdout.strip()
-        if flashed.exit_code == 0:
-            return PASS({"bridge_version": version})
-        raise TestFailure("bridge image did not flash", "exit 0", f"exit {flashed.exit_code}")
+        if flashed.exit_code != 0:
+            raise TestFailure("bridge image did not flash", "exit 0", f"exit {flashed.exit_code}")
+        # The version is published as the evidence of this pass, so the readback is
+        # held to the same standard as the flash it vouches for.
+        readback = await utils.exec("fwtool version")
+        version = readback.stdout.strip()
+        if readback.exit_code != 0 or readback.truncated or not version:
+            raise TestFailure(
+                "bridge version was not read back",
+                "a version, exit 0",
+                f"{version!r}, exit {readback.exit_code}",
+            )
+        return PASS({"bridge_version": version})
 
     async def _flash_target(self, utils: TestUtils) -> Verdict:
         flashed = await utils.exec("fwtool flash target.bin")
@@ -430,6 +460,13 @@ class FirmwareLoad(TestComponent):
   reason, and a reason that is not a string are each a `ContractViolation` Fail whose
   message shows the fix. Pyright refuses the bare word under `-> Verdict` before the
   bench does: `SKIPPED` is a verdict only once it is called with its reason.
+- **Skip on what was read, never on what was not.** The skip is what lets the target
+  flash go ahead without the bridge, so it rests on a revision the bench positively
+  reported. `read_bootloader()` checks the exit status, checks that the output was not
+  cut short, and checks the revision against the two this procedure knows. Anything
+  else is a `TestFailure` from `configure()`: the suite is Fail, and both flash steps
+  stay pending because nobody identified the unit. A condition written as "not rev 1"
+  would have read an empty answer from a failed command as permission to flash.
 - **A skipped claim owes no evidence.** `_flash_bridge` declares `bridge_version` and
   must carry it when it passes. On a unit it skips there is no reading to carry, and
   the declaration is not held against it.
@@ -460,9 +497,11 @@ from hilt import PASS, SKIPPED, Skip, TestComponent, TestFailure, TestUtils, Ver
 
 class BridgeLoad(TestComponent):
     async def configure(self, utils: TestUtils) -> dict[str, Any] | Skip:
-        bootloader = (await utils.exec("fw_printenv -n bootloader_rev")).stdout.strip()
-        if bootloader != "1":
-            return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
+        # read_bootloader() is the function above. An unread or unknown revision is
+        # its TestFailure, so the suite fails here and is not skipped.
+        bootloader = await read_bootloader(utils)
+        if bootloader == BOOTS_TARGET:
+            return SKIPPED(f"bootloader rev {BOOTS_TARGET} boots the target image directly")
         return {"bootloader": bootloader}
 
     def build_suite(self) -> TestComponent:
@@ -498,6 +537,8 @@ On a unit that does not need the bridge image the technician reads:
 - `erase` and `write` stay on the tree as pending rows, recorded exactly as after a
   `configure()` that failed: declared, never run. Pending is not Skipped. The one
   Skipped row is the node whose author said so.
+- A unit whose revision could not be read is not this tree. `BridgeLoad` is Fail, the
+  `sequence` stops there, and `flash target image` stays pending.
 - `configure()` returns its context or `SKIPPED("why")`, nothing else. `Skip` is the
   type of what `SKIPPED("why")` returns, so the annotation admits exactly those two and
   pyright refuses `return PASS` there: a pass is a test method's verdict, and a suite
@@ -539,8 +580,10 @@ composition on every path. The test of that `if` reads attributes of `self` and 
 and nothing else. `self` is frozen after `__init__`, so the preview, a
 `run(subtree=...)` check, and the Inspector's Re-Run compare all get the same tree from
 one instance; a test that called something, or read a local, the environment, a file, or
-the clock, could hand two of those callers two different trees. `hilt/pure-build-suite`
-flags that, and it flags a loop, a write to `self`, a filtered comprehension, a
+the clock, could hand two of those callers two different trees. So could a read of
+`self.run_data` or `self.log_path`: they are attributes of `self`, and the run fills
+them in after the tree has been previewed. `hilt/pure-build-suite`
+flags all of that, and it flags a loop, a write to `self`, a filtered comprehension, a
 conditional expression, a lambda, `await`, a walrus, a path that returns nothing, and a
 statement after the return.
 

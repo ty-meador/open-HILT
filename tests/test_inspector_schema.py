@@ -48,6 +48,10 @@ def _closed(schema: Json) -> Json:
     release. The framework's own gate is stricter: an emitted field the schema does not
     name is a red test, not a silent contract change. An object that declares
     ``additionalProperties`` itself keeps that declaration.
+
+    A conditional is left as written. Its ``if``, ``then``, and ``else`` name
+    properties to test one field against another, not to list what the object holds,
+    and closing them would refuse every record for the fields the condition omits.
     """
 
     def close(node: object) -> None:
@@ -55,8 +59,9 @@ def _closed(schema: Json) -> Json:
             mapping = cast(Json, node)
             if "properties" in mapping and "additionalProperties" not in mapping:
                 mapping["additionalProperties"] = False
-            for value in mapping.values():
-                close(value)
+            for key, value in mapping.items():
+                if key not in ("if", "then", "else"):
+                    close(value)
         elif isinstance(node, list):
             for item in cast(list[object], node):
                 close(item)
@@ -283,6 +288,44 @@ class TestSchemasRefuseTheBreaksThePolicyNames:
             target = target[key]
         target[path[-1]] = value
         assert not _accepts(_validator(RESULT_SCHEMA, closed=False), result_payload)
+
+    @pytest.mark.parametrize("level", ["root", "node"])
+    @pytest.mark.parametrize(
+        ("state", "reason", "accepted"),
+        [
+            ("Skipped", "bootloader rev 2 boots the target image directly", True),
+            ("Skipped", None, False),
+            ("Skipped", "", False),
+            ("Skipped", " \t\n", False),
+            ("Pass", None, True),
+            ("Pass", "bootloader rev 2 boots the target image directly", False),
+            ("Fail", "bootloader rev 2 boots the target image directly", False),
+            ("Aborted", "bootloader rev 2 boots the target image directly", False),
+        ],
+    )
+    def test_state_and_skip_reason_are_refused_when_they_disagree(
+        self, result_payload: Json, level: str, state: str, reason: str | None, accepted: bool
+    ) -> None:
+        # The two fields are one fact. Checked apart, the reader took a Skipped row
+        # with nothing to say and a green Pass with a skip explanation beside it
+        # (Ikora's review of !241). The pair is held at the root record and on the row.
+        target = result_payload if level == "root" else result_payload["summary_tree"]
+        target["state"] = state
+        target["skip_reason"] = reason
+        for closed in (False, True):
+            validator = _validator(RESULT_SCHEMA, closed=closed)
+            assert _accepts(validator, result_payload) is accepted
+
+    def test_a_pending_node_carries_no_skip_reason(self, result_payload: Json) -> None:
+        # Pending is not Skipped: a node that never ran has no author who said why.
+        pending = copy.deepcopy(result_payload["summary_tree"])
+        pending.update(state=None, log_path=None, measurements=None, children=[])
+        result_payload["summary_tree"]["children"] = [pending]
+        validator = _validator(RESULT_SCHEMA, closed=True)
+        _assert_valid(validator, result_payload)
+
+        pending["skip_reason"] = "never ran"
+        assert not _accepts(validator, result_payload)
 
     def test_result_schema_rejects_a_missing_required_field(self, result_payload: Json) -> None:
         del result_payload["summary_tree"]

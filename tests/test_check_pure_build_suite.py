@@ -334,6 +334,77 @@ class TestBranchesOnWhatInitStored:
         assert "branch with an if statement" in violations[0].message
 
 
+# Rooted at ``self`` and still not what ``__init__`` stored: the run fills these in.
+_READS_WHAT_THE_RUN_WRITES = {
+    '"board" in self.run_data': "run_data",
+    'self.run_data["board"] == "X"': "run_data",
+    "self.log_path is None": "log_path",
+    'self._ctx["board"]': "_ctx",
+    "self._log_path": "_log_path",
+    "self._run_position is None": "_run_position",
+    "self._summary_tree is None": "_summary_tree",
+}
+
+
+def _run_written(receiver: str, attribute: str) -> str:
+    return (
+        f"logic in build_suite: {receiver}.{attribute} is filled in by the run, so the tree "
+        "previewed before configure() is not the tree that runs after it; branch only on "
+        'what __init__ stored, and let a claim the unit decides return SKIPPED("why")'
+    )
+
+
+class TestReadsWhatTheRunWrites:
+    """Ikora's review of !241: ``if "board" in self.run_data`` passed as a read of ``self``.
+
+    It is one, and ``configure()`` is what fills it. The preview saw one tree and the
+    run built another, so a selection checked against the first ran a claim of the second.
+    """
+
+    @pytest.mark.parametrize(("test", "attribute"), _READS_WHAT_THE_RUN_WRITES.items())
+    def test_a_branch_on_what_the_run_writes_is_a_finding(self, test: str, attribute: str) -> None:
+        violations = _check(_branching_on(test))
+
+        assert [(v.line, v.message) for v in violations] == [(3, _run_written("self", attribute))]
+
+    def test_the_read_is_a_finding_outside_an_if_test_as_well(self) -> None:
+        # An attribute read is otherwise allowed in an expression, and a leaf named or
+        # counted from run_data changes the tree as surely as a branch does.
+        named = _suite('return self.test(self.run_data["board"], self._claim)')
+        counted = _suite(
+            "return self.parallel(",
+            '    [self.test(f"cpu{i}", self._cpu, i) for i in range(self.run_data["cores"])]',
+            ")",
+        )
+
+        assert [(v.line, v.message) for v in _check(named)] == [
+            (3, _run_written("self", "run_data"))
+        ]
+        assert [(v.line, v.message) for v in _check(counted)] == [
+            (4, _run_written("self", "run_data"))
+        ]
+
+    def test_every_read_is_reported_where_it_stands(self) -> None:
+        source = _suite(
+            'if "board" in self.run_data:',
+            '    return self.test(self.run_data["board"], self._claim)',
+            'return self.test("claim", self._claim)',
+        )
+
+        assert _lines(source) == [3, 4]
+
+    def test_the_receiver_is_read_by_position_here_too(self) -> None:
+        source = _branching_on("this.log_path").replace("build_suite(self)", "build_suite(this)")
+
+        assert [v.message for v in _check(source)] == [_run_written("this", "log_path")]
+
+    def test_identity_that_only_shares_the_word_is_quiet(self) -> None:
+        # What __init__ stored under a name of the author's own is still identity.
+        assert _check(_branching_on("self._run_data_limit > 2")) == []
+        assert _check(_branching_on("self.name")) == []
+        assert _check(_branching_on("self.discrete_log_file")) == []
+
+
 class TestWhatMayStand:
     def test_locals_a_helper_call_and_an_else_are_quiet(self) -> None:
         source = _suite(

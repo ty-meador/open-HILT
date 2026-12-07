@@ -207,6 +207,37 @@ class TestImportTimeTypeErrors:
         )
         _assert_names_rule_and_fix(str(raised.value))
 
+    def test_build_suite_without_a_receiver_is_refused_before_setup_can_run(self) -> None:
+        # Both shapes used to pass class definition, because the check dropped "the
+        # first parameter" without asking whether self could fill it. Python's own
+        # TypeError then came out of run(), after configure() had used the bench
+        # (Ikora's review of !241). Refused here, no instance exists to configure.
+        configured: list[str] = []
+
+        async def configure(self: TestComponent, utils: TestUtils) -> dict[str, object]:
+            del utils
+            configured.append(self.name)
+            return {}
+
+        def no_parameters() -> None: ...
+
+        def keyword_only(*, ctx: object) -> None:
+            del ctx
+
+        for build_suite, declared in ((no_parameters, "()"), (keyword_only, "(*, ctx)")):
+            with pytest.raises(TypeError) as raised:
+                type(
+                    "NoReceiver",
+                    (TestComponent,),
+                    {"configure": configure, "build_suite": build_suite},
+                )
+            assert str(raised.value) == (
+                "NoReceiver.build_suite must take self as its one parameter, and it is "
+                f"declared build_suite{declared}; write def build_suite(self) -> TestComponent"
+            )
+            _assert_names_rule_and_fix(str(raised.value))
+        assert configured == []
+
     def test_test_rejects_a_synchronous_function(self) -> None:
         with pytest.raises(TypeError) as raised:
             TestComponent(name="rack").test("claim", _sync_claim)  # type: ignore[arg-type]

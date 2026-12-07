@@ -296,11 +296,16 @@ is missing.
 
 ```python
 async def _flash_bridge(self, utils: TestUtils) -> Verdict:
-    bootloader = utils.ctx["bootloader"]
-    if bootloader != "1":
-        return SKIPPED(f"bootloader rev {bootloader} boots the target image directly")
+    if utils.ctx["bootloader"] == "2":
+        return SKIPPED("bootloader rev 2 boots the target image directly")
     ...
 ```
+
+Skip on an answer the unit gave, never on the lack of one. The skip is what lets the
+next step run without this one, so `configure` checks that the read succeeded and that
+the revision is one you know, and raises `TestFailure` when it is not. Written as
+`!= "1"`, an empty answer from a failed command would skip the bridge and flash the
+target image onto a unit nobody identified. `docs/idioms.md` has the whole suite.
 
 `SKIPPED` is imported from `hilt` beside `PASS`. The reason is required, because it is
 all the technician has to go on. `configure` may return `SKIPPED("why")` too, in place

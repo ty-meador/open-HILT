@@ -27,7 +27,7 @@ backslash is escaped separately, so the two readings remain distinguishable.
 |---|---|---|
 | `format_version` | integer | Schema version; currently `2`. |
 | `state` | string | One terminal state: `Pass`, `Fail`, `Aborted`, or `Skipped`. |
-| `skip_reason` | string or null | Why this node is `Skipped`: the sentence the suite's author passed to `SKIPPED(...)`, with any registered secret masked. Never empty. Null in every other state. It repeats the root tree node's `skip_reason`, as `state`, `failure`, and `timeout` repeat theirs. |
+| `skip_reason` | string or null | Why this node is `Skipped`: the sentence the suite's author passed to `SKIPPED(...)`, with any registered secret masked. Never empty or blank. Null in every other state. The schema holds the pair together: a `Skipped` record without a reason, and a reason beside any other state, are both refused. It repeats the root tree node's `skip_reason`, as `state`, `failure`, and `timeout` repeat theirs. |
 | `failure` | object or null | JSON-safe framework failure, including nested causes. |
 | `timeout` | object or null | Structured time-budget evidence when a deadline determined or contributed to this state. |
 | `test_case` | string | Stable name of this node. |
@@ -237,7 +237,7 @@ Every `summary_tree` node contains exactly these version-2 fields:
 | `name` | string | Stable node name. |
 | `type` | string | The same node-type discriminator used by `RunResult`. |
 | `state` | string or null | Terminal state (`Pass`, `Fail`, `Aborted`, or `Skipped`), or null when the declared node did not run. |
-| `skip_reason` | string or null | Why this node is `Skipped`: the author's sentence, with any registered secret masked. On a `sequence` or `parallel` that is `Skipped` because every child it ran was skipped, the reason of the first such child. Null in every other state and on a node that never ran. |
+| `skip_reason` | string or null | Why this node is `Skipped`: the author's sentence, with any registered secret masked. On a `sequence` or `parallel` that is `Skipped` because every child it ran was skipped, the reason of the first such child. Null in every other state and on a node that never ran. The schema refuses a node where `state` and `skip_reason` disagree, as it does for the result. |
 | `failure` | object or null | JSON-safe failure for this exact node. |
 | `timeout` | object or null | Structured time-budget evidence for this exact node. |
 | `log_path` | string or null | POSIX path of this node's `timeline.jsonl`, relative to the run directory. Null when the node never ran or when its records rolled up into an ancestor. |

@@ -89,6 +89,39 @@ leave a fresh Unreleased section above it. Use the
   nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from
   the test method or from `configure()`. The extra parameter used to surface as a bare
   `TypeError` out of `run()`.
+- `run(subtree=...)` runs the tree its positions were checked against (#186). The tree
+  is composed once, before any `configure()`, and each suite on the way is held to it.
+  A `build_suite` that names a different tree once `configure()` has run raises a
+  `ContractViolation` out of `run()` before any claim of the new tree is called, after
+  that node's cleanup. Where the two trees read the same, the claim bound at the check
+  is the one that executes. A selection is positions, and before this a suite that
+  read `self.run_data` in `build_suite` ran a different method in the selected slot
+  and reported it Pass. A run without `subtree=` composes after `configure()` as before.
+- `hilt/pure-build-suite` flags a read of `self.run_data` or `self.log_path` anywhere
+  in `build_suite`, and of the framework slots behind them (#186). They are attributes
+  of `self` and are not what `__init__` stored: the run fills them in after the tree
+  has been previewed. `if "board" in self.run_data:` used to pass as a read of `self`.
+- A `build_suite` with no parameter a positional `self` can fill is refused at class
+  definition (#186): `def build_suite():` and `def build_suite(*, ctx):` used to pass
+  it, and Python's own `TypeError` came out of `run()` after `configure()` had run.
+- A `build_suite()` that returns something other than a composition, such as the
+  `None` of a branch with no `return`, raises a `ContractViolation` that names the
+  node and the fix. It was an `AttributeError` about a framework attribute. When and
+  where it raises is unchanged.
+- `hilt/ctx-provenance` and `hilt/evidence-shadows-ctx` read a `configure()` that may
+  skip (#186). `return SKIPPED("why")` provides no keys and hides none, so the keys are
+  taken from the other returns. Read as an unknown mapping, one early skip silenced
+  both rules for the whole class.
+- `docs/schema/result-v2.schema.json` holds `state` and `skip_reason` together, on the
+  result and on every `summary_tree` node (#186). `Skipped` carries a reason with at
+  least one character that is not whitespace, and every other state, a pending node
+  included, carries `null`. The Inspector's reader refuses a record where they
+  disagree as `invalid-record`; it used to draw a skip reason beside a Pass.
+- The firmware example in `docs/idioms.md` skips the bridge image only on a bootloader
+  revision the bench positively reported (#186). A read that failed, was cut short, or
+  named an unknown revision is a `TestFailure` from `configure()`, and the bridge
+  version is checked before it is published as evidence. As first written, an empty
+  answer from a failed command read as "not rev 1" and let the target flash proceed.
 - `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
   Only a test method and `configure` may skip; `cleanup`'s return is discarded and the
   node already has its state.

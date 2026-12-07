@@ -88,6 +88,7 @@
       "description": "The loader target that produced the run, as hilt run resolved it: an absolute suite file or module name, '::', and the suite class name. Null when the run was started without one, in which case hilt inspect cannot offer the Re-Run tab unless --suite names the suite. Added within version 1 and kept optional here, so a version-2 record is not required to carry it."
     }
   },
+  "allOf": [{ "$ref": "#/$defs/skipReasonFollowsState" }],
   "$defs": {
     "measurement": {
       "type": "object",
@@ -131,7 +132,20 @@
     "skipReason": {
       "type": ["string", "null"],
       "minLength": 1,
-      "description": "Why a node is Skipped: the author's sentence, with any registered secret masked. On a composition that is Skipped because every child it ran was skipped, the reason of the first such child. Null in every other state and on a node that never ran."
+      "description": "Why a node is Skipped: the author's sentence, with any registered secret masked. On a composition that is Skipped because every child it ran was skipped, the reason of the first such child. Null in every other state and on a node that never ran. skipReasonFollowsState holds the pair together."
+    },
+    "skipReasonFollowsState": {
+      "if": {
+        "properties": { "state": { "const": "Skipped" } },
+        "required": ["state"]
+      },
+      "then": {
+        "properties": { "skip_reason": { "type": "string", "pattern": "\\S" } }
+      },
+      "else": {
+        "properties": { "skip_reason": { "type": "null" } }
+      },
+      "description": "state and skip_reason are one fact and are refused when they disagree. A Skipped node carries a reason with at least one character that is not whitespace, because the reason is the whole record of a skip. Every other state, and a pending node whose state is null, carries null: a reason beside a Pass would explain a skip that did not happen. Applied to the root record and to every summary_tree node."
     },
     "nodeType": {
       "type": "string",
@@ -243,6 +257,7 @@
           "description": "Every utils.measure call this node recorded, in call order, on every node that ran (empty when it measured nothing). Null when the node never ran, matching state. Published here because result.json is the root's record and a leaf's run_data never reaches it (issue #86)."
         }
       },
+      "allOf": [{ "$ref": "#/$defs/skipReasonFollowsState" }],
       "description": "One node of the structural view."
     }
   }
