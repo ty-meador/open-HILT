@@ -101,11 +101,14 @@ leave a fresh Unreleased section above it. Use the
   least one character that is not whitespace, and every other state, a pending node
   included, carries `null`. The Inspector's reader refuses a record where they
   disagree as `invalid-record`; it used to draw a skip reason beside a Pass.
-- The firmware example in `docs/idioms.md` skips the bridge image only on a bootloader
-  revision the bench positively reported (#186). A read that failed, was cut short, or
-  named an unknown revision is a `TestFailure` from `configure()`, and the bridge
-  version is checked before it is published as evidence. As first written, an empty
-  answer from a failed command read as "not rev 1" and let the target flash proceed.
+- The firmware example in `docs/idioms.md` is one sequence, `fw_version_check`, then
+  `flash_bridge_fw`, then `flash_latest_fw` (#186). `configure()` collects the unit's
+  firmware version and judges nothing; a version that was not read is left out of the
+  context. `fw_version_check` fails on its own row unless the context holds a version
+  the flash steps can act on, so the bridge is skipped only on a version the unit
+  positively reported, and the bridge version is checked before it is published as
+  evidence. As first written, an empty answer from a failed command read as "does not
+  need the bridge" and let the flash proceed.
 - `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
   Only a test method may skip; `cleanup`'s return is discarded and the node already
   has its state.

@@ -66,7 +66,7 @@ not the unit, unless you have other evidence.
 Do not read Skipped as either of them, or as a Pass. A Skipped node ran, and the
 developer answered for it: this unit does not need the step, and `skip_reason`
 says why. You will mostly meet it on one row inside a run whose root is Pass:
-a bridge firmware image this unit's bootloader does not need, for example. That
+a bridge firmware image this unit's firmware does not need, for example. That
 row needs nothing from you. The state is only ever written where the developer
 asked for it by name, so it never stands in for a step that broke or a step the
 run did not reach.

@@ -373,10 +373,10 @@ Technician acts differently when this step fails on its own line. If so, it is a
 ## A Step Some Units Need: `SKIPPED`
 
 Some steps apply to some units of a part number and not to others. The case this was
-ruled for (issue #186, 2026-12-06) is a bridge firmware image: a unit whose bootloader
-cannot take the target image directly is flashed with the bridge image first, and a unit
-with a later bootloader is not. Which bootloader a unit carries is not known until the
-bench reads it.
+ruled for (issue #186, 2026-12-06) is a bridge firmware image: a unit that arrives on
+older firmware is flashed with the bridge firmware first and the latest firmware after
+it, and a unit on newer firmware takes the latest directly. Which firmware a unit
+arrives with is not known until the bench reads it.
 
 Declare the step on every unit, run it on every unit, and return `SKIPPED("why")` on the
 units that do not need it. The Floor Technician then reads the same tree on every unit.
@@ -389,72 +389,98 @@ from typing import Any
 
 from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
-# The revisions this procedure was written for. Rev 1 takes the target image only
-# after the bridge image; rev 2 boots the target image directly.
+# The firmware lines this procedure was written for. A unit on 1.x takes the latest
+# firmware only after the bridge firmware; a unit on 2.x takes it directly.
 NEEDS_BRIDGE = "1"
-BOOTS_TARGET = "2"
+TAKES_LATEST = "2"
 
 
-async def read_bootloader(utils: TestUtils) -> str:
-    # Only the bench can say which bootloader this unit shipped with, and the answer
-    # chooses which image is written. A read that failed, was cut short, or named a
-    # revision this procedure does not know is no answer. Taken as "not rev 1", it
-    # would skip the bridge and flash the target image onto a unit nobody identified.
-    read = await utils.exec("fw_printenv -n bootloader_rev")
-    revision = read.stdout.strip()
-    known = revision in (NEEDS_BRIDGE, BOOTS_TARGET)
-    if read.exit_code != 0 or read.truncated or not known:
-        raise TestFailure(
-            "bootloader revision was not read",
-            f"rev {NEEDS_BRIDGE} or rev {BOOTS_TARGET}, exit 0",
-            f"{revision!r}, exit {read.exit_code}",
-        )
-    return revision
+def firmware_line(version: str) -> str:
+    return version.partition(".")[0]
 
 
 class FirmwareLoad(TestComponent):
     async def configure(self, utils: TestUtils) -> dict[str, Any]:
-        return {"bootloader": await read_bootloader(utils)}
+        # configure() collects and does not judge. A version the unit did not report
+        # cleanly is left out: nothing stands in for a reading that was not taken.
+        read = await utils.exec("fwtool version")
+        if read.exit_code == 0 and not read.truncated:
+            return {"fw_version": read.stdout.strip()}
+        return {}
 
     def build_suite(self) -> TestComponent:
-        # Both steps are declared on every unit, so every unit shows the same two rows.
+        # All three steps are declared on every unit, so every unit shows the same rows.
         return self.sequence(
             [
-                self.test("flash bridge image", self._flash_bridge),
-                self.test("flash target image", self._flash_target),
+                self.test("fw_version_check", self._fw_version_check),
+                self.test("flash_bridge_fw", self._flash_bridge_fw),
+                self.test("flash_latest_fw", self._flash_latest_fw),
             ]
         )
 
+    async def _fw_version_check(self, utils: TestUtils) -> Verdict:
+        # Both flash steps choose what to write by this version, so it is checked on
+        # its own row before either runs. A version that is missing, or on a line this
+        # procedure does not know, fails here; the sequence stops and nothing is flashed.
+        version = utils.ctx.get("fw_version")
+        if version is not None and firmware_line(version) in (NEEDS_BRIDGE, TAKES_LATEST):
+            return PASS
+        raise TestFailure(
+            "firmware version cannot be acted on",
+            f"{NEEDS_BRIDGE}.x or {TAKES_LATEST}.x, read from the unit",
+            "no version was read" if version is None else version,
+        )
+
     @evidence("bridge_version")
-    async def _flash_bridge(self, utils: TestUtils) -> Verdict:
-        # Skipped on the revision that was read, never on one that merely was not
-        # rev 1: read_bootloader() admitted two answers and this is the other.
-        if utils.ctx["bootloader"] == BOOTS_TARGET:
-            return SKIPPED(f"bootloader rev {BOOTS_TARGET} boots the target image directly")
+    async def _flash_bridge_fw(self, utils: TestUtils) -> Verdict:
+        # Skipped on the line that was read, never on one that merely was not 1.x:
+        # fw_version_check admitted two answers and this is the other.
+        version = utils.ctx["fw_version"]
+        if firmware_line(version) == TAKES_LATEST:
+            return SKIPPED(f"firmware {version} takes the latest firmware directly")
         flashed = await utils.exec("fwtool flash bridge.bin")
         if flashed.exit_code != 0:
-            raise TestFailure("bridge image did not flash", "exit 0", f"exit {flashed.exit_code}")
+            raise TestFailure("bridge did not flash", "exit 0", f"exit {flashed.exit_code}")
         # The version is published as the evidence of this pass, so the readback is
         # held to the same standard as the flash it vouches for. The pass is stated
         # as its own condition: a check nobody thought to write ends at the failure
         # below it, never at a pass.
         readback = await utils.exec("fwtool version")
-        version = readback.stdout.strip()
-        if readback.exit_code == 0 and not readback.truncated and version:
-            return PASS({"bridge_version": version})
+        bridge_version = readback.stdout.strip()
+        if readback.exit_code == 0 and not readback.truncated and bridge_version:
+            return PASS({"bridge_version": bridge_version})
         raise TestFailure(
             "bridge version was not read back",
             "a version, exit 0",
-            f"{version!r}, exit {readback.exit_code}",
+            f"{bridge_version!r}, exit {readback.exit_code}",
         )
 
-    async def _flash_target(self, utils: TestUtils) -> Verdict:
-        flashed = await utils.exec("fwtool flash target.bin")
+    async def _flash_latest_fw(self, utils: TestUtils) -> Verdict:
+        flashed = await utils.exec("fwtool flash latest.bin")
         if flashed.exit_code == 0:
             return PASS
-        raise TestFailure("target image did not flash", "exit 0", f"exit {flashed.exit_code}")
+        raise TestFailure("latest firmware did not flash", "exit 0", f"exit {flashed.exit_code}")
 ```
 
+- **`configure()` collects; a test method judges.** `configure()` asks the unit for its
+  firmware version and returns what it was told. It does not decide whether that
+  answer is good enough. `fw_version_check` decides, on its own row, so the technician
+  reads "the version could not be acted on" as a failed step with what was expected
+  and what was read, not as a suite that never started.
+- **A reading that was not taken is absent.** When the read fails or is cut short,
+  `configure()` leaves `fw_version` out. It does not seed an empty string or a default
+  that a later step could take for an answer. `fw_version_check` reads it with
+  `.get()`, which is how a key that may be absent is read. The bridge step reads it
+  with `[]`: by then the check has passed, and a read of a key `configure()` did not
+  provide is a `ContractViolation` that names the key, never a guess.
+- **The check comes first, and the sequence is the gate.** A `sequence` stops at the
+  first Fail, so a unit that fails `fw_version_check` leaves both flash steps pending
+  and nothing is written to it.
+- **Skip on what was read, never on what was not.** The skip is what lets the latest
+  firmware go on without the bridge, so it rests on a version the unit positively
+  reported: `fw_version_check` admits 1.x and 2.x and nothing else. A condition written
+  as "not 1.x" alone would have read an empty answer from a failed command as
+  permission to flash.
 - **The reason is required, and it is written for the technician.** Say what was read
   on the unit and why that means the step does not apply. It is the whole record of the
   skip: the Inspector draws it on the row, `hilt run` prints it on the verdict line, and
@@ -462,20 +488,13 @@ class FirmwareLoad(TestComponent):
   reason, and a reason that is not a string are each a `ContractViolation` Fail whose
   message shows the fix. Pyright refuses the bare word under `-> Verdict` before the
   bench does: `SKIPPED` is a verdict only once it is called with its reason.
-- **Skip on what was read, never on what was not.** The skip is what lets the target
-  flash go ahead without the bridge, so it rests on a revision the bench positively
-  reported. `read_bootloader()` checks the exit status, checks that the output was not
-  cut short, and checks the revision against the two this procedure knows. Anything
-  else is a `TestFailure` from `configure()`: the suite is Fail, and both flash steps
-  stay pending because nobody identified the unit. A condition written as "not rev 1"
-  would have read an empty answer from a failed command as permission to flash.
-- **A skipped claim owes no evidence.** `_flash_bridge` declares `bridge_version` and
+- **A skipped claim owes no evidence.** `_flash_bridge_fw` declares `bridge_version` and
   must carry it when it passes. On a unit it skips there is no reading to carry, and
   the declaration is not held against it.
 - **The sequence goes on.** A Skipped child does not stop a `sequence`, because the
   steps after it are still owed. Fail and Aborted stop it.
 - **The parent does not read Skipped because one child did.** `FirmwareLoad` is Pass
-  here: the target step passed. A composition reads Skipped only when every child it
+  here: the other steps passed. A composition reads Skipped only when every child it
   ran was skipped, and then it carries the first skipped child's reason. A root that
   settles Skipped makes `hilt run` exit with status 4, so a station script cannot take
   a run that claimed nothing for a good unit (`docs/hilt-run.md`).
@@ -483,7 +502,7 @@ class FirmwareLoad(TestComponent):
   `redact_ctx` value inside it is written as `<REDACTED>`.
 
 `SKIPPED` says this unit does not need the step. A step the unit needs and the bench
-could not perform is a `TestFailure`, from the claim or from `configure()`.
+could not perform is a `TestFailure`.
 
 ### A Suite Is Not Skipped From `configure()`
 
@@ -492,12 +511,12 @@ of Pass, Fail, and Aborted, and a test method is where a verdict is returned.
 `configure()` returns the context its tests read and nothing else (Ty's ruling on !241,
 2026-12-06).
 
-- **The bridge image is one claim.** Erasing, writing, and reading the version back are
-  the work of flashing it, and they sit in one test method, as `_flash_bridge` does
-  above. One row answers for the step on every unit: Pass with its evidence, Fail, or
-  Skipped with the reason.
-- **`configure()` may read what the claim decides on.** `read_bootloader()` runs there
-  and its answer goes into ctx. The decision to skip is still the claim's.
+- **The bridge firmware is one claim.** Erasing, writing, and reading the version back
+  are the work of flashing it, and they sit in one test method, as `_flash_bridge_fw`
+  does above. One row answers for the step on every unit: Pass with its evidence, Fail,
+  or Skipped with the reason.
+- **`configure()` may read what the claim decides on.** The firmware version is read
+  there and goes into ctx. The decision to skip is still the claim's.
 - **A skip returned from `configure()` is the developer's bug.** It is a
   `ContractViolation` Fail whose message names the test method as the place for it, and
   the suite is torn down as after any `configure()` that failed. Pyright refuses it
@@ -525,10 +544,10 @@ class FirmwareLoad(TestComponent):
         self._has_bridge_stage = has_bridge_stage
 
     def build_suite(self) -> TestComponent:
-        target = self.test("flash target image", self._flash_target)
+        latest = self.test("flash_latest_fw", self._flash_latest_fw)
         if self._has_bridge_stage:
-            return self.sequence([self.test("flash bridge image", self._flash_bridge), target])
-        return self.sequence([target])
+            return self.sequence([self.test("flash_bridge_fw", self._flash_bridge_fw), latest])
+        return self.sequence([latest])
 ```
 
 `build_suite` may name a local, call a helper, and branch with `if`, and it returns a
@@ -546,7 +565,7 @@ flags all of that, and it flags a loop, a write to `self`, a filtered comprehens
 conditional expression, a lambda, `await`, a walrus, a path that returns nothing, and a
 statement after the return.
 
-**The unit is known only after the bench is read.** Which bootloader this board shipped
+**The unit is known only after the bench is read.** Which firmware this unit arrived
 with is not identity, and `build_suite` does not decide it. That claim is declared on
 every unit and returns `SKIPPED("why")` on the units that do not need it, as above.
 

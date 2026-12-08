@@ -288,24 +288,27 @@ raise `TestFailure` for it.
 
 ## When a unit does not need a step
 
-Some steps apply to some units and not others: a bridge firmware image that an older
-bootloader needs before it can take the target image, and a newer one does not. Declare
-the step on every unit and let it answer for itself. The technician then reads the same
-tree on every unit, and a skipped line carries your reason instead of being a line that
-is missing.
+Some steps apply to some units and not others: a bridge firmware image that a unit on
+older firmware needs before it can take the latest, and a unit on newer firmware does
+not. Declare the step on every unit and let it answer for itself. The technician then
+reads the same tree on every unit, and a skipped line carries your reason instead of
+being a line that is missing.
 
 ```python
-async def _flash_bridge(self, utils: TestUtils) -> Verdict:
-    if utils.ctx["bootloader"] == "2":
-        return SKIPPED("bootloader rev 2 boots the target image directly")
+async def _flash_bridge_fw(self, utils: TestUtils) -> Verdict:
+    version = utils.ctx["fw_version"]
+    if version.startswith("2."):
+        return SKIPPED(f"firmware {version} takes the latest firmware directly")
     ...
 ```
 
 Skip on an answer the unit gave, never on the lack of one. The skip is what lets the
-next step run without this one, so `configure` checks that the read succeeded and that
-the revision is one you know, and raises `TestFailure` when it is not. Written as
-`!= "1"`, an empty answer from a failed command would skip the bridge and flash the
-target image onto a unit nobody identified. `docs/idioms.md` has the whole suite.
+next step run without this one. `configure` collects the version and leaves it out of
+the dict when the read failed; the first test in the sequence, `fw_version_check`,
+fails unless the version is there and is one you know, so neither flash step runs on a
+unit nobody identified. Written as "not 1.x" alone, an empty answer from a failed
+command would skip the bridge and flash the latest firmware anyway. `docs/idioms.md`
+has the whole suite.
 
 `SKIPPED` is imported from `hilt` beside `PASS` and returned the same way. The reason
 is required, because it is all the technician has to go on. Only a test method returns
