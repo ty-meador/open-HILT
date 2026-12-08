@@ -145,6 +145,11 @@ leave a fresh Unreleased section above it. Use the
 - A configure timeout or integration halt records unexecuted children as pending.
   Each verdict and log link belongs to the position that ran. A broken declaration
   is logged beside the original cause (#172).
+- `run_data` no longer publishes a secret that `configure()` returned under a second
+  key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
+  was written to `result.json` as it stood, while the log beside it showed
+  `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
+  name, as the Evidence Contract already said (#180).
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).
