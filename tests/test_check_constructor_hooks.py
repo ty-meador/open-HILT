@@ -172,6 +172,7 @@ class TestConstructorHooksAtTheCommandLine:
             "hilt/no-input-fallback",
             "hilt/no-swallowed-cancel",
             "hilt/no-verdict-in-cleanup",
+            "hilt/no-verdict-in-hook",
             "hilt/pure-build-suite",
             "hilt/raise-test-failure",
             "hilt/retired-names",
@@ -179,4 +180,4 @@ class TestConstructorHooksAtTheCommandLine:
             "hilt/unannotated-interface",
         ]
         assert all("seeded_suite.py" in line or "seeded_seams.py" in line for line in lines[:-1])
-        assert lines[-1] == "Found 20 violations."
+        assert lines[-1] == "Found 21 violations."

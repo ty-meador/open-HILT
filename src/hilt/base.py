@@ -325,7 +325,7 @@ def _settled_without_failure(outcomes: Sequence[RunResult]) -> tuple[State, str 
 
 
 def _returned_kind(value: object) -> str:
-    """Name what ``configure()`` wrongly returned, by kind and never by value.
+    """Name what ``configure()`` or a hook wrongly returned, by kind and never by value.
 
     The value may be bench text or a credential the run has not registered, and the
     author does not need it: the kind is what tells them which mistake they made. A
@@ -357,6 +357,28 @@ def _configure_refusal(returned: object) -> str:
             "from the test method whose claim this unit does not need"
         )
     return refusal
+
+
+def _hook_refusal(description: str, returned: object, *, audit: bool) -> str:
+    """Say why a survey or an audit may not return a verdict, and what it returns.
+
+    Whatever such a hook returns besides ``None`` is an observation the framework
+    publishes. A verdict cannot be written, and the author who returned one meant
+    something by it, so the message names the hook's own shape: a survey observes,
+    and an audit says "healthy" by returning and "not healthy" by raising. Left to the
+    serializer this read as "Object of type Verdict is not JSON serializable", which
+    names neither the mistake nor the fix.
+    """
+    refusal = f"{description} returned {_returned_kind(returned)}; "
+    if audit:
+        return (
+            f"{refusal}an audit returns None while the unit is healthy, or an observation "
+            "to publish, and raises TestFailure to fail the run. It never returns a verdict"
+        )
+    return (
+        f"{refusal}a survey returns the observation to publish, or None, and never a "
+        "verdict. Only a test method returns one, and a survey cannot change the run's"
+    )
 
 
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
@@ -2169,6 +2191,14 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         if value is None:
             utils.logger.info("%s returned no value; skipping artifact capture", description)
             return value
+        if isinstance(value, Verdict) or is_skip(value):
+            # Refused by name before the publication can fail on it (Ty, !241). What
+            # the refusal costs is the slot's own rule and is unchanged: a survey's is
+            # logged and the verdict stands, an audit's fails the run with bug: true.
+            raise ContractViolation(
+                self.name,
+                _hook_refusal(description, value, audit=isinstance(hook, AuditHook)),
+            )
         await self._capture_hook_artifact(
             utils,
             Artifact(name=artifact_name, type="survey", data=value),

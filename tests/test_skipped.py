@@ -256,9 +256,9 @@ class TestBoundary:
 
 
 _MISPLACED = [
-    pytest.param(SKIPPED(_NO_BRIDGE), "Verdict", id="a-skip-with-its-reason"),
-    pytest.param(SKIPPED, "SkipSentinel", id="the-bare-word"),
-    pytest.param(PASS, "Verdict", id="a-pass"),
+    pytest.param(SKIPPED(_NO_BRIDGE), "SKIPPED", id="a-skip-with-its-reason"),
+    pytest.param(SKIPPED, "SKIPPED", id="the-bare-word"),
+    pytest.param(PASS, "PASS", id="a-pass"),
 ]
 
 
@@ -307,17 +307,21 @@ class TestAVerdictReturnedOutsideATestMethod:
     The boundary test above shows only that these slots settle no node. The runner
     does more with a hook's return than the boundary does: a survey or an audit that
     returns anything but ``None`` has handed over an observation, and the framework
-    publishes it. A verdict is not an observation and cannot be written, so the
-    publication fails, and what that failure costs is the slot's own rule for any
-    failure in it. A survey's is logged; an audit's is the run's verdict. The first
-    statement of this in !241 said such a return was ignored, which was true of
+    publishes it. A verdict is not an observation, so the framework refuses it by
+    name before the publication, and what that refusal costs is the slot's own rule
+    for any failure in it. A survey's is logged; an audit's is the run's verdict. The
+    first statement of this in !241 said such a return was ignored, which was true of
     ``cleanup()`` alone (Ikora's second review). The same holds for ``PASS``, and
     did before there was a skip to return.
+
+    The refusal says what the hook should have returned (Ty, !241). It used to be the
+    serializer's "Object of type Verdict is not JSON serializable", which named
+    neither the mistake nor the fix.
     """
 
-    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
-    async def test_cleanup_return_is_not_read(self, returned: object, kind: str) -> None:
-        del kind
+    @pytest.mark.parametrize(("returned", "word"), _MISPLACED)
+    async def test_cleanup_return_is_not_read(self, returned: object, word: str) -> None:
+        del word
         suite = _Watched(name="rack", slot=Slot.CLEANUP, returned=returned)
 
         result = await suite.run()
@@ -327,11 +331,11 @@ class TestAVerdictReturnedOutsideATestMethod:
         assert result.skip_reason is None
         assert suite.calls == ["cleanup"]
 
-    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    @pytest.mark.parametrize(("returned", "word"), _MISPLACED)
     async def test_before_each_and_after_each_returns_are_not_read(
-        self, returned: object, kind: str
+        self, returned: object, word: str
     ) -> None:
-        del kind
+        del word
         suite = _Watched(name="rack", slot=Slot.BEFORE_EACH, returned=returned)
 
         async def integration(ctx: object) -> Any:
@@ -344,13 +348,13 @@ class TestAVerdictReturnedOutsideATestMethod:
         assert result.failure is None
         assert result.skip_reason is None
 
-    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    @pytest.mark.parametrize(("returned", "word"), _MISPLACED)
     async def test_a_survey_that_returns_one_publishes_nothing_and_costs_nothing(
         self,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
         returned: object,
-        kind: str,
+        word: str,
     ) -> None:
         suite = _Watched(name="rack", slot=Slot.SURVEY, returned=returned)
 
@@ -368,11 +372,14 @@ class TestAVerdictReturnedOutsideATestMethod:
         ]
         # Once per phase boundary: the survey is dispatched at all six.
         assert len(refused) == len(Phase)
-        assert all(f"Object of type {kind} is not JSON serializable" in line for line in refused)
+        said = "\n".join(record.getMessage() for record in caplog.records)
+        assert f"returned {word}, a test method's verdict" in said
+        assert "a survey returns the observation to publish, or None" in said
+        assert "not JSON serializable" not in said
 
-    @pytest.mark.parametrize(("returned", "kind"), _MISPLACED)
+    @pytest.mark.parametrize(("returned", "word"), _MISPLACED)
     async def test_an_audit_that_returns_one_fails_the_run_as_the_authors_bug(
-        self, tmp_path: Path, returned: object, kind: str
+        self, tmp_path: Path, returned: object, word: str
     ) -> None:
         suite = _Watched(name="rack", slot=Slot.AUDIT, returned=returned)
 
@@ -384,7 +391,10 @@ class TestAVerdictReturnedOutsideATestMethod:
         assert result.slot is Slot.AUDIT
         assert result.skip_reason is None
         assert isinstance(result.failure, ContractViolation)
-        assert f"Object of type {kind} is not JSON serializable" in result.failure.fail_message
+        message = result.failure.fail_message
+        assert f"audit hook #1 dispatch #1 returned {word}, a test method's verdict" in message
+        assert "raises TestFailure to fail the run" in message
+        assert "not JSON serializable" not in message
         assert result.to_json()["failure"]["bug"] is True
         assert suite.calls == ["claim cancelled", "cleanup"]
         assert await asyncio.to_thread(lambda: list(tmp_path.rglob("*.artifact"))) == []

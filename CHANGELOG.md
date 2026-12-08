@@ -112,11 +112,19 @@ leave a fresh Unreleased section above it. Use the
 - `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
   Only a test method may skip; `cleanup`'s return is discarded and the node already
   has its state.
+- `hilt/no-verdict-in-hook`, a new `hilt-check` rule, flags `return PASS` and
+  `return SKIPPED(...)` in a survey, an audit, and a `before_each`/`after_each` hook
+  (#186). Each message names what that hook returns instead. At run time, a verdict
+  returned from a survey or an audit is refused by name: the `ContractViolation` says
+  which hook, which word, and the right shape. It used to read
+  `Object of type Verdict is not JSON serializable`. What the refusal costs is
+  unchanged: a survey's is logged and the run's verdict stands, and an audit's fails
+  the run with `bug: true`.
 - The documentation follows: `docs/overview.md` and `docs/contracts.md` state four
   terminal states, `docs/idioms.md` gains *A Step Some Units Need*, and
   `docs/inspector-json.md`, `docs/floor-technician.md`, `docs/hilt-run.md`,
   `docs/inspector.md`, and `docs/hilt-check.md` describe the record, the exit status,
-  the screen, and the two rules as they stand.
+  the screen, and the rules as they stand.
 
 ### Removed
 

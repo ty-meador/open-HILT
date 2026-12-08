@@ -54,7 +54,7 @@ class NoVerdictInCleanupRule(Rule):
         self, module: SuiteModule, cleanup: ast.FunctionDef | ast.AsyncFunctionDef
     ) -> Iterable[Violation]:
         for node in ast.walk(cleanup):
-            if isinstance(node, ast.Return) and _returns(node, _PASS):
+            if isinstance(node, ast.Return) and returns_sentinel(node, _PASS):
                 yield module.violation(
                     node,
                     self.code,
@@ -62,7 +62,7 @@ class NoVerdictInCleanupRule(Rule):
                     "Move pass logic to a test method; cleanup restores hardware state",
                 )
                 continue
-            if isinstance(node, ast.Return) and _returns(node, _SKIPPED):
+            if isinstance(node, ast.Return) and returns_sentinel(node, _SKIPPED):
                 yield module.violation(
                     node,
                     self.code,
@@ -81,7 +81,8 @@ class NoVerdictInCleanupRule(Rule):
                 )
 
 
-def _returns(node: ast.Return, sentinel: str) -> bool:
+def returns_sentinel(node: ast.Return, sentinel: str) -> bool:
+    """Whether ``node`` returns ``sentinel``, bare, module-qualified, or called."""
     value = node.value
     if isinstance(value, ast.Call):
         # ``return PASS({...})`` carries evidence and ``return SKIPPED("why")`` a
