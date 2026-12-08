@@ -182,7 +182,9 @@ The re-run session (`hilt.inspector_rerun.RerunSession`) is the adapter behind t
 Re-Run tab. It receives a suite factory from the command line, never a suite derived
 from evidence; loads it on the tab's first opening, off the event loop; refuses a
 suite whose declared tree differs from the saved one, naming the first row that
-differs; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
+differs; builds a new suite for every re-run and looks in it for the pressed node, by
+place, name and kind at every level and with everything beneath it, running nothing
+when the node is gone; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
 lifecycle with every leaf outside that subtree left pending; reads the result back
 through the same saved-run reader the archive uses, so the tab shows a re-run's
 states and chronology with the same code paths; and keeps that evidence under a
@@ -474,6 +476,25 @@ type in preorder; a difference is refused by path, and the pane says which suite
 name instead. A run that recorded no target, one started from a developer's own
 harness, leaves the tab unavailable with that reason until `--suite` is given.
 
+**A node the suite no longer has is not run, and nothing runs in its place.** A suite
+runs once, so every re-run builds a new one, and a suite may declare one tree for one
+part number and another for the next ([issue #185](idioms.md#a-step-some-units-need-skipped)).
+The part file can change while the tab is open. Before a re-run touches the bench the
+new suite is asked one question: is the pressed node still there, in the same place,
+with the same name and kind at every level above it, holding the same nodes beneath
+it. If it is, it runs, whatever else in the tree has changed, and its result is filed
+on its own row by that identity and never by row number. If it is not, nothing is
+executed and the pane says so in a sentence written for the technician:
+
+```text
+You selected unit/ports/read left. ports has changed since this run was saved and no
+longer has read left in the same place, so nothing was run. ports now contains: read
+right, probe.
+```
+
+The saved run is untouched and no row changes state. A change elsewhere in the tree is
+not reported: the technician asked about one node (Ty's ruling of 2026-12-07).
+
 **Nothing the bench produces persists.** Each re-run writes its evidence under a
 scratch directory, in a subdirectory per pressed node. Re-running the same node
 empties that subdirectory first, so the ninth re-run leaves nothing of the eighth. The
@@ -676,7 +697,12 @@ terminal and driven by a recorded 70-DUT rack:
 - Hold Re-Run to its ruling. Its adapter accepts only an operator-supplied suite
   through the command line (`suite_target` or `--suite`), never reconstruction from
   evidence or neighboring source, and refuses a suite whose declared tree differs from
-  the saved one. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
+  the saved one. Every re-run builds a new suite, and the pressed node is looked for
+  in it before anything executes: change what the constructor reads between opening
+  the tab and pressing Enter, keep the row count equal, and assert that a node that
+  is gone runs nothing and is named in the pane, that a node still present runs while
+  another branch differs, and that a re-run's record is filed by the node's place,
+  name and kind and never by row index. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
   the pressed subtree, every other leaf pending. Ancestor-configure replay stays
   prohibited. A node above the pressed one shows **partly re-run**, never the state it
   rolled up over the one child the bench ran. Scratch evidence is replaced per node and

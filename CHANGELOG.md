@@ -129,6 +129,17 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- The Inspector's Re-Run tab no longer runs another claim in place of the one the
+  technician picked. Every re-run builds the suite afresh, and a suite whose
+  constructor reads the station's part file may declare a different tree than it did
+  when the tab opened. The new suite was run without a second look, and its result was
+  filed under the picked row whenever the two trees had the same number of rows, so a
+  claim that never ran could read Pass. The picked node is now looked for before
+  anything executes: same place, same name and kind at every level, same nodes beneath
+  it. A node that is gone is not run, nothing runs in its place, and the pane says what
+  was picked and what stands there now. A node that is still there runs even when
+  another branch of the tree has changed, and a re-run's states are filed by that
+  identity, never by row number. The saved run was never affected.
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.

@@ -15,11 +15,18 @@ from tests.inspector_rack import (
     parked_suite,
     record_mixed_run,
     record_parked_run,
+    saved_bytes,
 )
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 from hilt.base import declared_tree
-from hilt.inspector_rerun import RerunSession, first_mismatch, subtree_indices, subtree_of
+from hilt.inspector_rerun import (
+    RerunSession,
+    first_mismatch,
+    picked_node_gone,
+    subtree_indices,
+    subtree_of,
+)
 from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.inspector_timeline import TimelineRecord
 from hilt.run_data import JsonObject
@@ -355,3 +362,215 @@ class TestPositions:
         assert subtree_indices(rows, 0) == range(0, 7)
         assert subtree_indices(rows, CHECKS) == range(3, 6)
         assert subtree_indices(rows, LATER) == range(6, 7)
+
+
+LEFT, PROBE = 2, 3
+"""Rows of the part A tree below: ``unit``, ``ports``, ``read left``, ``probe``."""
+
+
+class _Station:
+    """A suite that declares one tree per part number, and the part file it reads.
+
+    This is the constructor-identity idiom of issue #185: ``__init__`` stores the part
+    number and ``build_suite`` branches on it, so each instance declares one tree for
+    its whole life and two instances may declare two. The Inspector builds one when
+    the Re-Run tab opens and another every time Enter is pressed, and ``part`` stands
+    for the station file that can change between the two.
+    """
+
+    def __init__(self) -> None:
+        self.part = "A"
+        self.calls: list[str] = []
+        station = self
+
+        class Unit(TestComponent):
+            def __init__(self, *, name: str) -> None:
+                super().__init__(name=name)
+                self._part = station.part
+
+            def build_suite(self) -> TestComponent:
+                probe = self.test("probe", self._read, "probe")
+                if self._part == "A":
+                    return self.sequence("ports", [self.test("read left", self._left), probe])
+                if self._part == "B":
+                    return self.sequence("ports", [self.test("read right", self._right), probe])
+                sides = self.sequence(
+                    "sides",
+                    [self.test("read left", self._left), self.test("read right", self._right)],
+                )
+                return self.sequence("ports", [sides, probe])
+
+            async def _left(self, utils: TestUtils) -> Verdict:
+                return await self._read(utils, "left")
+
+            async def _right(self, utils: TestUtils) -> Verdict:
+                return await self._read(utils, "right")
+
+            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+                station.calls.append(port)
+                utils.logger.info(f"Reading {port}")
+                return PASS
+
+        self._unit = Unit
+
+    def suite(self) -> TestComponent:
+        return self._unit(name="unit")
+
+    async def opened(self, tmp_path: Path) -> tuple[SavedRun, RerunSession]:
+        """Record part A, open the Re-Run tab on it, and forget what production called."""
+        unit = self.suite()
+        await unit.run()
+        assert unit.log_path is not None
+        saved = await SavedRunReader().read(unit.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        assert [row.record["name"] for row in saved.tree.rows] == [
+            "unit",
+            "ports",
+            "read left",
+            "probe",
+        ]
+        session = RerunSession(saved, self.suite, scratch_parent=tmp_path)
+        await session.prepare()
+        assert session.available
+        self.calls.clear()
+        return saved, session
+
+
+class TestTheSuiteChangedSinceTheTabOpened:
+    """Ty's ruling of 2026-12-07: only the picked node is held to the saved run."""
+
+    async def test_a_picked_claim_the_suite_no_longer_declares_is_not_run(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's case on !241. Both trees have four rows, so a count cannot tell them
+        # apart, and the position picked for "read left" now holds "read right".
+        station = _Station()
+        saved, session = await station.opened(tmp_path)
+        archive = saved_bytes(saved.run_root)
+
+        station.part = "B"
+        await session.run(LEFT)
+
+        assert session.diagnostic == (
+            "You selected unit/ports/read left. ports has changed since this run was "
+            "saved and no longer has read left in the same place, so nothing was run. "
+            "ports now contains: read right, probe."
+        )
+        assert station.calls == []
+        assert session.running is None
+        assert all(session.record(index) is None for index in range(4))
+        assert session.scratch_root is not None
+        assert list(session.scratch_root.rglob("result.json")) == []
+        assert saved_bytes(saved.run_root) == archive
+
+    async def test_a_picked_claim_still_declared_runs_beside_a_changed_one(
+        self, tmp_path: Path
+    ) -> None:
+        station = _Station()
+        _, session = await station.opened(tmp_path)
+
+        station.part = "B"
+        await session.run(PROBE)
+
+        assert session.diagnostic is None
+        assert station.calls == ["probe"]
+        assert _state(session, PROBE) == "Pass"
+        assert _partial(session, PROBE) is False
+        # "read right" stands where "read left" was. It did not run, and nothing of it
+        # is filed under the saved claim's row.
+        assert session.record(LEFT) is None
+
+    async def test_a_re_run_is_filed_by_node_when_the_rows_before_it_have_moved(
+        self, tmp_path: Path
+    ) -> None:
+        # The suite now declares a group where one claim stood, so the re-run's own
+        # tree numbers "probe" as row 5 where the saved run has it as row 3.
+        station = _Station()
+        saved, session = await station.opened(tmp_path)
+
+        station.part = "wide"
+        await session.run(PROBE)
+
+        assert session.diagnostic is None
+        assert station.calls == ["probe"]
+        states = {index: _state(session, index) for index in range(4)}
+        assert states == {0: "Pass", 1: "Pass", LEFT: None, PROBE: "Pass"}
+        record = session.record(PROBE)
+        assert record is not None
+        assert record.row.index == PROBE
+        assert record.row.ancestor_names == saved.tree.rows[PROBE].ancestor_names
+
+        view = await session.select(PROBE)
+        assert view is not None
+        assert view.status == "ready"
+        assert view.selected.index == PROBE
+        assert view.timeline is not None
+        messages = [
+            str(row.data.get("message", ""))
+            for row in view.timeline.rows
+            if isinstance(row, TimelineRecord)
+        ]
+        assert any("Reading probe" in message for message in messages)
+        assert not any("Reading left" in message for message in messages)
+
+    async def test_a_picked_group_that_holds_other_claims_now_is_not_run(
+        self, tmp_path: Path
+    ) -> None:
+        station = _Station()
+        _, session = await station.opened(tmp_path)
+
+        station.part = "B"
+        await session.run(1)
+
+        assert session.diagnostic == (
+            "You selected unit/ports. ports has changed since this run was saved and "
+            "no longer holds the same steps, so nothing was run. ports now contains: "
+            "read right, probe."
+        )
+        assert station.calls == []
+
+    async def test_another_suite_altogether_is_named(self, tmp_path: Path) -> None:
+        station = _Station()
+        saved, _ = await station.opened(tmp_path)
+
+        gone = picked_node_gone(
+            saved.tree.rows, PROBE, declared_tree(mixed_suite()), "unit/ports/probe"
+        )
+
+        assert gone == (
+            "You selected unit/ports/probe. The suite that loads now is rack, not unit, "
+            "so nothing was run."
+        )
+
+    async def test_a_record_that_does_not_hold_the_picked_node_is_not_shown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A suite that breaks the build_suite rule can declare one tree when asked and
+        # run another. hilt-check reports it to its author; the bench cannot stop it
+        # running, and must not file what it ran under the row the technician picked.
+        station = _Station()
+        asked: list[str] = []
+
+        class Shifting(TestComponent):
+            def build_suite(self) -> TestComponent:
+                asked.append("build_suite")
+                name = "read left" if len(asked) == 1 else "read right"
+                return self.sequence(
+                    "ports",
+                    [self.test(name, self._read), self.test("probe", self._read)],
+                )
+
+            async def _read(self, utils: TestUtils) -> Verdict:
+                return PASS
+
+        _, session = await station.opened(tmp_path)
+        monkeypatch.setattr(session, "_factory", lambda: Shifting(name="unit"))
+
+        await session.run(LEFT)
+
+        assert session.diagnostic == (
+            "re-run of unit/ports/read left recorded a different tree under it than the "
+            "suite declared before it ran; nothing from this re-run is shown"
+        )
+        assert all(session.record(index) is None for index in range(4))
+        assert await session.select(LEFT) is None

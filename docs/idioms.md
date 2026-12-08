@@ -533,10 +533,13 @@ class FirmwareLoad(TestComponent):
 
 `build_suite` may name a local, call a helper, and branch with `if`, and it returns a
 composition on every path. The test of that `if` reads attributes of `self` and literals
-and nothing else. `self` is frozen after `__init__`, so the preview, a
-`run(subtree=...)` check, and the Inspector's Re-Run compare all get the same tree from
-one instance; a test that called something, or read a local, the environment, a file, or
-the clock, could hand two of those callers two different trees. So could a read of
+and nothing else. `self` is frozen after `__init__`, so one instance declares one tree
+for as long as it lives, and the preview and the run of that instance agree; a test that
+called something, or read a local, the environment, a file, or the clock, could hand
+those two callers two different trees. Two instances may still declare two trees, when
+`__init__` read something that changed in between, such as the station's part file. The
+Inspector's Re-Run builds a new instance for every re-run, so it looks for the picked
+node in each one before it runs. Within one instance, so could a read of
 `self.run_data` or `self.log_path`: they are attributes of `self`, and the run fills
 them in after the tree has been previewed. `hilt/pure-build-suite`
 flags all of that, and it flags a loop, a write to `self`, a filtered comprehension, a

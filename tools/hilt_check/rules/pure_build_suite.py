@@ -5,10 +5,16 @@ A suite declares its composition the way a document declares its outline: nested
 a helper, and branch with ``if`` on what ``__init__`` stored, so a claim that exists
 for one part number and not another is chosen where the tree is built (issues #185,
 #186). The test of that ``if`` reads attributes of ``self`` and literals and nothing
-else. ``self`` is frozen after ``__init__``, so the preview, a ``run(subtree=...)``
-check, and the Inspector's Re-Run compare all get the same tree from one instance. A
-test that called something, or read a local, the environment, a file, or the clock,
-could hand two of those callers two different trees.
+else. ``self`` is frozen after ``__init__``, so one instance declares one tree for as
+long as it lives: the preview and the run of that instance agree. A test that called
+something, or read a local, the environment, a file, or the clock, could hand those
+two callers two different trees.
+
+The rule speaks for one instance and no further. Two instances may declare two trees
+when ``__init__`` read something that changed in between, such as the station's part
+file, and that is the approved idiom, not a finding. The Inspector's Re-Run builds a
+new instance for every re-run, so it looks for the picked node in each one before it
+runs (Ty's ruling of 2026-12-07, !241).
 
 "Frozen" holds against the author and not against the framework. ``self.run_data``
 is empty until ``configure()`` returns and ``self.log_path`` is ``None`` until the node
