@@ -487,10 +487,13 @@ on its own row by that identity and never by row number. If it is not, nothing i
 executed and the pane says so in a sentence written for the technician:
 
 ```text
-You selected unit/ports/read left. ports has changed since this run was saved and no
-longer has read left in the same place, so nothing was run. ports now contains: read
-right, probe.
+You selected rack/network/ping. network has changed since this run was saved and no
+longer has ping in the same place, so nothing was run. network now contains: link
+speed, dhcp lease.
 ```
+
+Every name in it is the suite's own: the test that was picked (`ping`, under `network`
+in the suite `rack`), the group it sat in, and the tests that group holds now.
 
 The saved run is untouched and no row changes state. A change elsewhere in the tree is
 not reported: the technician asked about one node (Ty's ruling of 2026-12-07).
