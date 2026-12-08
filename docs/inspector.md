@@ -163,7 +163,8 @@ suite execution or saved-byte changes.
 The main view (`hilt.inspector_app.InspectorApp`) is the first terminal screen,
 built on Textual by Ty's ruling of 2026-09-09. It renders the tab row, the tree, and
 the chronology pane from the models above and forwards the quick-reference keys, one
-model call per key: Inspect and Re-Run share one cursor, the chronology loads on
+model call per key: each tab keeps its own cursor and carries it across by the node's
+place when Tab is pressed, the chronology loads on
 cursor movement without Enter and names its owner when the node's records rolled up,
 the owner's row carries the cyan arrow, arrows jump between Fail and Aborted rows
 without wrapping, `Shift-↑`/`Shift-↓` (or `Alt-↑`/`Alt-↓`) step between siblings, `h` hides passing
@@ -184,7 +185,10 @@ from evidence; loads it on the tab's first opening, off the event loop; refuses 
 suite whose declared tree differs from the saved one, naming the first row that
 differs; builds a new suite for every re-run and looks in it for the pressed node, by
 place, name and kind at every level and with everything beneath it, running nothing
-when the node is gone; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
+when the node is gone; draws its own tree, `RerunSession.tree`, which is the saved
+run's until that new suite declares a branch differently, and from then on carries
+the declared branch in place of the saved one with its rows named in
+`RerunSession.changed`; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
 lifecycle with every leaf outside that subtree left pending; reads the result back
 through the same saved-run reader the archive uses, so the tab shows a re-run's
 states and chronology with the same code paths; and keeps that evidence under a
@@ -394,10 +398,11 @@ folds:
 - **Cursor.** Up, down, and the failure arrows move over drawn rows and never rest on
   a folded root. `h` hides or keeps a folded row as the one row it is.
 - **Re-Run.** Enter on a folded row re-runs the component, which runs its root and
-  everything beneath it; the root has no key of its own. The Re-Run tab keeps the rows
-  the archive drew, so the tree does not change shape under the cursor after a re-run:
-  the row shows the component's re-run state, and its log merges the same two nodes'
-  re-run timelines.
+  everything beneath it; the root has no key of its own. The Re-Run tab folds what its
+  own tree folds, and that tree is the archive's unless the suite now declares a
+  branch differently, so a re-run by itself does not change the tree's shape under the
+  cursor: the row shows the component's re-run state, and its log merges the same two
+  nodes' re-run timelines.
 
 ## The tabs
 
@@ -495,8 +500,36 @@ speed, dhcp lease.
 Every name in it is the suite's own: the test that was picked (`ping`, under `network`
 in the suite `rack`), the group it sat in, and the tests that group holds now.
 
-The saved run is untouched and no row changes state. A change elsewhere in the tree is
-not reported: the technician asked about one node (Ty's ruling of 2026-12-07).
+The saved run is untouched. A change elsewhere in the tree refuses nothing: the
+technician asked about one node (Ty's ruling of 2026-12-07).
+
+**A branch that differs from the production run is drawn, and marked on every row.**
+The Re-Run tab draws its own tree. It is the saved run's until a re-run builds a suite
+that declares some group differently. From then on the tab shows that group as the
+suite declares it now, in place of the saved rows, and every row under it is blue and
+carries the words **differs from production run**:
+
+```text
+  rack  partly re-run
+  └─ network  partly re-run
+>    ├─ link speed  Pass  differs from production run
+     └─ dhcp lease  not re-run  differs from production run
+```
+
+This happens on Enter, whether the pressed node ran or was refused, because that is
+when the new suite is built. The whole branch under the group is marked, a test that
+kept its name included: its neighbours changed, and the technician is owed the plain
+statement that this part of the tree is not what production ran. The group itself
+keeps its row; it is the same node with different contents. Rows of the branch have no
+production state, can be highlighted and re-run like any other, and read **not re-run**
+until they are. When a later re-run builds a suite that declares the production branch
+again, the production rows come back and the mark goes. After a refused re-run the
+cursor rests on the row that now stands where the pressed one was. The Inspect tab is
+the archive and is never redrawn; Tab carries the cursor across by the node's place,
+to the nearest row where the other tree has none there. Blue is used by no state and
+no warning, so it cannot be read as a verdict, and the words are there because colour
+alone does not reach every technician or every terminal (Ty's ruling of 2026-12-05 on
+issue #177, kept on this line by his word of 2026-12-07).
 
 **Nothing the bench produces persists.** Each re-run writes its evidence under a
 scratch directory, in a subdirectory per pressed node. Re-running the same node
@@ -705,7 +738,11 @@ terminal and driven by a recorded 70-DUT rack:
   the tab and pressing Enter, keep the row count equal, and assert that a node that
   is gone runs nothing and is named in the pane, that a node still present runs while
   another branch differs, and that a re-run's record is filed by the node's place,
-  name and kind and never by row index. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
+  name and kind and never by row index. Assert the drawing with it: the branch the new
+  suite declares differently replaces the saved rows on the Re-Run tab only, every row
+  under the changed group carries `differs from production run`, a row of that branch
+  can itself be re-run, the production rows return when the suite declares them again,
+  and the Inspect tab never changes. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
   the pressed subtree, every other leaf pending. Ancestor-configure replay stays
   prohibited. A node above the pressed one shows **partly re-run**, never the state it
   rolled up over the one child the bench ran. Scratch evidence is replaced per node and

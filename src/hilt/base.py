@@ -2197,7 +2197,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # logged and the verdict stands, an audit's fails the run with bug: true.
             raise ContractViolation(
                 self.name,
-                _hook_refusal(description, value, audit=isinstance(hook, AuditHook)),
+                _hook_refusal(description, cast(object, value), audit=isinstance(hook, AuditHook)),
             )
         await self._capture_hook_artifact(
             utils,

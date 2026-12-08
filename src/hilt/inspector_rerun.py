@@ -26,6 +26,14 @@ checked again before it touches the bench, and for one thing only: whether the n
 technician picked is still there. A node that is gone is not run and nothing is run in
 its place; the tab says so in a plain sentence. A change anywhere else in the tree is
 not the technician's question and refuses nothing.
+
+A change is still shown (Ty, 2026-12-07, bringing the drawing over from !235). The tab
+draws its own tree, ``RerunSession.tree``. It is the saved run's until a re-run builds
+a suite that declares some branch differently; from then on that branch is drawn as
+the suite declares it now, in place of the saved one, and ``RerunSession.changed``
+names its rows so the screen can mark each one as differing from the production run.
+The saved rows come back when a later re-run declares them again. The Inspect tab is
+never redrawn.
 """
 
 from __future__ import annotations
@@ -45,14 +53,23 @@ from hilt.base import TestComponent, declared_tree
 from hilt.inspector_artifacts import ArtifactDiagnostic
 from hilt.inspector_run import SavedRun, SavedRunReader
 from hilt.inspector_selection import InspectorSelection, SelectionView
-from hilt.inspector_tree import TreeRow
+from hilt.inspector_tree import InspectorTree, TreeRow
 from hilt.results import SummaryTreeNode
+from hilt.run_data import JsonObject
 
 type SuiteFactory = Callable[[], TestComponent[Any]]
 """Construct a fresh suite instance; a ``TestComponent`` runs once, so every re-run needs one.
 
 The command line supplies it. Loading may fail for the same reasons ``hilt run``
 refuses a target, and the message of that failure is what the tab shows.
+"""
+
+type Positions = tuple[int, ...]
+"""A node's place in a tree: the child position taken at every level from the root.
+
+Positions, not names, because two siblings may share a name and the technician
+pressed Enter on one of them. This is what ``run(subtree=)`` takes, and it survives the
+bench tree being redrawn, which a row index does not.
 """
 
 type RowKey = tuple[tuple[int, str, str], ...]
@@ -71,11 +88,12 @@ _SCRATCH_PREFIX = "hilt-rerun-"
 class RerunRecord:
     """One node's state from the latest re-run that executed it.
 
-    ``source`` is the row the technician pressed Enter on; when that row is re-run
-    again, every record it produced is dropped together with its evidence. ``row`` is
-    the saved tree's row carrying the record the re-run wrote for the same node: the
-    same place, name and kind at every level from the root. The re-run's own tree may
-    number its rows differently, so its indices are never handed to the screen.
+    ``source`` is the place of the row the technician pressed Enter on; when that
+    place is re-run again, every record it produced is dropped together with its
+    evidence. ``row`` is the bench tree's row carrying the record the re-run wrote for
+    the same node: the same place, name and kind at every level from the root. The
+    re-run's own tree may number its rows differently, so its indices are never handed
+    to the screen.
 
     ``partial`` marks a node above the pressed one. Its lifecycle ran, so it has a
     chronology worth reading, but its state was rolled up over only the one child the
@@ -85,19 +103,24 @@ class RerunRecord:
     technician re-ran came back clean (issue #141).
     """
 
-    source: int
+    source: Positions
     row: TreeRow
     partial: bool
 
 
 class RerunSession:
-    """Own the suite adapter, the scratch evidence, and the per-node re-run records.
+    """Own the suite adapter, the scratch evidence, the bench tree and its re-run records.
 
     Construct with the saved run and either a factory or the reason no suite is
     available. ``prepare`` is awaited when the tab is first opened; ``run`` executes one
-    node and is awaited by the screen's worker; ``select`` loads a re-run node's own
-    chronology the way the saved selection does; ``close`` removes every byte the bench
-    wrote. All methods run on one event loop.
+    node and is awaited by the screen's worker; ``select`` moves the bench cursor and
+    loads a re-run node's own chronology the way the saved selection does; ``close``
+    removes every byte the bench wrote. All methods run on one event loop.
+
+    ``tree`` is what the Re-Run tab draws and where its cursor lives. Every index this
+    class takes or returns is a row of that tree. It is replaced, never edited, when a
+    re-run's suite declares a different branch, so hold the session and not the tree.
+    ``changed`` names the rows of the current tree that the production run did not have.
     """
 
     def __init__(
@@ -108,6 +131,10 @@ class RerunSession:
         scratch_parent: Path | None = None,
     ) -> None:
         self._saved = saved
+        # A tree of its own over the same record: the bench cursor must not move the
+        # archive's, and the two stop being the same tree once a branch changes.
+        self.tree = InspectorTree(saved.tree.result)
+        self.changed: frozenset[int] = frozenset()
         self._factory: SuiteFactory | None = None
         self.unavailable: str | None = None
         if callable(factory):
@@ -119,8 +146,11 @@ class RerunSession:
         self._root: Path | None = None
         self.running: int | None = None
         self.diagnostic: str | None = None
+        # Oldest first. Where two re-runs reached one node, the later one is the
+        # node's latest state, and ``_reindex`` relies on this order to say so.
+        self._runs: dict[Positions, SavedRun] = {}
         self._records: dict[int, RerunRecord] = {}
-        self._selections: dict[int, InspectorSelection] = {}
+        self._selections: dict[Positions, InspectorSelection] = {}
         self._view: SelectionView | None = None
 
     @property
@@ -139,14 +169,14 @@ class RerunSession:
         return self._view
 
     def record(self, index: int) -> RerunRecord | None:
-        """The latest re-run state of the saved row at ``index``, if any run reached it."""
+        """The latest re-run state of the bench row at ``index``, if any run reached it."""
         return self._records.get(index)
 
     def running_indices(self) -> range:
         """The rows executing now: the pressed node and its descendants, else empty."""
         if self.running is None:
             return range(0)
-        return subtree_indices(self._saved.tree.rows, self.running)
+        return subtree_indices(self.tree.rows, self.running)
 
     async def prepare(self) -> None:
         """Load the suite once, on first entry to the tab, and hold it to the saved tree.
@@ -167,45 +197,54 @@ class RerunSession:
         self.unavailable = first_mismatch(self._saved.tree.rows, declared)
 
     async def run(self, index: int, *, on_start: Callable[[], None] | None = None) -> None:
-        """Execute the saved row at ``index`` afresh, replacing its previous re-run.
+        """Execute the bench row at ``index`` afresh, replacing its previous re-run.
 
-        Evidence for this node goes under ``scratch/<index>/``, emptied first so the
-        ninth re-run leaves nothing of the eighth. The recorded environment seeds the
-        run so the station's variables travel with the record; the live environment
+        Evidence for this node goes under its own scratch directory, emptied first so
+        the ninth re-run leaves nothing of the eighth. The recorded environment seeds
+        the run so the station's variables travel with the record; the live environment
         overrides it so the technician can change one deliberately. A lifecycle that
         cannot start, or a result that cannot be read back, is reported on the tab, not
         raised through the screen. ``on_start`` is called once the node is marked
         running, before any I/O, so a screen shows it without waiting for a tick.
 
         If the suite built for this re-run no longer has the picked node, nothing is
-        run and ``diagnostic`` holds the sentence that says so.
+        run and ``diagnostic`` holds the sentence that says so. Either way the bench
+        tree is redrawn to what that suite declares, so a branch that changed is on
+        screen and marked, whether or not it was the one picked.
         """
         if self.running is not None or not self.available or self._factory is None:
             return
-        row = self._saved.tree.rows[index]
-        name = "/".join(self._saved.tree.line(row.index).path)
+        picked = _row_keys(self.tree.rows)[index]
+        place = _positions(picked)
+        name = "/".join(self.tree.line(index).path)
         self.running = index
         self.diagnostic = None
         self._view = None
         if on_start is not None:
             on_start()
         try:
-            node_root = await asyncio.to_thread(self._reset_scratch, index)
-            self._forget(index)
+            node_root = await asyncio.to_thread(self._reset_scratch, place)
+            self._runs.pop(place, None)
+            self._reindex()
             suite = await asyncio.to_thread(self._factory)
             # This instance was built just now, and what its constructor read may have
             # changed since the tab opened. The positions chosen on this screen select
             # whatever stands in those places in the tree it declares, so the picked
             # node is looked for there before the lifecycle starts. Only that node is
-            # held to the saved run: a different branch beside it is not refused.
-            gone = picked_node_gone(self._saved.tree.rows, index, declared_tree(suite), name)
+            # held to what the tab drew: a different branch beside it is not refused.
+            declared = declared_tree(suite)
+            gone = picked_node_gone(self.tree.rows, index, declared, name)
+            self._redraw(declared)
             if gone is not None:
                 self.diagnostic = gone
                 return
+            # The node is in the new tree under the same key, but a branch drawn above
+            # it may have grown or shrunk, so its row is found again, not assumed.
+            self.running = _row_keys(self.tree.rows).index(picked)
             recorded = cast(dict[str, str], self._saved.tree.result.get("env") or {})
             env = {**recorded, **os.environ, _ARTIFACT_ROOT_VARIABLE: str(node_root)}
-            await suite.run(env=env, subtree=subtree_of(self._saved.tree.rows, index))
-            await self._adopt(index, node_root)
+            await suite.run(env=env, subtree=place)
+            await self._adopt(picked, node_root)
         except Exception as error:
             self.diagnostic = f"re-run of {name} did not settle: {_describe(error)}"
         finally:
@@ -224,7 +263,8 @@ class RerunSession:
         signal.raise_signal(signal.SIGINT)
 
     async def select(self, index: int) -> SelectionView | None:
-        """Load the re-run chronology of the saved row at ``index``, if a re-run reached it."""
+        """Rest the bench cursor on ``index`` and load its re-run chronology, if it has one."""
+        self.tree.select(index)
         record = self._records.get(index)
         if record is None:
             self._view = None
@@ -239,25 +279,46 @@ class RerunSession:
         if self._root is not None:
             shutil.rmtree(self._root, ignore_errors=True)
         self._root = None
+        self._runs.clear()
         self._records.clear()
         self._selections.clear()
         self._view = None
 
-    def _reset_scratch(self, index: int) -> Path:
+    def _reset_scratch(self, place: Positions) -> Path:
         if self._root is None:
             self._root = Path(tempfile.mkdtemp(prefix=_SCRATCH_PREFIX, dir=self._scratch_parent))
-        node_root = self._root / str(index)
+        # Named by place and not by row index: the index of a row changes when a
+        # branch above it is redrawn, and its evidence must still be found and emptied.
+        node_root = self._root / ("-".join(map(str, place)) or "root")
         shutil.rmtree(node_root, ignore_errors=True)
         node_root.mkdir()
         return node_root
 
-    def _forget(self, source: int) -> None:
-        self._records = {
-            index: record for index, record in self._records.items() if record.source != source
-        }
-        self._selections.pop(source, None)
+    def _redraw(self, declared: SummaryTreeNode) -> None:
+        """Draw the bench tree as the suite built for this re-run declares it.
 
-    async def _adopt(self, source: int, node_root: Path) -> None:
+        Where the suite declares what the saved run recorded, the saved rows are
+        drawn, with their production states. Where it declares a branch differently,
+        that branch is drawn as declared, with no states, and marked in ``changed``. A
+        suite that is another suite altogether, by its root, redraws nothing: the
+        refusal already says so, and a whole tree in the change colour would say less.
+
+        The cursor is carried by place, so it stays on the node it was on, or rests on
+        the nearest row where that node went with its branch.
+        """
+        saved = self._saved.tree.rows[0].record
+        now = declared.to_json()
+        if (saved["name"], saved["type"]) != (now["name"], now["type"]):
+            return
+        merged = _merged(saved, now)
+        if not _same_shape(merged, self.tree.rows[0].record):
+            cursor = _positions(_row_keys(self.tree.rows)[self.tree.selected.index])
+            self.tree = InspectorTree({**self._saved.tree.result, "summary_tree": merged})
+            self.changed = _changed_rows(merged, saved)
+            self.tree.select(nearest_row(self.tree, cursor))
+        self._reindex()
+
+    async def _adopt(self, picked: RowKey, node_root: Path) -> None:
         """Read the re-run's result back through the saved-run reader and keep its rows."""
         results = await asyncio.to_thread(lambda: sorted(node_root.rglob("result.json")))
         if len(results) != 1:
@@ -267,64 +328,104 @@ class RerunSession:
         if isinstance(rerun, ArtifactDiagnostic):
             self.diagnostic = f"re-run result unreadable: {rerun.message}"
             return
-        saved_rows = self._saved.tree.rows
-        # A record is hung on a saved row only where the re-run holds the same node:
-        # place, name and kind at every level. The suite may have declared another
-        # branch beside the picked one, so the two trees can differ in length and in
-        # what any index means, and neither is compared.
-        drawn = {key: index for index, key in enumerate(_row_keys(saved_rows))}
-        matches = {
-            drawn[key]: live for live, key in enumerate(_row_keys(rerun.tree.rows)) if key in drawn
-        }
-        executed = subtree_indices(saved_rows, source)
-        ran = matches.get(source)
-        if (
-            ran is None
-            or any(index not in matches for index in executed)
-            or len(subtree_indices(rerun.tree.rows, ran)) != len(executed)
-        ):
+        drawn = _row_keys(self.tree.rows)
+        wanted = [key for key in drawn if key[: len(picked)] == picked]
+        found = [key for key in _row_keys(rerun.tree.rows) if key[: len(picked)] == picked]
+        if wanted != found:
             # The picked node was found in this suite before it ran, so the record
             # that came back should hold it. One that does not is not read into the
             # tab at all: a state shown here must belong to the row it is shown on.
-            name = "/".join(self._saved.tree.line(source).path)
+            name = "/".join(self.tree.line(drawn.index(picked)).path)
             self.diagnostic = (
                 f"re-run of {name} recorded a different tree under it than the suite "
                 "declared before it ran; nothing from this re-run is shown"
             )
             return
-        # The tab draws the saved run's lines, so the bench folds what the archive folds
-        # even when this re-run's own states would have drawn the pair apart.
-        self._selections[source] = InspectorSelection(
-            rerun.tree, rerun.run_root, layout=self._saved.tree, layout_indices=matches
-        )
-        saved_of = {live: index for index, live in matches.items()}
-        for index, live in matches.items():
-            row = rerun.tree.rows[live]
-            if row.state is not None:
+        self._runs[_positions(picked)] = rerun
+        self._reindex()
+
+    def _reindex(self) -> None:
+        """Hang every kept re-run's records on the rows the bench draws now.
+
+        Run after any change to the kept re-runs or to the tree. Records are held by
+        row index because that is what the screen asks with, and an index means
+        nothing once a branch above it is redrawn, so they are worked out again from
+        the re-runs themselves and never carried over.
+
+        A record is hung on a drawn row only where the re-run holds the same node:
+        place, name and kind at every level. The two trees can differ in length and in
+        what any index means, and neither is compared.
+        """
+        rows = self.tree.rows
+        keys = _row_keys(rows)
+        drawn = {key: index for index, key in enumerate(keys)}
+        self._records = {}
+        self._selections = {}
+        for source, rerun in self._runs.items():
+            matches = {
+                drawn[key]: live
+                for live, key in enumerate(_row_keys(rerun.tree.rows))
+                if key in drawn
+            }
+            # The tab draws the bench tree's lines, so the bench folds what that tree
+            # folds even when this re-run's own states would have drawn the pair apart.
+            self._selections[source] = InspectorSelection(
+                rerun.tree, rerun.run_root, layout=self.tree, layout_indices=matches
+            )
+            drawn_of = {live: index for index, live in matches.items()}
+            for index, live in matches.items():
+                row = rerun.tree.rows[live]
+                if row.state is None:
+                    continue
                 owner = row.log_owner_index
                 shown = replace(
-                    saved_rows[index],
+                    rows[index],
                     record=row.record,
                     # An owner is the row itself or one above it, and a matched row's
-                    # ancestors are matched too, so the owner has a saved index.
-                    log_owner_index=None if owner is None else saved_of[owner],
+                    # ancestors are matched too, so the owner has a drawn index.
+                    log_owner_index=None if owner is None else drawn_of[owner],
                 )
-                self._records[index] = RerunRecord(source, shown, partial=index not in executed)
+                below = _positions(keys[index])[: len(source)] == source
+                self._records[index] = RerunRecord(source, shown, partial=not below)
 
 
-def subtree_of(rows: Sequence[TreeRow], index: int) -> tuple[int, ...]:
-    """The child positions from the root that select ``rows[index]`` for ``run(subtree=)``.
+def row_positions(rows: Sequence[TreeRow]) -> list[Positions]:
+    """The place of every row, in row order: what ``run(subtree=)`` takes to select it."""
+    return [_positions(key) for key in _row_keys(rows)]
 
-    Positions, not names, because two siblings may share a name and the technician
-    pressed Enter on one of them.
+
+def _positions(key: RowKey) -> Positions:
+    return tuple(position for position, _, _ in key[1:])
+
+
+def nearest_row(tree: InspectorTree, place: Positions) -> int:
+    """The line of ``tree`` at ``place``, or the nearest one when the tree has no such row.
+
+    Used to carry a cursor from one tree to another that may lack the row: between
+    the two tabs, and across a bench tree redrawn under the cursor. Where a level has
+    fewer children than the place asks for, the last child stands in, being the row
+    now nearest the one that went. The answer is always a drawn line, so a root folded
+    into its component gives the component's.
     """
-    path: list[int] = []
-    row = rows[index]
-    while row.parent_index is not None:
-        parent = row.parent_index
-        path.append(sum(1 for other in rows[: row.index] if other.parent_index == parent))
-        row = rows[parent]
-    return tuple(reversed(path))
+    children: dict[int, list[int]] = {}
+    for row in tree.rows:
+        if row.parent_index is not None:
+            children.setdefault(row.parent_index, []).append(row.index)
+    index = 0
+    for position in place:
+        below = children.get(index)
+        if not below:
+            break
+        if position >= len(below):
+            index = below[-1]
+            break
+        index = below[position]
+    return tree.line(index).index
+
+
+def subtree_of(rows: Sequence[TreeRow], index: int) -> Positions:
+    """The child positions from the root that select ``rows[index]`` for ``run(subtree=)``."""
+    return row_positions(rows)[index]
 
 
 def subtree_indices(rows: Sequence[TreeRow], index: int) -> range:
@@ -423,6 +524,75 @@ def _contents(keys: Sequence[RowKey], parent: RowKey) -> str:
     return ", ".join(
         key[-1][1] for key in keys if len(key) == len(parent) + 1 and key[:-1] == parent
     )
+
+
+def _same_children(one: JsonObject, other: JsonObject) -> bool:
+    """Whether two recorded nodes list the same children, by name and kind, in order."""
+
+    def listed(node: JsonObject) -> list[tuple[object, object]]:
+        children = cast(list[JsonObject], node["children"])
+        return [(child["name"], child["type"]) for child in children]
+
+    return listed(one) == listed(other)
+
+
+def _same_shape(one: JsonObject, other: JsonObject) -> bool:
+    """Whether two recorded trees hold the same nodes in the same places, all the way down."""
+    return _same_children(one, other) and all(
+        _same_shape(left, right)
+        for left, right in zip(
+            cast(list[JsonObject], one["children"]),
+            cast(list[JsonObject], other["children"]),
+            strict=True,
+        )
+    )
+
+
+def _merged(saved: JsonObject, declared: JsonObject) -> JsonObject:
+    """The bench node for a saved node the suite now declares as ``declared``.
+
+    Where the suite lists the children the saved run recorded, the saved node is
+    kept and the question passes to each child. Where it lists others, its list
+    replaces the saved one: that is the branch the suite declares now, and it carries
+    no states, because nothing in it ran in production. The node above the change
+    keeps its own saved record; it is the same node with different contents.
+
+    The same object comes back when nothing under it changed. Nothing is edited in
+    place: the saved record is shared with the Inspect tab.
+    """
+    kids = cast(list[JsonObject], declared["children"])
+    if not _same_children(saved, declared):
+        return {**saved, "children": [*kids]}
+    current = cast(list[JsonObject], saved["children"])
+    children = [_merged(node, kid) for node, kid in zip(current, kids, strict=True)]
+    if all(new is old for new, old in zip(children, current, strict=True)):
+        return saved
+    return {**saved, "children": [*children]}
+
+
+def _changed_rows(bench: JsonObject, saved: JsonObject) -> frozenset[int]:
+    """The bench rows that belong to a branch the production run did not have.
+
+    A branch is new from the first node whose children the saved run lists
+    differently, and everything under that node is part of it. The whole branch is
+    marked, and not only the rows whose names are new, because a test that kept its
+    name may still have moved or lost a neighbour, and the technician is owed the
+    plain statement that this part of the tree is not what production ran.
+    """
+    changed: set[int] = set()
+    counter = itertools.count()
+
+    def walk(node: JsonObject, twin: JsonObject | None, inside: bool) -> None:
+        index = next(counter)
+        if inside:
+            changed.add(index)
+        same = twin is not None and _same_children(node, twin)
+        twins = cast(list[JsonObject], twin["children"]) if twin is not None and same else None
+        for position, child in enumerate(cast(list[JsonObject], node["children"])):
+            walk(child, None if twins is None else twins[position], inside or not same)
+
+    walk(bench, saved, False)
+    return frozenset(changed)
 
 
 def first_mismatch(rows: Sequence[TreeRow], declared: SummaryTreeNode) -> str | None:

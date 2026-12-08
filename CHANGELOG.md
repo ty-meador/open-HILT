@@ -47,6 +47,14 @@ leave a fresh Unreleased section above it. Use the
 - `skip_reason` on the result record and on every `summary_tree` node, and
   `RunResult.skip_reason` and `SummaryTreeNode.skip_reason` beside them (#186): the
   author's sentence on a Skipped node, `null` in every other state.
+- Inspector: the Re-Run tab draws a branch that differs from the production run, and
+  marks it. Every re-run builds the suite afresh; when that suite declares a group
+  differently from the saved run, the tab shows the group as declared now, in place
+  of the saved rows, and every row under it is blue and reads
+  `differs from production run`. Its rows can be highlighted and re-run. The production
+  rows return when a later re-run declares them again. Each tab keeps its own cursor,
+  carried across by the node's place, and the Inspect tab is never redrawn. Brought
+  over from the earlier 2.0.0 line (#177).
 - Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
   reads why beside the word without opening the log (#186). `h` still hides Pass rows
   only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and

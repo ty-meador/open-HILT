@@ -14,6 +14,7 @@ from tests.inspector_rack import (
     DEVICE_COUNT,
     MIXED_ROWS,
     PARK,
+    Station,
     bay_suite,
     device_row,
     mixed_suite,
@@ -80,13 +81,21 @@ def _row_name(line: str) -> str:
     return line[2:].lstrip(" │├└─").split("  ")[0]
 
 
+def _cursor(app: InspectorApp) -> TreeRow:
+    """The highlighted row of the tab on screen; each tab keeps its own tree and cursor."""
+    if app.tab == "rerun":
+        return app.session.tree.selected
+    return app.selection.view.selected
+
+
 def _selected(app: InspectorApp) -> str:
-    return app.selection.view.selected.ancestor_names[-1]
+    return _cursor(app).ancestor_names[-1]
 
 
 def _path(app: InspectorApp) -> str:
     """The highlighted row's drawn path, which tells two rows of one name apart."""
-    return "/".join(app.saved_tree.line(app.selection.view.selected.index).path)
+    tree = app.session.tree if app.tab == "rerun" else app.saved_tree
+    return "/".join(tree.line(_cursor(app).index).path)
 
 
 def _pinned_rule(app: InspectorApp) -> int | None:
@@ -346,6 +355,105 @@ class TestInspectorApp:
             await pilot.pause()
             assert 1 < len(app.tree_lines) < len(saved.tree.rows)
             assert sum(line.startswith("> ") for line in app.tree_lines) == 1
+
+
+class TestTheBranchThatDiffers:
+    """Ty, 2026-12-07 (!241): a branch the suite declares differently is drawn and marked."""
+
+    async def test_it_is_drawn_on_re_run_with_the_words_on_every_row(self, tmp_path: Path) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "down", "down", "down")
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert not any("differs" in line for line in app.tree_lines)
+
+            station.part = "B"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            # "probe" was still there, so it ran. The claim beside it is another one
+            # now, and the whole branch under the group says so.
+            assert station.calls == ["probe"]
+            assert [_row_name(line) for line in app.tree_lines] == [
+                "unit",
+                "ports",
+                "read right",
+                "probe",
+            ]
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+            assert app.tree_lines[3].endswith("probe  Pass  differs from production run")
+            assert not any("differs" in line for line in app.tree_lines[:2])
+            assert _selected(app) == "probe"
+
+            # Inspect is the archive: the production rows, and no mark.
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.tab == "inspect"
+            assert [_row_name(line) for line in app.tree_lines] == [
+                "unit",
+                "ports",
+                "read left",
+                "probe",
+            ]
+            assert not any("differs" in line for line in app.tree_lines)
+            assert _selected(app) == "probe"
+
+    async def test_a_refused_re_run_rests_the_cursor_on_what_stands_there_now(
+        self, tmp_path: Path
+    ) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "down", "down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+
+            station.part = "B"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert app.log_lines[0].startswith(
+                "log: You selected unit/ports/read left. ports has changed since this run "
+                "was saved and no longer has read left in the same place, so nothing was run."
+            )
+            assert _selected(app) == "read right"
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+
+            # Back on Inspect the cursor is on the node in that place of the archive.
+            await pilot.press("tab")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+
+    def test_the_mark_is_its_own_colour_and_never_a_state_colour(self) -> None:
+        display = RowDisplay(
+            name="read right",
+            prefix="",
+            label="not re-run",
+            style="dim",
+            not_taken=(),
+            selected=False,
+            owner=False,
+            changed=True,
+        )
+
+        text = _row_text(display)
+
+        assert text.plain.endswith("read right  not re-run  differs from production run")
+        # Blue on the name and on the words. The state keeps its own style, so the
+        # mark is never read as a verdict and a verdict is never read as the mark.
+        styled = {text.plain[span.start : span.end].strip(): str(span.style) for span in text.spans}
+        assert styled["read right"] == "bright_blue"
+        assert styled["differs from production run"] == "bright_blue"
+        assert styled["not re-run"] == "dim"
 
 
 class TestRerunTab:
@@ -849,12 +957,12 @@ class TestSiblingJump:
             await pilot.press("tab", "alt+down")
             await pilot.pause()
             assert app.tab == "rerun"
-            assert app.selection.view.selected.index == device(3)
+            assert _cursor(app).index == device(3)
 
             for _ in range(DEVICE_COUNT):
                 await pilot.press("alt+down")
             await pilot.pause()
-            assert app.selection.view.selected.index == device(DEVICE_COUNT - 1)
+            assert _cursor(app).index == device(DEVICE_COUNT - 1)
 
     async def test_on_a_folded_tree_claims_keep_to_their_component_and_components_step(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

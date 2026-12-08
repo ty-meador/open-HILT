@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from hilt import PASS, Artifact, TestComponent, TestFailure, TestUtils, Verdict
+from hilt.inspector_rerun import RerunSession
 from hilt.inspector_run import SavedRun, SavedRunReader
 
 DEVICE_COUNT = 70
@@ -299,3 +300,75 @@ async def record_bay_run(
     saved = await SavedRunReader().read(moved / "result.json")
     assert isinstance(saved, SavedRun), saved
     return saved
+
+
+LEFT, PROBE = 2, 3
+"""Rows of the part A tree below: ``unit``, ``ports``, ``read left``, ``probe``."""
+
+
+class Station:
+    """A suite that declares one tree per part number, and the part file it reads.
+
+    This is the constructor-identity idiom of issue #185: ``__init__`` stores the part
+    number and ``build_suite`` branches on it, so each instance declares one tree for
+    its whole life and two instances may declare two. The Inspector builds one when
+    the Re-Run tab opens and another every time Enter is pressed, and ``part`` stands
+    for the station file that can change between the two.
+    """
+
+    def __init__(self) -> None:
+        self.part = "A"
+        self.calls: list[str] = []
+        station = self
+
+        class Unit(TestComponent):
+            def __init__(self, *, name: str) -> None:
+                super().__init__(name=name)
+                self._part = station.part
+
+            def build_suite(self) -> TestComponent:
+                probe = self.test("probe", self._read, "probe")
+                if self._part == "A":
+                    return self.sequence("ports", [self.test("read left", self._left), probe])
+                if self._part == "B":
+                    return self.sequence("ports", [self.test("read right", self._right), probe])
+                sides = self.sequence(
+                    "sides",
+                    [self.test("read left", self._left), self.test("read right", self._right)],
+                )
+                return self.sequence("ports", [sides, probe])
+
+            async def _left(self, utils: TestUtils) -> Verdict:
+                return await self._read(utils, "left")
+
+            async def _right(self, utils: TestUtils) -> Verdict:
+                return await self._read(utils, "right")
+
+            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+                station.calls.append(port)
+                utils.logger.info(f"Reading {port}")
+                return PASS
+
+        self._unit = Unit
+
+    def suite(self) -> TestComponent:
+        return self._unit(name="unit")
+
+    async def opened(self, tmp_path: Path) -> tuple[SavedRun, RerunSession]:
+        """Record part A, open the Re-Run tab on it, and forget what production called."""
+        unit = self.suite()
+        await unit.run()
+        assert unit.log_path is not None
+        saved = await SavedRunReader().read(unit.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        assert [row.record["name"] for row in saved.tree.rows] == [
+            "unit",
+            "ports",
+            "read left",
+            "probe",
+        ]
+        session = RerunSession(saved, self.suite, scratch_parent=tmp_path)
+        await session.prepare()
+        assert session.available
+        self.calls.clear()
+        return saved, session
