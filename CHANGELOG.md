@@ -61,9 +61,14 @@ leave a fresh Unreleased section above it. Use the
   over from the earlier 2.0.0 line (#177). A group whose steps have changed since it
   was re-run reads `partly re-run`, and so does every row above it: the state it held
   was earned by steps the row no longer shows. A re-run that is refused, or does not
-  settle, is answered in the log pane on the pressed row until the next Enter, also
-  where an earlier re-run left a log on that row. When the pressed row is itself gone
-  from the suite, the answer is shown on the row the cursor moves to.
+  settle, is answered in the log pane until the next Enter, also where an earlier
+  re-run left a log: on the line the cursor rests on when the Enter ends, and on the
+  line in the pressed place. The cursor's line answers wherever it is, so the answer
+  is on screen when the pressed row is gone from the suite, when a group folds back
+  into its component's line, and when the cursor was moved while the suite loaded.
+  An Enter that ran nothing leaves every earlier re-run's states and logs as they
+  were, the pressed node's included. A log is shown only under the row it was loaded
+  for: one loaded while a re-run redraws the tree is not drawn under another row.
 - Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
   reads why beside the word without opening the log (#186). `h` still hides Pass rows
   only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and

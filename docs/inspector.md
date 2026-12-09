@@ -504,15 +504,23 @@ speed, dhcp lease.
 Every name in it is the suite's own: the test that was picked (`ping`, under `network`
 in the suite `rack`), the group it sat in, and the tests that group holds now.
 
-The sentence stays in the log pane on the pressed row until the next Enter. An earlier
-re-run of a node above it may have left a log on that row; the pane does not open that
-log in place of the sentence, because what the technician last asked of the row is
-answered first. The same holds for a re-run that did not settle.
+The sentence stays in the log pane until the next Enter, on the line the cursor rests
+on when the Enter ends and on the line in the pressed place. They are nearly always
+one line. An earlier re-run may have left a log there; the pane does not open that log
+in place of the sentence, because what the technician last asked is answered first.
+The same holds for a re-run that did not settle.
 
-When the picked node is the one that went, its row is no longer drawn and the cursor
-moves to the nearest row that is. The sentence is shown there, still naming the node
-that was picked, so the technician is never left reading an older log under an Enter
-that ran nothing.
+The two lines part in three ways, and the line under the cursor shows the sentence in
+each, still naming the node that was picked. The picked node is the one that went, so
+its row is no longer drawn and the cursor moves to the nearest row that is. A group
+that had a row of its own is declared under its component's name again, and is drawn
+inside the component's line ([the fold](#the-fold-one-row-per-component)). Or the technician moved the
+cursor while the suite was still loading. The technician is never left reading an
+older log under an Enter that ran nothing.
+
+An Enter that ran nothing changes nothing on the bench. Every state and log an earlier
+re-run left stays as it was, the pressed node's own included: its previous re-run is
+given up only when a new one is about to start.
 
 The saved run is untouched. A change elsewhere in the tree refuses nothing: the
 technician asked about one node (Ty's ruling of 2026-12-07).
@@ -547,7 +555,8 @@ issue #177, kept on this line by his word of 2026-12-07).
 
 **Nothing the bench produces persists.** Each re-run writes its evidence under a
 scratch directory, in a subdirectory per pressed node. Re-running the same node
-empties that subdirectory first, so the ninth re-run leaves nothing of the eighth. The
+empties that subdirectory first, so the ninth re-run leaves nothing of the eighth; an
+Enter that is refused, or whose suite does not load, empties nothing. The
 whole scratch directory is removed when the Inspector closes. After a re-run the
 pressed node and its descendants that ran show their fresh states; rows the re-run
 never reached keep whatever an earlier re-run left, or **not re-run**. The log pane

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import cast
 
@@ -433,8 +434,8 @@ class TestTheSuiteChangedSinceTheTabOpened:
         assert station.calls == []
         assert session.running is None
         assert all(session.record(index) is None for index in range(4))
-        assert session.scratch_root is not None
-        assert list(session.scratch_root.rglob("result.json")) == []
+        # Nothing ran, so the bench has written nothing, not even its scratch directory.
+        assert session.scratch_root is None
         assert saved_bytes(saved.run_root) == archive
 
     async def test_a_refused_re_run_draws_what_stands_there_now_and_marks_it(
@@ -667,6 +668,126 @@ class TestTheSuiteChangedSinceTheTabOpened:
         await session.run(LEFT)
         assert session.diagnostic is None
         assert station.calls == ["left"]
+        assert await session.select(LEFT) is not None
+
+    async def test_a_refusal_is_answered_on_the_line_a_folded_group_is_drawn_in(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's sixth review of !241. The unit names its group for itself, so the
+        # two are drawn as one line, and a re-run of that line leaves a log on it. The
+        # station file then names the group "ports" and it gets a row of its own.
+        # Enter is pressed on that row after the file has named it "unit" again: the
+        # row folds back into the component's line and the cursor goes with it. The
+        # refusal belongs on that line. Filed under the group's own place, it sits on
+        # a row the cursor cannot rest on, and the line opens the earlier log instead.
+        station = Station()
+        station.group = "unit"
+        saved, session = await station.opened(tmp_path)
+        await session.run(0)
+        assert await session.select(0) is not None
+        station.calls.clear()
+        archive = saved_bytes(saved.run_root)
+
+        station.group = "ports"
+        await session.run(LEFT)
+        assert _names(session) == ["unit", "ports", "read left", "probe"]
+        assert [line.index for line in session.tree.lines] == [0, 1, LEFT, PROBE]
+        station.group = "unit"
+        await session.select(1)
+        await session.run(1)
+
+        assert station.calls == []
+        assert session.diagnostic == (
+            "You selected unit/ports. unit has changed since this run was saved and no "
+            "longer has ports in the same place, so nothing was run. unit now contains: "
+            "unit."
+        )
+        assert [line.index for line in session.tree.lines] == [0, LEFT, PROBE]
+        assert session.tree.selected.index == 0
+        assert await session.select(0) is None
+        # The folded group's own index is the same line, for a caller that uses it.
+        assert await session.select(1) is None
+        # The steps keep the logs of the first re-run, and coming back finds the
+        # sentence again and not that re-run's log of the whole unit.
+        assert await session.select(LEFT) is not None
+        assert await session.select(0) is None
+        assert saved_bytes(saved.run_root) == archive
+
+        await session.run(0)
+        assert session.diagnostic is None
+        assert await session.select(0) is not None
+
+    async def test_an_enter_that_ran_nothing_keeps_the_newest_reading_of_every_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The whole unit is re-run and passes. The probe port then goes dead and the
+        # group is re-run, so the newest reading of "probe" is a Fail. The part
+        # changes and Enter on the group is refused. Had the refusal given up the
+        # group's re-run, "probe" would fall back to the Pass of the first re-run: an
+        # older reading shown as the row's state, under an Enter that ran nothing.
+        station = Station()
+        _, session = await station.opened(tmp_path)
+        await session.run(0)
+        station.dead = {"probe"}
+        await session.run(1)
+        assert (_state(session, 1), _state(session, PROBE)) == ("Fail", "Fail")
+        station.calls.clear()
+        assert session.scratch_root is not None
+        bench = saved_bytes(session.scratch_root)
+
+        station.part, station.dead = "B", set()
+        await session.run(1)
+
+        assert station.calls == []
+        assert session.diagnostic is not None
+        assert "so nothing was run" in session.diagnostic
+        assert (_state(session, PROBE), _partial(session, PROBE)) == ("Fail", False)
+        assert (_state(session, 1), _partial(session, 1)) == ("Fail", True)
+        assert saved_bytes(session.scratch_root) == bench
+
+        # A suite that will not load ran nothing either.
+        monkeypatch.setattr(session, "_factory", _refusing)
+        await session.run(1)
+
+        assert session.diagnostic == (
+            "re-run of unit/ports did not settle: RuntimeError: no such module: bench"
+        )
+        assert (_state(session, PROBE), _partial(session, PROBE)) == ("Fail", False)
+        assert saved_bytes(session.scratch_root) == bench
+
+    async def test_a_log_loaded_while_the_suite_loads_is_not_shown_under_another_row(
+        self, tmp_path: Path
+    ) -> None:
+        # The cursor can move after Enter, while the suite is still loading, to a row
+        # that holds a log from an earlier re-run. The suite then arrives without that
+        # row and the tree is redrawn around the cursor. The pane redraws all through
+        # a live re-run and reads the session each time. It must not be handed the
+        # log that was loaded for the row that went: it would draw one step's log
+        # under another, and look up a row the tree no longer has.
+        station = Station()
+        _, session = await station.opened(tmp_path)
+        await session.run(0)
+        station.calls.clear()
+        station.part = "left only"
+        station.door = threading.Event()
+        station.hold = asyncio.Event()
+
+        running = asyncio.create_task(session.run(LEFT))
+        async with asyncio.timeout(30):
+            await asyncio.to_thread(station.waiting.wait)
+            view = await session.select(PROBE)
+            assert view is not None
+            assert view.selected.index == PROBE
+            station.door.set()
+            await station.on_bench.wait()
+
+        # "read left" is on the bench, and the tree it runs in has no fourth row.
+        assert _names(session) == ["unit", "ports", "read left"]
+        assert (session.running, session.tree.selected.index) == (LEFT, LEFT)
+        assert session.view is None
+        station.hold.set()
+        await running
+        assert session.diagnostic is None
         assert await session.select(LEFT) is not None
 
     async def test_a_group_s_pass_is_a_verdict_again_when_its_steps_come_back(

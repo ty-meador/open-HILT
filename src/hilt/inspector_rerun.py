@@ -158,11 +158,12 @@ class RerunSession:
         self._runs: dict[Positions, SavedRun] = {}
         self._records: dict[int, RerunRecord] = {}
         self._selections: dict[Positions, InspectorSelection] = {}
-        self._view: SelectionView | None = None
-        # The row that answers for the last Enter while ``diagnostic`` holds what came
-        # of it: the pressed row, or the one the cursor was carried to when the
-        # pressed row is no longer drawn. See ``select`` and ``_answering_place``.
-        self._answered_at: Positions | None = None
+        # The row whose log the pane last asked for, and the selection it was asked
+        # of. ``view`` reads it and checks it against the cursor; see there.
+        self._asked: tuple[int, InspectorSelection] | None = None
+        # The drawn lines that answer for the last Enter while ``diagnostic`` holds
+        # what came of it. See ``select`` and ``_answering_lines``.
+        self._answering: frozenset[int] = frozenset()
 
     @property
     def available(self) -> bool:
@@ -176,8 +177,26 @@ class RerunSession:
 
     @property
     def view(self) -> SelectionView | None:
-        """The selected node's re-run chronology, or None when it was never re-run."""
-        return self._view
+        """The cursor row's re-run chronology, or None when the pane has none to show for it.
+
+        Worked out when it is read, from the cursor and the records as they stand,
+        and never kept from an earlier moment. The pane redraws while a re-run is
+        live, and a re-run moves the cursor, redraws the tree and replaces records
+        after a log was loaded. A view kept from before would be drawn under a row it
+        was not loaded for, or would name a row the tree no longer has. So a log is
+        shown only while the cursor is on the row it was asked for and that row's
+        record still comes from the re-run that wrote it.
+
+        None as well on a line that answers for the last Enter: see ``select``.
+        """
+        index = self.tree.selected.index
+        record = self._records.get(index)
+        if record is None or self._asked is None or self._answers(index):
+            return None
+        row, selection = self._asked
+        if row != index or self._selections[record.source] is not selection:
+            return None
+        return selection.view
 
     def record(self, index: int) -> RerunRecord | None:
         """The latest re-run state of the bench row at ``index``, if any run reached it."""
@@ -222,6 +241,10 @@ class RerunSession:
         run and ``diagnostic`` holds the sentence that says so. Either way the bench
         tree is redrawn to what that suite declares, so a branch that changed is on
         screen and marked, whether or not it was the one picked.
+
+        An Enter that ran nothing leaves the bench as it found it. The node's
+        previous re-run is given up only once this one is about to start: a refusal,
+        or a suite that will not load, keeps every state and log the tab held.
         """
         if self.running is not None or not self.available or self._factory is None:
             return
@@ -230,14 +253,11 @@ class RerunSession:
         name = "/".join(self.tree.line(index).path)
         self.running = index
         self.diagnostic = None
-        self._answered_at = None
-        self._view = None
+        self._answering = frozenset()
+        self._asked = None
         if on_start is not None:
             on_start()
         try:
-            node_root = await asyncio.to_thread(self._reset_scratch, place)
-            self._runs.pop(place, None)
-            self._reindex()
             suite = await asyncio.to_thread(self._factory)
             # This instance was built just now, and what its constructor read may have
             # changed since the tab opened. The positions chosen on this screen select
@@ -253,6 +273,14 @@ class RerunSession:
             # The node is in the new tree under the same key, but a branch drawn above
             # it may have grown or shrunk, so its row is found again, not assumed.
             self.running = _row_keys(self.tree.rows).index(picked)
+            # The node will run, so its previous re-run goes now and not before. Had
+            # it gone ahead of the check above, a refused Enter would have dropped the
+            # latest state of every row beneath it, and each row would have fallen
+            # back to whatever an older re-run left there: a reading that is no
+            # longer the newest one, shown under an Enter that ran nothing.
+            node_root = await asyncio.to_thread(self._reset_scratch, place)
+            self._runs.pop(place, None)
+            self._reindex()
             recorded = cast(dict[str, str], self._saved.tree.result.get("env") or {})
             env = {**recorded, **os.environ, _ARTIFACT_ROOT_VARIABLE: str(node_root)}
             await suite.run(env=env, subtree=place)
@@ -262,7 +290,7 @@ class RerunSession:
         finally:
             self.running = None
             if self.diagnostic is not None:
-                self._answered_at = self._answering_place(place)
+                self._answering = self._answering_lines(place)
 
     def interrupt(self) -> None:
         """Stop the live re-run the way an operator at the station would.
@@ -279,22 +307,23 @@ class RerunSession:
     async def select(self, index: int) -> SelectionView | None:
         """Rest the bench cursor on ``index`` and load its re-run chronology, if it has one.
 
-        The row that answers for the last Enter gives no chronology while that Enter's
-        ``diagnostic`` stands. An earlier re-run of a node above it may have left a
-        log on the row, and the pane would open that log and say nothing of the
-        re-run that was just refused or did not settle. What the technician last
-        asked is answered first; the next Enter clears it.
+        A line that answers for the last Enter gives no chronology while that Enter's
+        ``diagnostic`` stands. An earlier re-run may have left a log on the line, and
+        the pane would open that log and say nothing of the re-run that was just
+        refused or did not settle. What the technician last asked is answered first;
+        the next Enter clears it.
+
+        A load that is overtaken, by a later ``select`` or by a re-run that redraws
+        the tree, publishes nothing: ``view`` answers for the cursor as it is then.
         """
         self.tree.select(index)
+        self._asked = None
         record = self._records.get(index)
-        answered = self._answered_at == row_positions(self.tree.rows)[index]
-        if record is None or answered:
-            self._view = None
-            return None
-        selection = self._selections[record.source]
-        await selection.select(index)
-        self._view = selection.view
-        return self._view
+        if record is not None and not self._answers(index):
+            selection = self._selections[record.source]
+            self._asked = (index, selection)
+            await selection.select(index)
+        return self.view
 
     def close(self) -> None:
         """Remove the scratch directory; re-run evidence never outlives the Inspector."""
@@ -304,23 +333,35 @@ class RerunSession:
         self._runs.clear()
         self._records.clear()
         self._selections.clear()
-        self._view = None
+        self._asked = None
 
-    def _answering_place(self, pressed: Positions) -> Positions:
-        """The row that shows what came of the Enter pressed at ``pressed``.
+    def _answers(self, index: int) -> bool:
+        """Whether the line that draws ``index`` answers for the last Enter."""
+        return self.tree.line(index).index in self._answering
 
-        It is the pressed row for as long as the bench draws a row in that place. A
-        refusal may be the news that the row is gone: the suite no longer declares
-        it, and the redraw has carried the cursor to a row that is still there. The
-        sentence belongs under the cursor then, because that is the row the
-        technician is left looking at, and a log an earlier re-run left on it would
-        otherwise open over an Enter that ran nothing (Ikora's fifth review of !241).
-        The sentence itself still names the node that was picked.
+    def _answering_lines(self, pressed: Positions) -> frozenset[int]:
+        """The drawn lines that show what came of the Enter pressed at ``pressed``.
+
+        Two lines answer, and they are usually one. The first is the line the cursor
+        rests on when the Enter ends, because that is where the technician is
+        looking: the redraw may have carried the cursor off a row that went, and a
+        hand may have moved it while the suite loaded. The second is the line in the
+        pressed place, while the bench draws one, because that is where the question
+        was asked.
+
+        Both are lines and not rows. The cursor lives on lines, and a row can be
+        drawn inside the line of the component above it. An answer filed under that
+        row's own place is one the cursor never reaches, and the log an earlier
+        re-run left on the component then opens over an Enter that ran nothing
+        (Ikora's fifth and sixth reviews of !241). Taking the cursor's own line, as
+        it is, leaves no arrangement of the tree in which the two can part. The
+        sentence itself still names the node that was picked.
         """
+        rows = [self.tree.selected.index]
         places = row_positions(self.tree.rows)
         if pressed in places:
-            return pressed
-        return places[self.tree.selected.index]
+            rows.append(places.index(pressed))
+        return frozenset(self.tree.line(row).index for row in rows)
 
     def _reset_scratch(self, place: Positions) -> Path:
         if self._root is None:

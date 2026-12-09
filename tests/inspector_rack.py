@@ -11,6 +11,7 @@ carrying the device name, so a comparison of the pair has a real difference to s
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -305,6 +306,9 @@ async def record_bay_run(
 LEFT, PROBE = 2, 3
 """Rows of the part A tree below: ``unit``, ``ports``, ``read left``, ``probe``."""
 
+_DOOR_SECONDS = 30
+"""How long a suite waits at a door no test opens, so a broken test fails and does not hang."""
+
 
 class Station:
     """A suite that declares one tree per part number, and the part file it reads.
@@ -318,29 +322,43 @@ class Station:
 
     def __init__(self) -> None:
         self.part = "A"
+        # The name the unit gives its group. Named "unit", for the component itself,
+        # the group is drawn inside the component's line and has no row of its own.
+        self.group = "ports"
         self.calls: list[str] = []
+        # Ports that read nothing: a claim on one of them fails.
+        self.dead: set[str] = set()
+        # A test that must act while a suite is still loading sets ``door``. The next
+        # ``suite`` then reports ``waiting`` and stays there until the door is set.
+        self.door: threading.Event | None = None
+        self.waiting = threading.Event()
+        # A test that must look at the screen while a claim is on the bench sets
+        # ``hold``. Every claim then reports ``on_bench`` and waits to be released.
+        self.hold: asyncio.Event | None = None
+        self.on_bench = asyncio.Event()
         station = self
 
         class Unit(TestComponent):
             def __init__(self, *, name: str) -> None:
                 super().__init__(name=name)
                 self._part = station.part
+                self._group = station.group
 
             def build_suite(self) -> TestComponent:
                 if self._part == "left only":
                     # The group's last step is gone and nothing stands in its place:
                     # a cursor that was on "probe" has no row left to stay on.
-                    return self.sequence("ports", [self.test("read left", self._left)])
+                    return self.sequence(self._group, [self.test("read left", self._left)])
                 probe = self.test("probe", self._read, "probe")
                 if self._part == "A":
-                    return self.sequence("ports", [self.test("read left", self._left), probe])
+                    return self.sequence(self._group, [self.test("read left", self._left), probe])
                 if self._part == "B":
-                    return self.sequence("ports", [self.test("read right", self._right), probe])
+                    return self.sequence(self._group, [self.test("read right", self._right), probe])
                 sides = self.sequence(
                     "sides",
                     [self.test("read left", self._left), self.test("read right", self._right)],
                 )
-                return self.sequence("ports", [sides, probe])
+                return self.sequence(self._group, [sides, probe])
 
             async def _left(self, utils: TestUtils) -> Verdict:
                 return await self._read(utils, "left")
@@ -351,11 +369,19 @@ class Station:
             async def _read(self, utils: TestUtils, port: str) -> Verdict:
                 station.calls.append(port)
                 utils.logger.info(f"Reading {port}")
+                if station.hold is not None:
+                    station.on_bench.set()
+                    await station.hold.wait()
+                if port in station.dead:
+                    raise TestFailure(f"no signal on {port}", "a reading", "nothing")
                 return PASS
 
         self._unit = Unit
 
     def suite(self) -> TestComponent:
+        if self.door is not None:
+            self.waiting.set()
+            self.door.wait(_DOOR_SECONDS)
         return self._unit(name="unit")
 
     async def opened(self, tmp_path: Path) -> tuple[SavedRun, RerunSession]:
@@ -367,7 +393,7 @@ class Station:
         assert isinstance(saved, SavedRun)
         assert [row.record["name"] for row in saved.tree.rows] == [
             "unit",
-            "ports",
+            self.group,
             "read left",
             "probe",
         ]
