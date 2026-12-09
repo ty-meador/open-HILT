@@ -500,6 +500,11 @@ speed, dhcp lease.
 Every name in it is the suite's own: the test that was picked (`ping`, under `network`
 in the suite `rack`), the group it sat in, and the tests that group holds now.
 
+The sentence stays in the log pane on the pressed row until the next Enter. An earlier
+re-run of a node above it may have left a log on that row; the pane does not open that
+log in place of the sentence, because what the technician last asked of the row is
+answered first. The same holds for a re-run that did not settle.
+
 The saved run is untouched. A change elsewhere in the tree refuses nothing: the
 technician asked about one node (Ty's ruling of 2026-12-07).
 
@@ -549,6 +554,14 @@ production into a Pass and carries the Pass to the root, which is the one readin
 floor must never be given (issue #141). The bench answers for the branch it ran; the
 verdict on the whole node belongs to the archive on the Inspect tab, or to a re-run of
 that node, which runs every claim beneath it and so reads as a verdict again.
+
+**So does a group whose steps have changed since it was re-run.** A re-run of the whole
+rack leaves a Pass on `network`. If the suite later declares other steps under
+`network`, that Pass was earned by steps the row no longer holds, and shown as a
+verdict it would vouch for steps that never ran. The group, and every row above it,
+reads **partly re-run** from then on. A step that is still there, in the same place
+under the same name, keeps the state it earned. The verdicts return when the suite
+declares the earlier steps again, or when the group is re-run as it stands.
 
 The run's recorded environment seeds the re-run, so the station's variables travel with
 the record; the live environment overrides it, so a technician can change one

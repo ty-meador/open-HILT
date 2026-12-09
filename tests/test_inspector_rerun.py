@@ -336,6 +336,34 @@ class TestRunning:
         assert "build_suite exploded" in session.diagnostic
         assert session.record(POWER) is None
 
+    async def test_what_the_last_enter_came_to_is_shown_before_an_older_log(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A re-run of the whole suite leaves a log on every row. A later Enter on one
+        # of those rows that does not settle must not be answered with the older log:
+        # the pane would show a clean chronology and say nothing of what just happened.
+        session = await _mixed_session(tmp_path, monkeypatch)
+        await session.run(0)
+        assert await session.select(POWER) is not None
+
+        class _Sabotage(TestComponent):
+            def build_suite(self) -> TestComponent:
+                raise RuntimeError("build_suite exploded")
+
+        monkeypatch.setattr(session, "_factory", lambda: _Sabotage(name="rack"))
+        await session.run(POWER)
+
+        assert session.diagnostic is not None
+        assert _state(session, POWER) == "Pass"
+        assert await session.select(POWER) is None
+        assert session.view is None
+        # Every other row still opens its own log, and the next Enter clears the answer.
+        assert await session.select(VOLTS) is not None
+        monkeypatch.setattr(session, "_factory", mixed_suite)
+        await session.run(VOLTS)
+        assert session.diagnostic is None
+        assert await session.select(POWER) is not None
+
 
 class TestInterrupting:
     async def test_interrupt_takes_the_operator_path_and_records_aborted(
@@ -563,6 +591,62 @@ class TestTheSuiteChangedSinceTheTabOpened:
             "read right, probe."
         )
         assert station.calls == []
+
+    async def test_a_refused_group_does_not_keep_the_pass_of_the_steps_it_held(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's fourth review of !241. The whole suite is re-run on part A, so every
+        # row holds a Pass. On part B "ports" holds another step and its re-run is
+        # refused. The Pass that "read left" and "probe" earned is not a verdict on
+        # "read right" and "probe", for the group or for the suite above it.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        await session.run(0)
+        assert [_state(session, index) for index in range(4)] == ["Pass"] * 4
+        assert not any(_partial(session, index) for index in range(4))
+        station.calls.clear()
+        archive = saved_bytes(saved.run_root)
+
+        station.part = "B"
+        await session.select(1)
+        await session.run(1)
+
+        assert station.calls == []
+        assert session.diagnostic == (
+            "You selected unit/ports. ports has changed since this run was saved and "
+            "no longer holds the same steps, so nothing was run. ports now contains: "
+            "read right, probe."
+        )
+        assert _names(session) == ["unit", "ports", "read right", "probe"]
+        assert (_partial(session, 0), _partial(session, 1)) == (True, True)
+        assert session.record(LEFT) is None
+        # "probe" is the same step in the same place, and it did run.
+        assert (_state(session, PROBE), _partial(session, PROBE)) == ("Pass", False)
+        # The picked row answers with the refusal, not with the log of the earlier
+        # re-run that passed through it.
+        assert await session.select(1) is None
+        assert await session.select(PROBE) is not None
+        assert saved_bytes(saved.run_root) == archive
+
+    async def test_a_group_s_pass_is_a_verdict_again_when_its_steps_come_back(
+        self, tmp_path: Path
+    ) -> None:
+        station = Station()
+        _, session = await station.opened(tmp_path)
+        await session.run(0)
+        station.part = "B"
+        await session.run(1)
+        assert (_partial(session, 0), _partial(session, 1)) == (True, True)
+
+        # The part file goes back. The row was showing part B's steps, so this Enter
+        # is refused too, and the tree it redraws is the one the whole re-run ran.
+        station.part = "A"
+        await session.run(1)
+
+        assert station.calls == ["left", "probe"]
+        assert _names(session) == ["unit", "ports", "read left", "probe"]
+        assert [_state(session, index) for index in range(4)] == ["Pass"] * 4
+        assert not any(_partial(session, index) for index in range(4))
 
     async def test_another_suite_altogether_is_named(self, tmp_path: Path) -> None:
         station = Station()

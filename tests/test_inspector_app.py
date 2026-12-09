@@ -433,6 +433,48 @@ class TestTheBranchThatDiffers:
             await pilot.pause()
             assert _selected(app) == "read left"
 
+    async def test_a_refused_group_reads_partly_re_run_and_the_log_says_why(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's fourth review of !241. The suite is re-run whole, then the part
+        # changes and Enter is pressed on the group. Nothing runs. The group's Pass
+        # was earned by steps it no longer holds, and the sentence must be on screen
+        # though an older log exists for the row.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+            assert app.tree_lines[1].endswith("ports  Pass")
+            station.calls.clear()
+
+            station.part = "B"
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert _selected(app) == "ports"
+            assert app.tree_lines[0].endswith("unit  partly re-run")
+            assert app.tree_lines[1].endswith("ports  partly re-run")
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+            assert app.tree_lines[3].endswith("probe  Pass  differs from production run")
+            refusal = (
+                "log: You selected unit/ports. ports has changed since this run was saved "
+                "and no longer holds the same steps, so nothing was run."
+            )
+            assert app.log_lines[0].startswith(refusal)
+
+            # Leaving the row and coming back does not swap the sentence for the log
+            # of the earlier re-run.
+            await pilot.press("down", "up")
+            await pilot.pause()
+            assert _selected(app) == "ports"
+            assert app.log_lines[0].startswith(refusal)
+
     def test_the_mark_is_its_own_colour_and_never_a_state_colour(self) -> None:
         display = RowDisplay(
             name="read right",

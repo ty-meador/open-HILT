@@ -95,12 +95,19 @@ class RerunRecord:
     re-run's own tree may number its rows differently, so its indices are never handed
     to the screen.
 
-    ``partial`` marks a node above the pressed one. Its lifecycle ran, so it has a
-    chronology worth reading, but its state was rolled up over only the one child the
-    bench was pointed at; the siblings were left pending and contributed nothing. Such
-    a state is not a verdict on the node and must never be shown as one: a group whose
-    other child failed in production would otherwise read Pass because the branch the
-    technician re-ran came back clean (issue #141).
+    ``partial`` marks a state that does not answer for everything the row now holds.
+    Its lifecycle ran, so it has a chronology worth reading, but the state is not a
+    verdict on the node and must never be shown as one. There are two ways to it.
+
+    A node above the pressed one rolled its state up over only the one child the bench
+    was pointed at; the siblings were left pending and contributed nothing. A group
+    whose other child failed in production would otherwise read Pass because the
+    branch the technician re-ran came back clean (issue #141).
+
+    A node whose branch has been redrawn since this re-run rolled its state up over
+    steps the row no longer holds. The suite declares other steps under it now, and a
+    Pass earned by the old ones would be read as a Pass on steps that never ran
+    (Ikora's fourth review of !241).
     """
 
     source: Positions
@@ -152,6 +159,9 @@ class RerunSession:
         self._records: dict[int, RerunRecord] = {}
         self._selections: dict[Positions, InspectorSelection] = {}
         self._view: SelectionView | None = None
+        # Where the technician last pressed Enter, while ``diagnostic`` holds what
+        # came of it. See ``select``.
+        self._answered_at: Positions | None = None
 
     @property
     def available(self) -> bool:
@@ -219,6 +229,7 @@ class RerunSession:
         name = "/".join(self.tree.line(index).path)
         self.running = index
         self.diagnostic = None
+        self._answered_at = None
         self._view = None
         if on_start is not None:
             on_start()
@@ -249,6 +260,8 @@ class RerunSession:
             self.diagnostic = f"re-run of {name} did not settle: {_describe(error)}"
         finally:
             self.running = None
+            if self.diagnostic is not None:
+                self._answered_at = place
 
     def interrupt(self) -> None:
         """Stop the live re-run the way an operator at the station would.
@@ -263,10 +276,18 @@ class RerunSession:
         signal.raise_signal(signal.SIGINT)
 
     async def select(self, index: int) -> SelectionView | None:
-        """Rest the bench cursor on ``index`` and load its re-run chronology, if it has one."""
+        """Rest the bench cursor on ``index`` and load its re-run chronology, if it has one.
+
+        The row where the last Enter ended in a ``diagnostic`` gives no chronology
+        while that diagnostic stands. An earlier re-run of a node above it may have
+        left a log on the row, and the pane would open that log and say nothing of
+        the re-run that was just refused or did not settle. What the technician last
+        asked of this row is answered first; the next Enter clears it.
+        """
         self.tree.select(index)
         record = self._records.get(index)
-        if record is None:
+        answered = self._answered_at == row_positions(self.tree.rows)[index]
+        if record is None or answered:
             self._view = None
             return None
         selection = self._selections[record.source]
@@ -355,6 +376,10 @@ class RerunSession:
         A record is hung on a drawn row only where the re-run holds the same node:
         place, name and kind at every level. The two trees can differ in length and in
         what any index means, and neither is compared.
+
+        The same node may hold other steps now than it did when the re-run settled
+        it. Its record is still hung, for the chronology, and marked partial: the
+        state was rolled up over steps this row no longer shows.
         """
         rows = self.tree.rows
         keys = _row_keys(rows)
@@ -362,11 +387,8 @@ class RerunSession:
         self._records = {}
         self._selections = {}
         for source, rerun in self._runs.items():
-            matches = {
-                drawn[key]: live
-                for live, key in enumerate(_row_keys(rerun.tree.rows))
-                if key in drawn
-            }
+            live_keys = _row_keys(rerun.tree.rows)
+            matches = {drawn[key]: live for live, key in enumerate(live_keys) if key in drawn}
             # The tab draws the bench tree's lines, so the bench folds what that tree
             # folds even when this re-run's own states would have drawn the pair apart.
             self._selections[source] = InspectorSelection(
@@ -386,7 +408,11 @@ class RerunSession:
                     log_owner_index=None if owner is None else drawn_of[owner],
                 )
                 below = _positions(keys[index])[: len(source)] == source
-                self._records[index] = RerunRecord(source, shown, partial=not below)
+                held = [live_keys[at] for at in subtree_indices(rerun.tree.rows, live)]
+                holds = [keys[at] for at in subtree_indices(rows, index)]
+                self._records[index] = RerunRecord(
+                    source, shown, partial=not below or held != holds
+                )
 
 
 def row_positions(rows: Sequence[TreeRow]) -> list[Positions]:

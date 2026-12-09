@@ -54,7 +54,11 @@ leave a fresh Unreleased section above it. Use the
   `differs from production run`. Its rows can be highlighted and re-run. The production
   rows return when a later re-run declares them again. Each tab keeps its own cursor,
   carried across by the node's place, and the Inspect tab is never redrawn. Brought
-  over from the earlier 2.0.0 line (#177).
+  over from the earlier 2.0.0 line (#177). A group whose steps have changed since it
+  was re-run reads `partly re-run`, and so does every row above it: the state it held
+  was earned by steps the row no longer shows. A re-run that is refused, or does not
+  settle, is answered in the log pane on the pressed row until the next Enter, also
+  where an earlier re-run left a log on that row.
 - Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
   reads why beside the word without opening the log (#186). `h` still hides Pass rows
   only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and
