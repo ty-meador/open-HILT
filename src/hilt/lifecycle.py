@@ -5,9 +5,10 @@ single most important function in the codebase and, by design, the most tested. 
 three things at once:
 
 1. **Verdict enforcer.** For a test method the return path splits exactly two ways:
-   a `Verdict` (`PASS` or `PASS(evidence)`), or everything else. There is no third
-   bucket. A verdict's evidence is checked here, entry by entry, against the
-   `EvidenceContract` the node declared; a pass without its evidence is not a pass.
+   a `Verdict` (`PASS`, `PASS(evidence)`, or `SKIPPED(reason)`), or everything else.
+   There is no third bucket. A pass's evidence is checked here, entry by entry,
+   against the `EvidenceContract` the node declared; a pass without its evidence is
+   not a pass. A skip's reason is checked here too; a skip without one is not a skip.
 2. **Fail / Contract-violation / Abort classifier.** `TestFailure` becomes Fail (data);
    a non-PASS return becomes node-local Aborted (no verdict exists, so the framework
    forges none); any other exception becomes a `ContractViolation` Fail;
@@ -50,7 +51,7 @@ from hilt.errors import (
 )
 from hilt.redaction import Redactions
 from hilt.run_data import MEASUREMENTS_KEY, JsonObject, invalid_evidence_key, json_evidence
-from hilt.verdict import Verdict
+from hilt.verdict import Verdict, is_skip
 
 LOGGER = logging.getLogger(__name__)
 
@@ -81,9 +82,14 @@ def _traceback_lines(error: BaseException) -> list[str]:
 
 
 class State(StrEnum):
-    """The three terminal states. Peers — Aborted is not a flavor of failure.
+    """The four terminal states. Peers — Aborted is not a flavor of failure.
 
-    There is no fourth. A call that settles without producing a terminal state (a
+    Nor is Skipped a flavor of pass: nothing was claimed, so nothing was proven.
+    Skipped is the only one an author must ask for by name: `SKIPPED("why")` returned
+    from a test method. The framework never infers it, so a claim reads Skipped only
+    where the developer said it does not apply (issue #186).
+
+    There is no fifth. A call that settles without producing a terminal state (a
     successful `configure`, a completed `cleanup`) reports `Outcome.state is None`,
     which says "nothing terminal happened here" rather than inventing a state to say it.
     """
@@ -91,6 +97,7 @@ class State(StrEnum):
     PASS = "Pass"
     FAIL = "Fail"
     ABORTED = "Aborted"
+    SKIPPED = "Skipped"
 
 
 type TimeBudgetName = Literal["fail_after", "abort_after"]
@@ -316,8 +323,11 @@ class SlotPolicy:
     """How one lifecycle slot differs from the others. Declared once, read once."""
 
     demands_verdict: bool
-    """The return value must be the PASS sentinel. True for test methods alone —
-    `configure` returns ctx, hooks and cleanup return nothing meaningful."""
+    """The return value must be a `Verdict`: a pass, or a skip with its reason. True
+    for test methods alone — `configure` returns ctx, a survey or an audit returns an
+    observation to publish, and cleanup returns nothing that is read. A skip is a
+    verdict, so the one slot that owes a verdict is the one slot that may skip
+    (issue #186)."""
 
     swallows_errors: bool
     """Errors are logged and discarded rather than recorded as a verdict. True for
@@ -376,9 +386,13 @@ class Outcome:
     """Structured time-budget evidence when a clock settled this node."""
 
     evidence: JsonObject | None = None
-    """The detached, validated readings the verdict carried: `PASS(evidence)` or
-    `TestFailure(..., evidence=...)`. `None` when the verdict carried none or the node
-    settled without one."""
+    """The detached, validated readings the verdict carried: `PASS(evidence)`,
+    `TestFailure(..., evidence=...)`, or `SKIPPED("why", evidence=...)`. `None` when
+    the verdict carried none or the node settled without one."""
+
+    skip_reason: str | None = None
+    """Why the node is Skipped, already masked against the run's secrets. `None` in
+    every other state."""
 
     @property
     def is_bug(self) -> bool:
@@ -406,7 +420,7 @@ class EvidenceContract:
         """The first way `payload` breaks this contract, or `None`.
 
         `held` is whether the declaration applies: a `PASS` is held to it, a
-        `TestFailure` is not.
+        `TestFailure` and a `SKIPPED` are not.
         """
         invalid = invalid_evidence_key(payload)
         if invalid is not None:
@@ -495,8 +509,8 @@ class ChildBoundary:
     """The wrapper around every call into suite code, for one node.
 
     Contract:
-      - Returns an `Outcome` when the call settled node-locally — Pass, Fail, node-local
-        Aborted, or nothing terminal. Nothing is raised, so nothing reaches the
+      - Returns an `Outcome` when the call settled node-locally — Pass, Fail, Skipped,
+        node-local Aborted, or nothing terminal. Nothing is raised, so nothing reaches the
         enclosing `TaskGroup` and no sibling is disturbed.
       - Raises when the halt is harness-level. An `ExternalIntegrationFailure` or a
         `CancelledError` is classified first — the outcome is recorded on
@@ -659,6 +673,12 @@ class ChildBoundary:
     def _classify_return(self, slot: Slot, policy: SlotPolicy, result: object) -> Outcome:
         if not policy.demands_verdict:
             return Outcome(slot, self._node, None, value=result)
+        # A skip is judged before a pass. A skip with its reason is a `Verdict` and
+        # would otherwise settle as Pass; the bare word `SKIPPED` is not one, and read
+        # as a missing verdict it would lose the correction it is owed.
+        skipped = self._classify_skip(slot, result)
+        if skipped is not None:
+            return skipped
         if isinstance(result, Verdict):
             verdict = cast("Verdict[Mapping[str, object]]", result)
             payload = verdict.evidence
@@ -678,6 +698,52 @@ class ChildBoundary:
         missing = MissingVerdict(self._node, returned=result)
         self._logger.error("%s", missing.fail_message)
         return Outcome(slot, self._node, State.ABORTED, failure=missing, value=result)
+
+    def _classify_skip(self, slot: Slot, result: object) -> Outcome | None:
+        """Settle a returned skip, or return `None` when ``result`` is not one.
+
+        Only the author's sentinel reaches Skipped. The reason is what the Floor
+        Technician reads in place of a verdict, so a skip without a usable one is the
+        developer's bug and lands in Fail under the banner, with the correction: the
+        bare word `SKIPPED`, an empty reason, and a reason that is not text all read
+        the same to whoever opens the report, which is as nothing.
+        """
+        if not is_skip(result):
+            return None
+        # The bare word carries no reason; a minted skip carries whatever was written.
+        reason: object = getattr(result, "skip_reason", None)
+        if isinstance(reason, str) and reason.strip():
+            payload = cast("Verdict[Mapping[str, object]]", result).evidence
+            evidence: JsonObject | None = None
+            if payload is not None:
+                # The declaration says what a pass must carry. A skip did not take
+                # those readings, so it is not held to it, as a failure is not. What
+                # it does carry is published, and so is held to the rest of the
+                # contract like any other evidence.
+                violation = self._evidence_contract.violation(self._node, payload, held=False)
+                if violation is not None:
+                    self._logger.error("%s", violation.fail_message)
+                    return Outcome(slot, self._node, State.FAIL, failure=violation, value=result)
+                evidence = self._evidence_json(payload)
+            # The reason is the record, and it is published like any other line.
+            masked = reason if self._redactions is None else self._redactions.mask(reason)
+            self._logger.info("Skipped: %s", masked)
+            return Outcome(
+                slot,
+                self._node,
+                State.SKIPPED,
+                value=result,
+                skip_reason=masked,
+                evidence=evidence,
+            )
+        written = "SKIPPED" if reason is None else f"SKIPPED({reason!r})"
+        violation = ContractViolation(
+            self._node,
+            f"{slot.value} returned {written}, a skip with no reason; "
+            'say why this unit does not need the step: return SKIPPED("why")',
+        )
+        self._logger.error("%s", violation.fail_message)
+        return Outcome(slot, self._node, State.FAIL, failure=violation, value=result)
 
     def _classify_thrown(self, slot: Slot, policy: SlotPolicy, failure: TestFailure) -> Outcome:
         """Record a Fail — or discard it, where the slot exists to gather evidence."""

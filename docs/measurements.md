@@ -205,6 +205,8 @@ bool | null, timestamp}`. It appears on the node's `run_data` and on the node's
 ### Where it appears in `result.json`
 
 Two places, additive within result `format_version` 1 — the number does not bump.
+Result version 2 (`docs/inspector-json.md`) carries both places and the measurement
+object unchanged.
 
 1. **`run_data["measurements"]`** on the node's own `RunResult`, the slot reserved
    since Phase 2, now filled. The existing guards stay: an authored ctx entry named

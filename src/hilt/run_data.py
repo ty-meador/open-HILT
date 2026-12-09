@@ -4,7 +4,7 @@ import math
 from collections.abc import Callable, Mapping
 from typing import cast
 
-from hilt.redaction import REDACTED
+from hilt.redaction import REDACTED, Redactions
 
 type JsonScalar = bool | int | float | str | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -79,6 +79,7 @@ def snapshot_run_data(
     ctx: Mapping[str, object],
     *,
     redacted: Callable[[str], bool] | None = None,
+    redactions: Redactions | None = None,
 ) -> JsonObject:
     """Return a detached JSON-safe snapshot of the serializable top-level ctx entries.
 
@@ -90,18 +91,30 @@ def snapshot_run_data(
     A key ``redacted`` claims (the suite's ``redact_ctx``, issue #154) appears with
     the value :data:`REDACTED` whatever it holds; the value is never inspected, so a
     secret under a redacted key is neither copied nor judged for serializability.
+
+    Every other entry is then redacted by value against ``redactions``, the run's
+    registry (issue #180). ``configure()`` often builds a second value from a
+    credential, a URL or a header, and returns it under a key the declaration does
+    not name. The declaration reads as complete, so the view must not publish what
+    the log and the evidence on a verdict already hide. The entries pass
+    :meth:`Redactions.mask_json`, the call those surfaces make, so one secret is
+    hidden the same way everywhere in ``result.json``.
     """
-    snapshot = default_run_data()
+    entries: JsonObject = {}
     for key, value in ctx.items():
         if type(key) is not str or key == MEASUREMENTS_KEY:
             continue
         if redacted is not None and redacted(key):
-            snapshot[key] = REDACTED
+            entries[key] = REDACTED
             continue
         copied = _json_snapshot(value, set())
         if not isinstance(copied, _Unserializable):
-            snapshot[key] = copied
-    return snapshot
+            entries[key] = copied
+    if redactions is not None:
+        entries = cast(JsonObject, redactions.mask_json(entries))
+    # The reserved slot is the framework's and is filled after this view is taken, so
+    # it is added outside the mask (docs/measurements.md).
+    return {**default_run_data(), **entries}
 
 
 def invalid_evidence_key(payload: Mapping[str, object]) -> str | None:

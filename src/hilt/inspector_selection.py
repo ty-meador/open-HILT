@@ -48,6 +48,15 @@ class InspectorSelection:
     is this tree unless the caller draws another one: the Re-Run tab draws the saved
     run's lines over a re-run's records, and passes the saved tree so the bench merges
     exactly the nodes the screen folded.
+
+    ``layout_indices`` maps a row of the drawn tree to the row of this tree that holds
+    its record. It is needed because the two trees need not have the same rows: a
+    suite may declare a different branch beside the node that was re-run, and every
+    row after that branch then sits at a different index. Matching by index alone
+    would put one node's verdict and log under another's name. With it, ``select``
+    takes a drawn index and the rows in ``view`` carry drawn indices, so the caller
+    never handles this tree's own. The cursor methods below are not translated: they
+    move this tree's cursor, and belong to a selection that draws its own tree.
     """
 
     def __init__(
@@ -57,9 +66,12 @@ class InspectorSelection:
         *,
         reader: TimelineReader | None = None,
         layout: InspectorTree | None = None,
+        layout_indices: dict[int, int] | None = None,
     ) -> None:
         self._tree = tree
         self._layout = tree if layout is None else layout
+        self._layout_indices = layout_indices
+        self._drawn_indices = {live: drawn for drawn, live in (layout_indices or {}).items()}
         self._run_root = run_root
         self._reader = reader if reader is not None else TimelineReader()
         self._view = SelectionView(tree.selected, tree.log_owner, "idle")
@@ -75,9 +87,17 @@ class InspectorSelection:
         The old log is cleared before file I/O. Reselecting a row reads evidence afresh.
         Cancellation and reader defects propagate, returning the current load to idle;
         neither a late success nor a late error can disturb a subsequent selection.
+
+        With ``layout_indices``, ``index`` is a row of the drawn tree. A drawn row this
+        tree holds no record for is shown as not run, which is what it is here: this
+        run never reached it.
         """
-        self._tree.select(index)
-        selected = self._tree.selected
+        live_index = index if self._layout_indices is None else self._layout_indices.get(index)
+        if live_index is None:
+            self._view = SelectionView(self._layout.rows[index], None, "not-run")
+            return
+        self._tree.select(live_index)
+        selected = self._display_row(self._tree.selected, index)
         if selected.state is None:
             self._view = SelectionView(selected, None, "not-run")
             return
@@ -122,12 +142,42 @@ class InspectorSelection:
         index is read alone, as the record has it.
         """
         line = self._layout.line(selected.index)
-        indices = [node.index for node in line.nodes] if line.index == selected.index else []
+        nodes = line.nodes if line.index == selected.index else (selected,)
         owners: dict[int, TreeRow] = {}
-        for node in [self._tree.rows[index] for index in indices] or [selected]:
-            if node.log_owner_index is not None:
-                owners.setdefault(node.log_owner_index, self._tree.rows[node.log_owner_index])
+        for node in nodes:
+            live = (
+                node.index if self._layout_indices is None else self._layout_indices.get(node.index)
+            )
+            if live is None:
+                # A folded node the layout draws and this tree has no record for.
+                continue
+            owner_index = self._tree.rows[live].log_owner_index
+            if owner_index is not None and owner_index not in owners:
+                owner = self._tree.rows[owner_index]
+                owners[owner_index] = self._display_row(
+                    owner, self._drawn_indices.get(owner_index, owner_index)
+                )
         return tuple(owners.values())
+
+    def _display_row(self, live: TreeRow, index: int) -> TreeRow:
+        """The drawn row at ``index``, carrying the record this tree holds for it.
+
+        The screen finds a row's line, path and owner mark by index in the tree it
+        draws, so a row handed back with this tree's own index would be looked up in
+        the wrong tree. The record is this tree's, because that is the evidence.
+
+        An owner is the row itself or one above it, and a row is matched only when
+        every node above it is matched too, so the owner always has a drawn index.
+        """
+        if self._layout_indices is None:
+            return live
+        drawn = self._layout.rows[index]
+        owner = live.log_owner_index
+        return replace(
+            drawn,
+            record=live.record,
+            log_owner_index=None if owner is None else self._drawn_indices[owner],
+        )
 
     async def move(self, offset: int) -> None:
         """Move by a signed line count, clamp at either end, and load that selection."""

@@ -41,9 +41,13 @@ absolute pointers beneath an opened run root. An explicit, established original 
 enables relocation while preserving the full relative tail; without that mapping a
 pointer outside the opened root is unavailable. The reader checks resolved containment,
 refuses non-file targets, and never falls back to the original run or a basename match.
-It validates the artifact envelope or root result against its packaged version-1 schema,
+It validates the artifact envelope against its packaged version-1 schema and the root
+result against its packaged version-2 schema,
 retaining additive fields and explicit null observations. Missing files, malformed JSON,
-and unsupported versions are diagnostics that retain the recorded reference. JSON parsing
+and unsupported versions are diagnostics that retain the recorded reference. The version
+is checked before the schema, so a result saved by a 1.x release is refused as
+`unsupported-version` with `result format_version 1; reader accepts integer 2`, a
+diagnostic that names the version instead of a missing field. JSON parsing
 is shared with the timeline reader, so duplicate keys and non-finite values are refused
 consistently. The original-root mapping remains an input to this internal component;
 the saved-run loader establishes it from publication evidence.
@@ -60,8 +64,9 @@ Its `InspectorTree` preserves every recorded node in declaration preorder, inclu
 pending descendants, and keeps full name components rather than splitting display
 breadcrumbs. Stable row indices keep duplicate names distinct. Inspect selection and
 the Failures projection share the same rows: previous/next failure includes Fail and
-Aborted, skips Pass and pending, and does not wrap. The model retains failure causes,
-timeout fields, and additive evidence; declared readings absent from evidence are
+Aborted, skips Pass, Skipped, and pending, and does not wrap. The model retains failure
+causes, timeout fields, a Skipped node's `skip_reason`, and additive evidence; declared
+readings absent from evidence are
 exposed by name, while null and zero remain present observations.
 Beside those rows the tree exposes its drawn lines (`InspectorTree.lines`): the same
 nodes with each same-named root folded into its component, as
@@ -158,7 +163,8 @@ suite execution or saved-byte changes.
 The main view (`hilt.inspector_app.InspectorApp`) is the first terminal screen,
 built on Textual by Ty's ruling of 2026-09-09. It renders the tab row, the tree, and
 the chronology pane from the models above and forwards the quick-reference keys, one
-model call per key: Inspect and Re-Run share one cursor, the chronology loads on
+model call per key: each tab keeps its own cursor and carries it across by the node's
+place when Tab is pressed, the chronology loads on
 cursor movement without Enter and names its owner when the node's records rolled up,
 the owner's row carries the cyan arrow, arrows jump between Fail and Aborted rows
 without wrapping, `Shift-↑`/`Shift-↓` (or `Alt-↑`/`Alt-↓`) step between siblings, `h` hides passing
@@ -177,7 +183,12 @@ The re-run session (`hilt.inspector_rerun.RerunSession`) is the adapter behind t
 Re-Run tab. It receives a suite factory from the command line, never a suite derived
 from evidence; loads it on the tab's first opening, off the event loop; refuses a
 suite whose declared tree differs from the saved one, naming the first row that
-differs; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
+differs; builds a new suite for every re-run and looks in it for the pressed node, by
+place, name and kind at every level and with everything beneath it, running nothing
+when the node is gone; draws its own tree, `RerunSession.tree`, which is the saved
+run's until that new suite declares a branch differently, and from then on carries
+the declared branch in place of the saved one with its rows named in
+`RerunSession.changed`; executes the pressed node through `TestComponent.run(subtree=...)`, the sealed
 lifecycle with every leaf outside that subtree left pending; reads the result back
 through the same saved-run reader the archive uses, so the tab shows a re-run's
 states and chronology with the same code paths; and keeps that evidence under a
@@ -197,8 +208,10 @@ The entry point is `hilt inspect [PATH]` (`hilt.cli`): PATH is a run directory o
 its `result.json`; without PATH the most recently modified `result.json` under the
 artifact root opens (`HILT_ARTIFACT_ROOT`, default `artifacts/`; `--artifact-root DIR`
 overrides), the legacy discovery rule carried over. Nothing under the root, or a
-selection that is not a saved version-1 run, is refused with the reader's diagnostic on
-stderr and exit status 3. Opening runs no suite code. `--suite TARGET` names the suite
+selection that is not a saved run with a version-2 result, is refused with the reader's
+diagnostic on stderr and exit status 3. A run saved by a 1.x release carries a version-1
+result and is refused this way, by name. Opening runs no suite code. `--suite TARGET`
+names the suite
 the Re-Run tab executes, in the form `hilt run` accepts, and is loaded at the prompt
 so a wrong target is exit 3 there; without it the tab uses the `suite_target` the run
 recorded, loaded only when the tab is first opened.
@@ -235,8 +248,12 @@ legacy convenience carried over by Ty's ruling of 2026-09-09 on #89. The legacy
 
 If no result is available, explain that there is no saved tree to inspect. Do not start
 a test to manufacture one: `hilt inspect` with nothing under the root exits 3 saying
-so, and a selection that is not a saved version-1 run exits 3 with the reader's
-diagnostic, never another file opened in its place. Absence of `result.json` is not a
+so, and a selection that is not a saved run with a version-2 result exits 3 with the
+reader's diagnostic, never another file opened in its place. A run saved by a 1.x
+release is one of these: its result says `format_version` 1, and the diagnostic reads
+`result format_version 1; reader accepts integer 2`. The technician is told which
+version the file carries instead of being shown a tree read by guesswork. Absence of
+`result.json` is not a
 verdict: an invocation may have failed before a run, or a process may have ended before
 result publication. Preserve any surviving timeline evidence for diagnosis.
 
@@ -342,8 +359,8 @@ The Inspector draws such a pair as one row (Ty, 2026-11-21, issue #165):
   │  └─ spins  Pass
 ```
 
-This is a rule of the drawing only. `result.json` keeps both nodes at `format_version`
-1, a run saved before the rule opens and folds the same way, and every row index and
+This is a rule of the drawing only. `result.json` keeps both nodes, the fold adds
+nothing to the record, and every row index and
 Re-Run position still refers to the saved nodes. An author gets the pair by writing
 the root without a name, `self.sequence([...])`
 ([idioms](idioms.md#composition-factories-selftest-selfsequence-selfparallel));
@@ -358,10 +375,10 @@ folds:
 - A root the author named for itself, `self.sequence("checks", [...])` under `wifi`,
   is a level they meant to show. It keeps its row.
 - A pair whose states differ keeps both rows, so the row that failed is the row the
-  technician sees. The engine settles a component and its root alike in every run it
-  writes today: a `cleanup` failure is logged without changing the verdict, and a
-  component that fails in `configure` records no root at all. The rule is for a record
-  that says otherwise.
+  technician sees. A component that never reached its suite is such a pair: after a
+  `configure` that failed, the component's row carries its state, with the failure,
+  and its root is a pending row above the checks that never ran. A `cleanup` failure is logged without changing the verdict, so it does not
+  part the two.
 
 **What the one row shows.**
 
@@ -381,10 +398,11 @@ folds:
 - **Cursor.** Up, down, and the failure arrows move over drawn rows and never rest on
   a folded root. `h` hides or keeps a folded row as the one row it is.
 - **Re-Run.** Enter on a folded row re-runs the component, which runs its root and
-  everything beneath it; the root has no key of its own. The Re-Run tab keeps the rows
-  the archive drew, so the tree does not change shape under the cursor after a re-run:
-  the row shows the component's re-run state, and its log merges the same two nodes'
-  re-run timelines.
+  everything beneath it; the root has no key of its own. The Re-Run tab folds what its
+  own tree folds, and that tree is the archive's unless the suite now declares a
+  branch differently, so a re-run by itself does not change the tree's shape under the
+  cursor: the row shows the component's re-run state, and its log merges the same two
+  nodes' re-run timelines.
 
 ## The tabs
 
@@ -398,10 +416,13 @@ symbols help scanning, but the state must remain legible as text.
 | `Pass` | Green success mark. The framework accepted an explicit verdict and any required evidence. A string `"PASS"` is not a passing verdict. |
 | `Fail` | Red failure mark. Read the failure object: this can be a modeled `TestFailure` or a software contract violation. |
 | `Aborted` | Distinct, named state. No verdict was produced; the cause may be integration, operator interrupt, missing verdict, or an abort budget. |
-| `null` | Dim Pending / unreached row. This declared step never ran; it is not a fourth terminal state. |
+| `Skipped` | Cyan, drawn as `Skipped: <reason>` with the author's reason on the row. The developer said this unit does not need the step. Not green, because nothing was proven; not dim, because the node ran and its author answered for it. The technician reads why beside the word, without opening the log. |
+| `null` | Dim Pending / unreached row. This declared step never ran; it is not a terminal state, and it is not Skipped. |
 
 Left and right arrows move backward and forward through nodes needing attention,
-skipping Pass and pending rows. Preserve the legacy implementation's inclusion of both
+skipping Pass, Skipped, and pending rows. A Skipped row needs nothing from the
+technician, so the failure arrows do not stop on it. Preserve the legacy
+implementation's inclusion of both
 Fail and Aborted in that navigation, while keeping their labels and recovery meanings
 distinct. At either end, leave the cursor where it is; do not wrap unexpectedly.
 
@@ -419,13 +440,15 @@ on. The footer names Shift, the pair that arrives there too.
 `h` hides every Pass row and shows them again. This replaces the legacy Failures list
 (Ty, 2026-09-10): the same recorded tree with the passing branches folded away, so a
 failure buried inside a large rack is found without leaving the tree or losing its
-place in it. Pending rows stay visible; they are not passes. If the cursor was on a
+place in it. Pending rows and Skipped rows stay visible; neither is a pass, and a row
+that claimed nothing is not hidden as though it had. If the cursor was on a
 row that just disappeared, it lands on the nearest visible row above it. When every
 node passed, the pane says so rather than showing nothing.
 
 Show the selected leaf's `evidence` beside its claim and failure. For every name in
 `evidence_declared` absent from `evidence`, show **not taken** by name. An absent reading
-is neither zero nor a successful measurement. Do not present the reserved empty
+is neither zero nor a successful measurement. A Skipped claim is the exception: it owes
+no reading, so its declared names are not shown as not taken. Do not present the reserved empty
 `run_data["measurements"]` slot as an implemented measurement or SPC feature.
 
 ### Re-Run — the bench
@@ -458,15 +481,89 @@ type in preorder; a difference is refused by path, and the pane says which suite
 name instead. A run that recorded no target, one started from a developer's own
 harness, leaves the tab unavailable with that reason until `--suite` is given.
 
+**A node the suite no longer has is not run, and nothing runs in its place.** A suite
+runs once, so every re-run builds a new one, and a suite may declare one tree for one
+part number and another for the next ([issue #185](idioms.md#a-step-some-units-need-skipped)).
+The part file can change while the tab is open. Before a re-run touches the bench the
+new suite is asked one question: is the pressed node still there, in the same place,
+with the same name and kind at every level above it, holding the same nodes beneath
+it. If it is, it runs, whatever else in the tree has changed, and its result is filed
+on its own row by that identity and never by row number. The suite that was asked is
+the suite that runs: the framework keeps the tree an instance declared, so a part file
+that changes after Enter, while a `configure()` on the way to the node is still
+waiting on the fixture, cannot put another claim in the pressed place. If the node is
+not there, nothing is executed and the pane says so in a sentence written for the
+technician:
+
+```text
+You selected rack/network/ping. network has changed since this run was saved and no
+longer has ping in the same place, so nothing was run. network now contains: link
+speed, dhcp lease.
+```
+
+Every name in it is the suite's own: the test that was picked (`ping`, under `network`
+in the suite `rack`), the group it sat in, and the tests that group holds now.
+
+The sentence stays in the log pane until the next Enter, on the line the cursor rests
+on when the Enter ends and on the line in the pressed place. They are nearly always
+one line. An earlier re-run may have left a log there; the pane does not open that log
+in place of the sentence, because what the technician last asked is answered first.
+The same holds for a re-run that did not settle.
+
+The two lines part in three ways, and the line under the cursor shows the sentence in
+each, still naming the node that was picked. The picked node is the one that went, so
+its row is no longer drawn and the cursor moves to the nearest row that is. A group
+that had a row of its own is declared under its component's name again, and is drawn
+inside the component's line ([the fold](#the-fold-one-row-per-component)). Or the technician moved the
+cursor while the suite was still loading. The technician is never left reading an
+older log under an Enter that ran nothing.
+
+An Enter that ran nothing changes nothing on the bench. Every state and log an earlier
+re-run left stays as it was, the pressed node's own included: its previous re-run is
+given up only when a new one is about to start.
+
+The saved run is untouched. A change elsewhere in the tree refuses nothing: the
+technician asked about one node (Ty's ruling of 2026-12-07).
+
+**A branch that differs from the production run is drawn, and marked on every row.**
+The Re-Run tab draws its own tree. It is the saved run's until a re-run builds a suite
+that declares some group differently. From then on the tab shows that group as the
+suite declares it now, in place of the saved rows, and every row under it is blue and
+carries the words **differs from production run**:
+
+```text
+  rack  partly re-run
+  └─ network  partly re-run
+>    ├─ link speed  Pass  differs from production run
+     └─ dhcp lease  not re-run  differs from production run
+```
+
+This happens on Enter, whether the pressed node ran or was refused, because that is
+when the new suite is built. The whole branch under the group is marked, a test that
+kept its name included: its neighbours changed, and the technician is owed the plain
+statement that this part of the tree is not what production ran. The group itself
+keeps its row; it is the same node with different contents. Rows of the branch have no
+production state, can be highlighted and re-run like any other, and read **not re-run**
+until they are. When a later re-run builds a suite that declares the production branch
+again, the production rows come back and the mark goes. After a refused re-run the
+cursor rests on the row that now stands where the pressed one was. The Inspect tab is
+the archive and is never redrawn; Tab carries the cursor across by the node's place,
+to the nearest row where the other tree has none there. Blue is used by no state and
+no warning, so it cannot be read as a verdict, and the words are there because colour
+alone does not reach every technician or every terminal (Ty's ruling of 2026-12-05 on
+issue #177, kept on this line by his word of 2026-12-07).
+
 **Nothing the bench produces persists.** Each re-run writes its evidence under a
 scratch directory, in a subdirectory per pressed node. Re-running the same node
-empties that subdirectory first, so the ninth re-run leaves nothing of the eighth. The
-whole scratch directory is removed when the Inspector closes. After a re-run the
-pressed node and its descendants that ran show their fresh states; rows the re-run
-never reached keep whatever an earlier re-run left, or **not re-run**. The log pane
-shows the highlighted node's re-run chronology, read by the same reader as the archive,
-with the same owner arrow; a node no re-run reached says so instead of borrowing the
-archive's log.
+empties that subdirectory first, so the ninth re-run leaves nothing of the eighth; an
+Enter that is refused, or whose suite does not load, empties nothing. The
+whole scratch directory is removed when the Inspector closes. After a re-run, each
+row that ran shows its fresh state. An unreached row keeps its last reading while
+the run that produced it still has its evidence. If that run was replaced, the row
+reads **not re-run** and has no log until a re-run reaches it again. The log pane
+shows the highlighted node's re-run chronology, read by the same reader as the
+archive, with the same owner arrow; a node no re-run reached says so instead of
+borrowing the archive's log.
 
 **A node above the pressed one reads partly re-run, never a verdict.** Its lifecycle
 ran and its chronology is worth reading, but the state it rolled up covers only the
@@ -476,6 +573,14 @@ production into a Pass and carries the Pass to the root, which is the one readin
 floor must never be given (issue #141). The bench answers for the branch it ran; the
 verdict on the whole node belongs to the archive on the Inspect tab, or to a re-run of
 that node, which runs every claim beneath it and so reads as a verdict again.
+
+**So does a group whose steps have changed since it was re-run.** A re-run of the whole
+rack leaves a Pass on `network`. If the suite later declares other steps under
+`network`, that Pass was earned by steps the row no longer holds, and shown as a
+verdict it would vouch for steps that never ran. The group, and every row above it,
+reads **partly re-run** from then on. A step that is still there, in the same place
+under the same name, keeps the state it earned. The verdicts return when the suite
+declares the earlier steps again, or when the group is re-run as it stands.
 
 The run's recorded environment seeds the re-run, so the station's variables travel with
 the record; the live environment overrides it, so a technician can change one
@@ -600,9 +705,9 @@ recorded differences, not an automatic diagnosis of hardware truth.
 | Live re-run | `q` / `Ctrl-C` | Operator interrupt: the node settles Aborted through bounded cleanup, then the Inspector exits. A second press during cleanup exits at once. |
 | Main view | `Tab` | Switch Inspect / Re-Run. Held during a live re-run. |
 | Either tree | `↑` / `↓` | Move through the rows on screen; hidden passes are stepped over. |
-| Either tree | `←` / `→` | Previous / next Fail or Aborted node of the saved run; skip passed and pending rows. |
+| Either tree | `←` / `→` | Previous / next Fail or Aborted node of the saved run; skip passed, skipped, and pending rows. |
 | Either tree | `Shift-↑` / `Shift-↓`, or `Alt-↑` / `Alt-↓` | Previous / next sibling: the row on screen before or after the highlighted one under the same parent; stay put when there is none. Use Shift where the terminal keeps Alt with an arrow for itself. |
-| Inspect tree | `h` | Hide passing rows, or show them again. |
+| Inspect tree | `h` | Hide passing rows, or show them again. Skipped and pending rows stay. |
 | Re-Run tree | `Enter` | Execute the highlighted node and everything beneath it; nothing else runs anything. |
 | Log pane, no modal | `n` / `p` | Next / previous page. |
 | Log pane, no modal | `f` | Toggle errors-only filtering. |
@@ -622,6 +727,9 @@ recorded differences, not an automatic diagnosis of hardware truth.
 - **Many nodes are Aborted.** An integration halt or operator interruption can affect
   the whole in-flight tree. A missing verdict or an abort budget is node-local. Read
   the cause instead of inferring a rack-wide hardware failure from repeated labels.
+- **A row reads Skipped.** The developer said this unit does not need the step, and
+  the reason is on the row. It is not a failure and not a pass. A pending row is a
+  different thing: it never ran, and nobody answered for it.
 - **The record ends abruptly.** Retain the accepted chronology and mark the missing
   tail. Neither incomplete evidence nor missing declared readings may become Pass.
 
@@ -631,8 +739,8 @@ The screen implementation (`hilt.inspector_app`) and the entry point (`hilt
 inspect`) follow this document. The view model is testable independently of the
 terminal and driven by a recorded 70-DUT rack:
 
-- Reconstruct tree order, peer states, pending descendants, failure causes, timeout
-  evidence, and missing declared readings from version-1 records alone.
+- Reconstruct tree order, peer states, skip reasons, pending descendants, failure
+  causes, timeout evidence, and missing declared readings from the saved records alone.
 - Navigate failures and load the selected node's own or rolled-up timeline immediately,
   with correct owner and scope; never show stale content after a cursor change.
 - Draw a component and its same-named, same-state only child as one row on both tabs
@@ -657,7 +765,16 @@ terminal and driven by a recorded 70-DUT rack:
 - Hold Re-Run to its ruling. Its adapter accepts only an operator-supplied suite
   through the command line (`suite_target` or `--suite`), never reconstruction from
   evidence or neighboring source, and refuses a suite whose declared tree differs from
-  the saved one. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
+  the saved one. Every re-run builds a new suite, and the pressed node is looked for
+  in it before anything executes: change what the constructor reads between opening
+  the tab and pressing Enter, keep the row count equal, and assert that a node that
+  is gone runs nothing and is named in the pane, that a node still present runs while
+  another branch differs, and that a re-run's record is filed by the node's place,
+  name and kind and never by row index. Assert the drawing with it: the branch the new
+  suite declares differently replaces the saved rows on the Re-Run tab only, every row
+  under the changed group carries `differs from production run`, a row of that branch
+  can itself be re-run, the production rows return when the suite declares them again,
+  and the Inspect tab never changes. Execution is `TestComponent.run(subtree=...)`: ancestors' own lifecycle,
   the pressed subtree, every other leaf pending. Ancestor-configure replay stays
   prohibited. A node above the pressed one shows **partly re-run**, never the state it
   rolled up over the one child the bench ran. Scratch evidence is replaced per node and

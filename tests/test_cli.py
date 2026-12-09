@@ -12,7 +12,6 @@ import json
 import sys
 from pathlib import Path
 from textwrap import dedent
-from xml.etree.ElementTree import fromstring
 
 import pytest
 
@@ -417,7 +416,7 @@ class TestSelection:
 
 
 class TestRecords:
-    """``--json``, ``--junit``, and ``--artifact-root`` publish the run's evidence."""
+    """``--json`` and ``--artifact-root`` publish the run's evidence."""
 
     def test_json_and_saved_result_preserve_a_surrogate_in_setup(self, tmp_path: Path) -> None:
         source = (
@@ -437,14 +436,14 @@ class Serial(Passing):
         assert r"µV fw\udc80 \\udc80" in saved
         assert json.loads(saved)["run_data"]["banner"] == "µV fw\udc80" + r" \udc80"
 
-    def test_json_prints_the_format_version_one_record_to_stdout(self, tmp_path: Path) -> None:
+    def test_json_prints_the_format_version_two_record_to_stdout(self, tmp_path: Path) -> None:
         suite = _write(tmp_path, "passing.py", _PASSING)
 
         status, out, err = _run("run", "--json", str(suite))
         record = json.loads(out)
 
         assert status == EXIT_PASS
-        assert record["format_version"] == 1
+        assert record["format_version"] == 2
         assert record["test_case"] == "Passing"
         assert record["summary_tree"]["name"] == "Passing"
         assert record["state"] == "Pass"
@@ -453,35 +452,25 @@ class Serial(Passing):
         assert record["suite_target"] == f"{suite.resolve()}::Passing"
         assert "hilt run: Passing: Pass" in err
 
-    def test_junit_writes_a_report(self, tmp_path: Path) -> None:
-        suite = _write(tmp_path, "failing.py", _FAILING)
-        report = tmp_path / "out" / "report.xml"
-        report.parent.mkdir()
-
-        status, _, err = _run("run", "--junit", str(report), str(suite))
-        text = report.read_text(encoding="utf-8")
-        parsed = fromstring(text.split("\n", 1)[1])
-
-        assert status == EXIT_FAIL
-        assert parsed.tag == "testsuites"
-        assert parsed.get("name") == "Failing"
-        assert f"junit report written to {report}" in err
-
-    def test_junit_path_that_cannot_be_written_keeps_the_verdict_status(
-        self, tmp_path: Path
-    ) -> None:
-        # A traceback would exit 1, which the contract reads as Fail; the run settled
-        # Pass and the status says so, with the write failure on stderr.
+    def test_junit_is_no_longer_an_option(self, tmp_path: Path) -> None:
+        # Removed in 2.0.0. The run must be refused as a usage error before the bench
+        # is touched; a script that still asks for the report cannot be left to think
+        # it was written.
         suite = _write(tmp_path, "passing.py", _PASSING)
-        report = tmp_path / "missing-directory" / "report.xml"
 
-        status, out, err = _run("run", "--junit", str(report), str(suite))
+        status, out, err = _run(
+            "run",
+            "--junit",
+            str(tmp_path / "report.xml"),
+            "--artifact-root",
+            str(tmp_path),
+            str(suite),
+        )
 
-        assert status == EXIT_PASS
+        assert status == EXIT_USAGE
         assert out == ""
-        assert not report.exists()
-        assert "hilt run: Passing: Pass" in err
-        assert f"hilt run: error: junit report not written to {report}" in err
+        assert "--junit" in err
+        assert list(tmp_path.glob("*/result.json")) == []
 
     def test_artifact_root_overrides_the_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -29,11 +29,11 @@ flowchart TD
 
         configure ==>|"device ready"| build
         build ==>|"suite has run"| cleanup
-        configure -.->|"device not ready: skip to cleanup"| cleanup
+        configure -.->|"device not ready, or suite not needed: straight to cleanup"| cleanup
     end
 
     result(["`**Result**
-    Pass, Fail, or Aborted`"])
+    Pass, Fail, Aborted, or Skipped`"])
 
     init --> lifecycle
     lifecycle --> result
@@ -93,7 +93,9 @@ flowchart LR
 
 Each test in the suite pairs a name, which is what the technician reads in the report,
 with one of your test methods. A test method checks one thing and ends with
-`return PASS` or `raise TestFailure`.
+`return PASS` or `raise TestFailure`. A check that does not apply to the unit on the
+bench ends with `return SKIPPED("why")` instead; see
+[When a unit does not need a step](#when-a-unit-does-not-need-a-step).
 
 A suite is built from four kinds of block. The one above is a `self.sequence` holding
 two `self.test` blocks:
@@ -101,7 +103,7 @@ two `self.test` blocks:
 | Block | What HILT does with it |
 |-------|------------------------|
 | `self.test(name, method)` | Calls `method` once and records its verdict under `name`. |
-| `self.sequence([...])` | Runs the children in order and stops at the first failure. |
+| `self.sequence([...])` | Runs the children in order and stops at the first failure. A skipped child does not stop it. |
 | `self.parallel([...])` | Runs the children at the same time and collects every failure. |
 | Another component, such as `FanSuite(name="fan A")` | Runs that component's own lifecycle. See [Components nest](#components-nest). |
 
@@ -275,7 +277,7 @@ For the fan example, whose suite is a sequence:
 | A test method raises `TestFailure` | Up to the failure | Yes | `Fail`: the claim did not hold |
 | `configure` raises `TestFailure` (a `wait_for` timeout does) | No | Yes | `Fail`: the device never became testable |
 | `configure` or a test method raises any other exception | Up to the exception | Yes | `Fail`, flagged as a bug in the suite |
-| A test method ends without `return PASS` | Up to that test | Yes | `Aborted`: no verdict was given |
+| A test method ends without `return PASS` or `return SKIPPED("why")` | Up to that test | Yes | `Aborted`: no verdict was given |
 
 In a `self.parallel`, one test failing does not stop the others.
 
@@ -283,6 +285,54 @@ In a `self.parallel`, one test failing does not stop the others.
 or the bench around it is for the person at the station to work out. Any other
 exception means the suite itself has a bug. Catch what the device can do wrong and
 raise `TestFailure` for it.
+
+## When a unit does not need a step
+
+Some steps apply to some units and not others: a bridge firmware image that a unit on
+older firmware needs before it can take the latest, and a unit on newer firmware does
+not. Declare the step on every unit and let it answer for itself. The technician then
+reads the same tree on every unit, and a skipped line carries your reason instead of
+being a line that is missing.
+
+```python
+async def _flash_bridge_fw(self, utils: TestUtils) -> Verdict:
+    version = self._require_version(utils)
+    if version.startswith("2."):
+        return SKIPPED(f"firmware {version} takes the latest firmware directly")
+    ...
+```
+
+Skip on an answer the unit gave, never on the lack of one. The skip is what lets the
+next step run without this one. `configure` collects the version and leaves it out of
+the dict when the read failed; the first test in the sequence, `fw_version_check`,
+fails unless the version is there and is one you know, so neither flash step runs on a
+unit nobody identified. Written as "not 1.x" alone, an empty answer from a failed
+command would skip the bridge and flash the latest firmware anyway.
+
+The Inspector can re-run one step alone, and then the check does not run before it. So
+each flash step also asks for the version itself (`_require_version` above) and fails
+on its own row, writing nothing, when there is none. Writing the check and those two
+refusals is your job as the suite's author; the framework runs the step it is told to
+run. `docs/idioms.md` has the whole suite.
+
+`SKIPPED` is imported from `hilt` beside `PASS` and returned the same way. The reason
+is required, because it is all the technician has to go on. Only a test method returns
+it. `configure` returns the dict and nothing else, so there is no skipping a whole
+component from there: put the step in one test method and let that method skip.
+
+| What happened | Suite runs? | `cleanup` runs? | Result |
+|---------------|-------------|-----------------|--------|
+| A test method returns `SKIPPED("why")` | Yes, and a sequence goes on to the next test | Yes | That test is `Skipped`. The suite is `Pass` if any test passed, and `Skipped` only if every test it ran was skipped |
+| A test method returns `SKIPPED` with no reason | Up to that point | Yes | `Fail`, flagged as a bug in the suite; the message shows the fix |
+| `configure` returns `SKIPPED("why")` | No. The tests are listed in the report as not run | Yes | `Fail`, flagged as a bug in the suite; the message says to return it from the test method |
+
+A skipped test changes nothing else about the run. The suite ran, so `cleanup` runs and
+every survey fires as it does around a test that passed.
+
+Skipped is for a unit that does not need the step. A step that exists for one part
+number and not another is known before any unit is on the bench, so `build_suite`
+decides it from what `__init__` stored. [Idioms](idioms.md#a-step-some-units-need-skipped)
+shows both.
 
 ## Going further
 

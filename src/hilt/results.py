@@ -12,7 +12,10 @@ from hilt.errors import Failure
 from hilt.lifecycle import Slot, State, TimeoutEvidence
 from hilt.run_data import JsonObject, default_run_data
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+"""The result record's version. 2 added the Skipped state and a node's ``skip_reason``
+(issue #186): a reader written for version 1 knows three states and would misread a
+fourth, so the number moved and the record is refused by name instead."""
 
 
 def _empty_env() -> Mapping[str, str]:
@@ -45,7 +48,13 @@ class SummaryTreeNode:
     """Plain recursive snapshot consumed by a future Inspector.
 
     ``state is None`` means the node was declared but did not run, as can happen to
-    later steps in a failed sequence. It is not a fourth terminal state.
+    later steps in a failed sequence. It is not a terminal state, and it is not
+    Skipped: a skipped node ran, and its author said the claim did not apply.
+
+    ``skip_reason`` is that author's sentence, masked like any other published line.
+    A composition that reads Skipped because every child it ran was skipped carries
+    the first child's reason, as a failed one carries the first child's failure. It
+    is ``None`` in every other state (issue #186).
 
     ``log_path`` links this node to its persisted timeline. It is the POSIX path of the
     node's ``timeline.jsonl`` relative to the run directory, so a copied run directory
@@ -77,6 +86,7 @@ class SummaryTreeNode:
     evidence: JsonObject | None = None
     evidence_declared: tuple[str, ...] | None = None
     measurements: tuple[JsonObject, ...] | None = None
+    skip_reason: str | None = None
 
     def to_json(self) -> JsonObject:
         """Return the version-independent node shape accepted by ``json.dumps``."""
@@ -84,6 +94,7 @@ class SummaryTreeNode:
             "name": self.name,
             "type": self.type.value,
             "state": None if self.state is None else self.state.value,
+            "skip_reason": self.skip_reason,
             "failure": _failure_json(self.failure),
             "timeout": None if self.timeout is None else self.timeout.to_json(),
             "log_path": self.log_path,
@@ -131,6 +142,9 @@ class RunResult:
     own harness leaves it ``None`` and the Inspector says so (issue #89, 2026-09-10).
     """
 
+    skip_reason: str | None = None
+    """Why this node is Skipped, as its tree node records it; ``None`` otherwise."""
+
     def __post_init__(self) -> None:
         """Defensively snapshot containers and enforce the navigation invariants."""
         names = list(self.ancestor_names)
@@ -175,6 +189,7 @@ class RunResult:
         return {
             "format_version": FORMAT_VERSION,
             "state": self.state.value,
+            "skip_reason": self.skip_reason,
             "failure": _failure_json(self.failure),
             "timeout": None if self.timeout is None else self.timeout.to_json(),
             "test_case": self.test_case,

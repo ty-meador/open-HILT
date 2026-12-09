@@ -21,8 +21,8 @@ and every documented code block imports only that set from the package root, and
   import TestComponent` is not.
 - The documented attributes, methods, parameters, and raised exceptions of a public
   name are part of the promise. "Documented" means named in this document, in
-  `docs/contracts.md`, `docs/idioms.md`, `docs/inspector-json.md`,
-  `docs/junit-xml.md`, or `docs/hilt-check.md`, or in the name's own docstring.
+  `docs/contracts.md`, `docs/idioms.md`, `docs/inspector-json.md`, or
+  `docs/hilt-check.md`, or in the name's own docstring.
 - A public object has no attribute of a private type. Every value a suite can read
   from a public object carries a public type, so the reader can follow every name back
   to its meaning. `ScopedLogger` is promised as its `logging.LoggerAdapter` base plus
@@ -41,7 +41,7 @@ and every documented code block imports only that set from the package root, and
   credential is given. The run environment as a whole is published as evidence under
   `env_allow` / `env_deny`, not read as configuration.
 - The `hilt run` command line is public in two respects: its exit status contract
-  (`0` Pass, `1` Fail, `2` Aborted, `3` usage error) and its `--json` record, which is
+  (`0` Pass, `1` Fail, `2` Aborted, `3` usage error, `4` Skipped) and its `--json` record, which is
   the `result.json` record under the same `format_version` policy
   (`docs/hilt-run.md`). The `hilt.cli` module behind it is not.
 - The `hilt new` command line is public in two respects: the files it writes (a
@@ -52,7 +52,7 @@ and every documented code block imports only that set from the package root, and
   (PATH is a run directory or its `result.json`; no PATH opens the most recently
   modified `result.json` under `HILT_ARTIFACT_ROOT`, default `artifacts/`), its
   exit status (`0` the Inspector was closed, `3` nothing to inspect, not a saved
-  version-1 run, or a `--suite` that cannot be loaded), and the rule that the Re-Run
+  run with a version-2 result, or a `--suite` that cannot be loaded), and the rule that the Re-Run
   tab executes only the suite the run recorded as `suite_target` or the one `--suite`
   names, never one derived from evidence. The screen behind it,
   `hilt.inspector_app`, and the re-run adapter, `hilt.inspector_rerun`, are not
@@ -83,9 +83,6 @@ Private, with no promise attached:
   and `MockDeviceApi`. A suite author never constructs one: `TestUtils.get_http`
   and `TestUtils.get_coap` open the session and hand back a `DeviceApi`. Self-tests
   import `hilt.device_api` directly.
-- `hilt.junit.JunitXml`. The runner owns the reporter: `hilt run --junit PATH`
-  is the promised way to a JUnit report. A harness adapter that imports
-  `hilt.junit` directly does so without the promise, as `docs/junit-xml.md` says.
 - The self-test fixtures, the loopback sshd, and `MockTransport`. A transport double
   for suite authors is a feature to be designed, not a side door into the test kit.
 
@@ -181,6 +178,7 @@ is checked against the object by the self-tests.
 | Name | Kind | What it is | Described in |
 |---|---|---|---|
 | `PASS` | constant | The verdict. `return PASS` passes with no evidence; `return PASS({...})` passes and carries the readings that prove it. | `docs/overview.md` (Why HILT Rejects "Pass by Default"), `docs/idioms.md` (Evidence Travels With the Verdict), `docs/contracts.md` (Terminal State Contract) |
+| `SKIPPED` | constant | The skip. `return SKIPPED("why")` from a test method says the claim does not apply to this unit. Only a test method returns it; from `configure()` it is a `ContractViolation` Fail. The reason is required: the bare word is not a `Verdict`, and returning it, or an empty reason, is a `ContractViolation` Fail. `SKIPPED("why", evidence={...})` also carries readings, by keyword. | `docs/overview.md` (The Four Terminal States), `docs/idioms.md` (A Step Some Units Need), `docs/contracts.md` (Terminal State Contract) |
 | `AfterEachContext` | class | The narrow integration-hook context after a node settles: `BeforeEachContext` plus `result`. | `docs/idioms.md` (Integration Hooks), `docs/contracts.md` (Integration Hook Contract) |
 | `AfterEachHook` | type alias | `Callable[[AfterEachContext], Awaitable[None]]`; the `after_each` parameter of `TestComponent.run`. | `docs/idioms.md` (Integration Hooks) |
 | `ArpResolutionFailure` | class | `TestFailure` raised when the resolver cannot map a MAC address to an IP. | `docs/idioms.md` (ArpResolver — MAC to IP) |
@@ -202,22 +200,22 @@ is checked against the object by the self-tests.
 | `HiltError` | class | Root of the framework's exception taxonomy. | `docs/contracts.md` (Failure Taxonomy Contract) |
 | `JsonObject` | type alias | `dict[str, JsonValue]`; the shape of `run_data`, of a node's `evidence`, and of `Artifact.data`. | `docs/idioms.md` (run_data — Automatic Structured Evidence) |
 | `Measurement` | class | One `utils.measure` call as recorded: `name`, `value`, `unit`, `limits`, `in_limits`, `timestamp`. Frozen; `in_limits` is evidence, never a verdict. `value` is `None` for a reading not taken, and such a reading is never inside its window. | `docs/measurements.md` (The call) |
-| `MissingVerdict` | class | No verdict was produced: the test method returned something other than `PASS`. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Terminal State Contract) |
-| `NodeType` | class | `StrEnum` discriminator on `RunResult.type` and `SummaryTreeNode.type`: `SUITE`, `TEST`, `PARALLEL`, `SEQUENCE`; the wire values are fixed by the result schema. | `docs/inspector-json.md` (Version 1 result) |
+| `MissingVerdict` | class | No verdict was produced: the test method returned something that is not a `Verdict`. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Terminal State Contract) |
+| `NodeType` | class | `StrEnum` discriminator on `RunResult.type` and `SummaryTreeNode.type`: `SUITE`, `TEST`, `PARALLEL`, `SEQUENCE`; the wire values are fixed by the result schema. | `docs/inspector-json.md` (Version 2 result) |
 | `OperatorInterrupt` | class | A harness-level halt: the operator interrupted the run. Aborts the run. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Failure Taxonomy Contract) |
 | `Phase` | class | Ordered `StrEnum` of the six survey dispatch points, `PRE_CONFIGURE` through `POST_CLEANUP`; the `phases=` selection of `use_survey` and the artifact-name prefix. | `docs/idioms.md` (Constructor-Only Hooks), `docs/contracts.md` (Evidence Contract) |
 | `RunEnv` | class | The run environment on `TestUtils.env`: a read-only `Mapping[str, str]` plus `text`, `require`, `port`, `int`, and `float`, readers that Fail the run naming the bench variable to set. | `docs/idioms.md` (TestUtils Injection), `docs/hilt-run.md` (Selecting the suite) |
-| `RunResult` | class | Self-contained evidence for one settled node: `state`, `failure`, `timeout`, `ancestor_names`, `bread_crumbs`, `summary_tree`, `env`, `run_data`, `to_json`. | `docs/idioms.md` (RunResult Navigation), `docs/inspector-json.md`, `docs/contracts.md` (Evidence Contract) |
+| `RunResult` | class | Self-contained evidence for one settled node: `state`, `failure`, `timeout`, `ancestor_names`, `bread_crumbs`, `summary_tree`, `env`, `run_data`, `skip_reason`, `to_json`. | `docs/idioms.md` (RunResult Navigation), `docs/inspector-json.md`, `docs/contracts.md` (Evidence Contract) |
 | `RunSignal` | class | Read-only view of the halt signals affecting a node: `fired`, `reason`. `TestUtils.signal`. | `docs/idioms.md` (TestUtils Injection) |
 | `ScopedLogger` | class | The per-node logger on `TestUtils.logger` and the hook contexts; a `logging.LoggerAdapter` with `scope` and `bread_crumbs`. | `docs/idioms.md` (Logging), `docs/contracts.md` (Evidence Contract) |
 | `Shell` | class | The scoped exec handle returned by `TestUtils.use_shell`, `TestUtils.get_shell`, `TestUtils.use_serial`, and `TestUtils.get_serial`; the `via` argument to all four. | `docs/idioms.md` (SSH Device, SSH Tunneling), `docs/utilities.md` (Serial console), `docs/contracts.md` (Exec Routing Contract) |
-| `Slot` | class | `StrEnum` of the lifecycle positions the framework calls suite code from; `RunResult.slot`. | `docs/inspector-json.md` (Version 1 result), `docs/contracts.md` (Lifecycle Contract) |
-| `State` | class | `StrEnum` of the three terminal states, `PASS`, `FAIL`, `ABORTED`; `RunResult.state`. There is no fourth. | `docs/overview.md` (The Three Terminal States), `docs/contracts.md` (Terminal State Contract) |
-| `SummaryTreeNode` | class | Plain recursive snapshot of the run tree on `RunResult.summary_tree`; `evidence`, `evidence_declared`, `to_json`. | `docs/inspector-json.md` (Summary tree) |
+| `Slot` | class | `StrEnum` of the lifecycle positions the framework calls suite code from; `RunResult.slot`. | `docs/inspector-json.md` (Version 2 result), `docs/contracts.md` (Lifecycle Contract) |
+| `State` | class | `StrEnum` of the four terminal states, `PASS`, `FAIL`, `ABORTED`, `SKIPPED`; `RunResult.state`. There is no fifth. `SKIPPED` is the one an author asks for by name; the framework never infers it. | `docs/overview.md` (The Four Terminal States), `docs/contracts.md` (Terminal State Contract) |
+| `SummaryTreeNode` | class | Plain recursive snapshot of the run tree on `RunResult.summary_tree`; `evidence`, `evidence_declared`, `skip_reason`, `to_json`. | `docs/inspector-json.md` (Summary tree) |
 | `TestComponent` | class | The atom: a claim about hardware and the procedure that produces its evidence. `configure`, `build_suite`, `cleanup`, `run`, `main`, `test`, `sequence`, `parallel`, `use_survey`, `use_audit`, `name`, `log_path`, `run_data`, and the `redact_ctx` class attribute. `sequence` and `parallel` each have two call forms: `(children)` for the root of `build_suite()`, which takes the component's name, and `(name, children)`. Optionally parameterized as `TestComponent[CtxT]` to type the suite's own context; the bare name keeps today's meaning. | `docs/overview.md` (The Atom), `docs/idioms.md`, `docs/contracts.md` (Lifecycle Contract) |
 | `TestFailure` | class | A verdict of Fail: the hardware did not meet the spec. The exception a test method raises; `evidence=` carries the readings taken before it failed. | `docs/overview.md` (Failure Taxonomy), `docs/contracts.md` (Failure Taxonomy Contract) |
 | `TestUtils` | class | The scoped service object handed to every lifecycle method: `logger`, `ctx`, `env`, `signal`, `artifact_root`, `exec_route`, `exec`, `wait_for`, `capture_artifact`, `get_arp_resolver`, `use_shell`, `get_shell`, `use_serial`, `get_serial`, `get_http`, `get_coap`, `measure`. Optionally parameterized as `TestUtils[CtxT]` so `ctx` returns the suite's declared shape. | `docs/idioms.md` (TestUtils Injection), `docs/utilities.md` (Serial console), `docs/contracts.md` (Utils Contract) |
 | `TimeoutEvidence` | class | Structured evidence when a time budget cut a subtree: `reason`, `declared`, `budget_seconds`, `elapsed_seconds`, `clock`; `RunResult.timeout`. | `docs/idioms.md` (Time Budgets), `docs/contracts.md` (Time Budget Contract) |
-| `Verdict` | class | The return type of a test method: `PASS` or `PASS(evidence)`; `evidence`. Generic in the evidence shape, so `-> Verdict[MyEvidence]` lets pyright check the payload. | `docs/overview.md` (Why HILT Rejects "Pass by Default"), `docs/idioms.md` (Evidence Travels With the Verdict), `docs/hilt-check.md` (`hilt/unannotated-interface`) |
+| `Verdict` | class | The return type of a test method: `PASS`, `PASS(evidence)`, `SKIPPED(reason)`, or `SKIPPED(reason, evidence=...)`; `evidence`, `skipped`, `skip_reason`. Generic in the evidence shape, so `-> Verdict[MyEvidence]` lets pyright check the payload; a skip with no evidence satisfies either annotation. | `docs/overview.md` (Why HILT Rejects "Pass by Default"), `docs/idioms.md` (Evidence Travels With the Verdict, A Step Some Units Need), `docs/hilt-check.md` (`hilt/unannotated-interface`) |
 | `evidence` | function | Decorator naming the keys a test method's `PASS` must carry: `@evidence("k", ...)` or `@evidence(MyTypedDict)`. Static at class definition. | `docs/idioms.md` (Evidence Travels With the Verdict), `docs/hilt-check.md` (`hilt/evidence-fulfilled`, `hilt/evidence-shadows-ctx`) |
 | `measure` | function | Package-root spelling of `utils.measure`, resolved to the node whose `configure()` or test method is running and refused outside one. `utils.measure` is the documented home. | `docs/measurements.md` (The package-root alias) |

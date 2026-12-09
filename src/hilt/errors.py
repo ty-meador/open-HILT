@@ -1,7 +1,7 @@
 """The failure taxonomy.
 
-Three peer terminal states — Pass, Fail, Aborted — and the error types that carry the
-latter two. The distinction between them is load-bearing, not cosmetic:
+Four peer terminal states — Pass, Fail, Aborted, Skipped — and the error types that carry
+Fail and Aborted. The distinction between those two is load-bearing, not cosmetic:
 
   - `TestFailure` is **data**. It is a real verdict of Fail about the hardware. The
     child boundary catches it and records it; a failing DUT never becomes control flow.

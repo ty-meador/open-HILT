@@ -9,13 +9,12 @@ uv run hilt run examples/hello_world.py
 uv run hilt run examples/test_composition.py::ParallelDevice
 uv run hilt run station.suites.psu --artifact-root /var/lib/hilt/psu-0042
 uv run hilt run suite.py --json > result.json
-uv run hilt run suite.py --junit report.xml
 ```
 
 ## What is public
 
 Two things are promised (`docs/api-stability.md`): the **exit status contract** below,
-and the **`--json` record**, which is the same `format_version` 1 result the framework
+and the **`--json` record**, which is the same `format_version` 2 result the framework
 writes as `result.json`, governed by the policy in `docs/inspector-json.md`. The
 Python module behind the command is private.
 
@@ -32,10 +31,18 @@ being told again (`docs/inspector.md`).
 | `1` | The root settled **Fail**. |
 | `2` | The root settled **Aborted**. |
 | `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, or constructed. No run took place, no evidence was written. |
+| `4` | The root settled **Skipped**. The suite said this unit does not need it; the verdict line carries the reason. |
 
-There is no fourth terminal state and no fourth run-related code. A station script
-treats `0` as ship, `1` as reject, `2` as re-run after the operator looks, and `3` as
-a suite-authoring or configuration fault that never reached hardware.
+Each of the four terminal states has its own code, and `3` is the only code that is not
+a state. A station script treats `0` as ship, `1` as reject, `2` as re-run after the
+operator looks, `3` as a suite-authoring or configuration fault that never reached
+hardware, and `4` as a run that claimed nothing about the unit.
+
+Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
+script that ships on `0` does not ship the unit; nothing failed, so a script that
+rejects on `1` does not reject it. A root settles Skipped only when every claim it ran
+returned `SKIPPED("why")`. A whole run that skips is not an expected result, and it is not outlawed either: the code and the reason
+on the verdict line make it obvious to whoever runs the station.
 
 ```sh
 uv run hilt run suites/psu.py --artifact-root "$RUN_DIR"
@@ -43,6 +50,7 @@ case $? in
   0) echo ship ;;
   1) echo reject ;;
   2) echo "aborted; see $RUN_DIR" ;;
+  4) echo "skipped: nothing was claimed; see $RUN_DIR" ;;
   *) echo "suite could not run" >&2 ;;
 esac
 ```
@@ -82,15 +90,12 @@ published as evidence in the same motion (`docs/idioms.md`, TestUtils Injection)
   `HILT_ARTIFACT_ROOT`. Without it, the variable applies, then `./artifacts`.
   The run directory, the per-node timelines, and `result.json` land beneath it as
   `docs/inspector-json.md` describes.
-- **`--json`** prints the `format_version` 1 result record to **stdout** and nothing
+- **`--json`** prints the `format_version` 2 result record to **stdout** and nothing
   else goes there, so `> result.json` captures exactly the record.
-- **`--junit PATH`** also writes the run as JUnit XML through `hilt.junit.JunitXml`
-  (`docs/junit-xml.md`). The runner owns the reporter; a harness that imports the
-  module directly does so off the promised surface. A `PATH` that cannot be written
-  is an error line on stderr; the exit status stays the verdict's, because the run
-  settled and `result.json` under the artifact root is the record.
 - The **verdict line** and the **run log** go to **stderr**:
-  `hilt run: <node>: <state>` with the failure class and message when there is one.
+  `hilt run: <node>: <state>` with the failure class and message when there is one,
+  or the author's reason when the root is Skipped:
+  `hilt run: <node>: Skipped (<reason>)`.
   The log is the scoped logger at `INFO`, the same lines the per-node `timeline.log`
   records, so the person at the station watches the run as it happens. Python
   warnings, including `DeprecationWarning`, are routed through the same log.

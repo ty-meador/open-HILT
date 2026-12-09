@@ -10,8 +10,8 @@ an implementation detail and may move.
 
 Suite authors need `TestComponent`, `TestUtils`, `Shell`, `DeviceApi`, `DeviceRequest`,
 `DeviceResponse`, `CoapCode`, `ExecResult`, `Artifact`,
-`JsonObject`, `PASS`, `Verdict`, `evidence`, `measure`, `Measurement`, `TestFailure`,
-and `ArpResolver`. The
+`JsonObject`, `PASS`, `SKIPPED`, `Verdict`, `evidence`, `measure`, `Measurement`,
+`TestFailure`, and `ArpResolver`. The
 rest of the failure taxonomy is exported because it appears in artifacts and logs,
 where a reader will follow a name back to its meaning (`ExternalIntegrationFailure`,
 `OperatorInterrupt`, `ArpResolutionFailure`, `DeviceApiOperationFailure`,
@@ -25,11 +25,10 @@ The lifecycle machinery (`hilt.lifecycle`) is deliberately absent. The child
 boundary, its slot policies, and the run-abort signal are the framework's internal
 organs — a suite author never holds an instance of any of them, so they do not belong
 in the outward API. The transports (`RemoteInterface`, `SshInterface`,
-`SerialInterface`) and the JUnit reporter stay off the surface for the same
-reason: a suite author never constructs one; `use_shell` and `get_shell` hand
-back a `Shell` for SSH, `use_serial` and `get_serial` do the same for a console
-by device path, and the runner (#73) will own the reporter. The framework and
-its self-tests import all of these from their modules directly.
+`SerialInterface`) stay off the surface for the same reason: a suite author never
+constructs one; `use_shell` and `get_shell` hand back a `Shell` for SSH, and
+`use_serial` and `get_serial` do the same for a console by device path. The
+framework and its self-tests import all of these from their modules directly.
 """
 
 from importlib.metadata import PackageNotFoundError
@@ -61,7 +60,7 @@ from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.routing import Shell
 from hilt.run_data import JsonObject
 from hilt.utils import RunEnv, RunSignal, ScopedLogger, TestUtils
-from hilt.verdict import PASS, Verdict
+from hilt.verdict import PASS, SKIPPED, Verdict
 
 try:
     __version__ = _distribution_version("open-hilt")
@@ -70,6 +69,7 @@ except PackageNotFoundError:  # pragma: no cover - a source checkout that was ne
 
 __all__ = [
     "PASS",
+    "SKIPPED",
     "AfterEachContext",
     "AfterEachHook",
     "ArpResolutionFailure",

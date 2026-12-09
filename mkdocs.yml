@@ -90,7 +90,6 @@ nav:
   - Inspector JSON: inspector-json.md
   - Inspector (target specification): inspector.md
   - Measurements: measurements.md
-  - JUnit XML: junit-xml.md
   - hilt run: hilt-run.md
   - hilt new: hilt-new.md
   - hilt-check: hilt-check.md

@@ -9,6 +9,7 @@ from typing import Literal, cast
 
 from jsonschema import Draft202012Validator
 
+from hilt.results import FORMAT_VERSION as RESULT_FORMAT_VERSION
 from hilt.run_data import JsonObject, JsonValue
 
 
@@ -31,7 +32,10 @@ class RecordSchema:
 def _validator(kind: Literal["artifact", "result", "timeline"]) -> Draft202012Validator:
     # Cache by record kind, never by reader identity: cursor changes must not retain
     # a growing collection of reader instances merely to reuse three fixed schemas.
-    path = distribution("open-hilt").locate_file(f"hilt_data/{kind}-v1.schema.json")
+    # Result version 2 is the only result this release reads. Timeline and artifact
+    # envelopes stay at version 1; the records version independently.
+    version = RESULT_FORMAT_VERSION if kind == "result" else 1
+    path = distribution("open-hilt").locate_file(f"hilt_data/{kind}-v{version}.schema.json")
     schema = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)

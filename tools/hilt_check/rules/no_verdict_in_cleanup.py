@@ -5,9 +5,11 @@ logged and swallowed so a teardown bug cannot forge or mask a hardware verdict.
 ``return PASS`` or ``raise TestFailure`` in that method is a copy-paste from a test
 method that silently does nothing the Floor Technician can act on.
 
-Two findings, two messages:
+Three findings, three messages:
 
 - ``return PASS`` (bare or module-qualified) — pass logic in the wrong phase.
+- ``return SKIPPED(...)`` — a skip nobody will read. Only a test method may skip
+  (issue #186); by ``cleanup`` the node has its state.
 - ``raise TestFailure(...)`` — a Fail assertion the framework will not propagate.
 
 Not flagged: a plain ``ValueError`` / ``RuntimeError`` in ``cleanup`` (logged, and
@@ -27,6 +29,7 @@ from hilt_check.model import Rule, SuiteModule, Violation
 
 _CLEANUP = "cleanup"
 _PASS = "PASS"
+_SKIPPED = "SKIPPED"
 _TEST_FAILURE = "TestFailure"
 
 
@@ -51,12 +54,21 @@ class NoVerdictInCleanupRule(Rule):
         self, module: SuiteModule, cleanup: ast.FunctionDef | ast.AsyncFunctionDef
     ) -> Iterable[Violation]:
         for node in ast.walk(cleanup):
-            if isinstance(node, ast.Return) and _returns_pass(node):
+            if isinstance(node, ast.Return) and returns_sentinel(node, _PASS):
                 yield module.violation(
                     node,
                     self.code,
                     "cleanup does not produce a verdict — its return is discarded. "
                     "Move pass logic to a test method; cleanup restores hardware state",
+                )
+                continue
+            if isinstance(node, ast.Return) and returns_sentinel(node, _SKIPPED):
+                yield module.violation(
+                    node,
+                    self.code,
+                    "cleanup cannot skip — its return is discarded and the node already "
+                    'has its state. Return SKIPPED("why") from the test method whose '
+                    "claim this unit does not need",
                 )
                 continue
             if isinstance(node, ast.Raise) and _raised_constructor_name(node) == _TEST_FAILURE:
@@ -69,14 +81,16 @@ class NoVerdictInCleanupRule(Rule):
                 )
 
 
-def _returns_pass(node: ast.Return) -> bool:
+def returns_sentinel(node: ast.Return, sentinel: str) -> bool:
+    """Whether ``node`` returns ``sentinel``, bare, module-qualified, or called."""
     value = node.value
     if isinstance(value, ast.Call):
-        # ``return PASS({...})`` carries evidence; it is still a PASS (issue #118).
+        # ``return PASS({...})`` carries evidence and ``return SKIPPED("why")`` a
+        # reason; each is still its sentinel (issues #118, #186).
         value = value.func
     if isinstance(value, ast.Name):
-        return value.id == _PASS
-    return isinstance(value, ast.Attribute) and value.attr == _PASS
+        return value.id == sentinel
+    return isinstance(value, ast.Attribute) and value.attr == sentinel
 
 
 def _raised_constructor_name(node: ast.Raise) -> str | None:
