@@ -36,9 +36,13 @@ leave a fresh Unreleased section above it. Use the
   author's bug: the node is Fail under the `CONTRACT VIOLATION` banner with
   `bug: true`, and the message carries the correction, `return SKIPPED("why")`. The
   bare word is not a `Verdict`, so pyright refuses it under `-> Verdict` first.
-- A skipped claim carries no evidence and is not held to its `@evidence` declaration
-  (#186). The reason is its record. It is masked by the run's redaction like any other
-  published line, and the node's timeline carries `Skipped: <reason>` at `info`.
+- A skipped claim is not held to its `@evidence` declaration, and may carry evidence
+  of its own by keyword: `SKIPPED("why", evidence={...})`, as `TestFailure` spells it
+  (#186). The payload is validated like any other and recorded as the node's
+  `evidence`; a value that is not JSON, or a key that shadows a ctx entry, is a
+  `ContractViolation` Fail. `SKIPPED("why")({...})` is a `TypeError`. The reason is
+  still required. It is masked by the run's redaction like any other published line,
+  and the node's timeline carries `Skipped: <reason>` at `info`.
 - `hilt run` exits `4` when the root settles Skipped, and the verdict line prints the
   reason: `hilt run: <node>: Skipped (<reason>)` (#186). Nothing passed and nothing
   failed, so the status is neither `0` nor `1`, and a station script cannot take a run

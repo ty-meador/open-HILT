@@ -108,10 +108,34 @@ class TestSkipSentinel:
             verdict._skip_reason = None  # pyright: ignore[reportPrivateUsage]
         assert verdict.skipped
 
+    def test_a_skip_carries_evidence_handed_to_it_by_keyword(self) -> None:
+        # Ty's ruling of 2026-12-08. What the claim read on the way to deciding leaves
+        # with the skip, spelled as a failure spells it.
+        readings = {"board_rev": "C"}
+        verdict = SKIPPED(_NO_BRIDGE, evidence=readings)
+        readings["board_rev"] = "A"
+
+        assert verdict.skipped
+        assert verdict.skip_reason == _NO_BRIDGE
+        # A detached, read-only copy, as a pass carries.
+        assert verdict.evidence == {"board_rev": "C"}
+        with pytest.raises(TypeError):
+            verdict.evidence["board_rev"] = "A"  # pyright: ignore[reportOptionalSubscript, reportIndexIssue]
+        assert repr(verdict) == f"SKIPPED({_NO_BRIDGE!r}, evidence={{'board_rev': 'C'}})"
+
+    def test_a_skip_with_evidence_survives_pickle_with_what_it_carried(self) -> None:
+        restored = pickle.loads(pickle.dumps(SKIPPED(_NO_BRIDGE, evidence={"board_rev": "C"})))
+
+        assert isinstance(restored, Verdict)
+        assert restored.skipped
+        assert restored.skip_reason == _NO_BRIDGE
+        assert restored.evidence == {"board_rev": "C"}
+
     def test_a_skip_cannot_be_called_for_evidence(self) -> None:
-        # On a pass the call mints a carrying verdict. A claim that did not apply has
-        # no readings, and a skip that could be called would turn into a pass.
-        with pytest.raises(TypeError, match="carries no evidence"):
+        # On a pass the call mints a carrying verdict, and a skip that answered the
+        # same call would leave as a pass. A skip takes its evidence by keyword, and
+        # the refusal says so.
+        with pytest.raises(TypeError, match=r'SKIPPED\("why", evidence=\{\.\.\.\}\)'):
             SKIPPED(_NO_BRIDGE)({"volts": 12.1})
 
 
@@ -156,15 +180,96 @@ class TestSkippedClaim:
         assert target.state is State.PASS
         assert target.skip_reason is None
 
-    async def test_a_skipped_claim_carries_no_evidence_and_owes_none(self) -> None:
+    async def test_a_skipped_claim_owes_no_evidence(self) -> None:
         # The claim declares `bridge_version`. A pass without it is not a pass; a skip
-        # took no reading, and its reason is the whole of its record.
+        # did not take that reading and is not held to the declaration.
         result = await _Flash(name="unit", bridge=SKIPPED(_NO_BRIDGE)).run()
 
         bridge = _root(result.summary_tree).children[0]
         assert bridge.state is State.SKIPPED
         assert bridge.evidence is None
         assert bridge.evidence_declared == ("bridge_version",)
+
+    async def test_a_skipped_claim_may_carry_what_it_read(self) -> None:
+        # Ty's ruling of 2026-12-08. The key is not the declared one: the declaration
+        # says what a pass carries, and a skip records what it was handed.
+        skip = SKIPPED(_NO_BRIDGE, evidence={"board_rev": "C"})
+        suite = _Flash(name="unit", bridge=skip)
+        result = await suite.run()
+
+        bridge, target = _root(result.summary_tree).children
+        assert result.state is State.PASS
+        assert (bridge.state, bridge.skip_reason) == (State.SKIPPED, _NO_BRIDGE)
+        assert bridge.failure is None
+        assert bridge.evidence == {"board_rev": "C"}
+        assert bridge.evidence_declared == ("bridge_version",)
+        # The sequence goes on past it as past any skip.
+        assert target.state is State.PASS
+        assert suite.ran == ["flash-bridge", "flash-target"]
+
+        payload = json.loads(json.dumps(result.to_json()))
+        recorded = payload["summary_tree"]["children"][0]["children"][0]
+        assert (recorded["state"], recorded["evidence"]) == ("Skipped", {"board_rev": "C"})
+        validator = Draft202012Validator(json.loads(_RESULT_SCHEMA.read_text()))
+        assert validator.is_valid(payload)  # pyright: ignore[reportUnknownMemberType]
+
+    async def test_evidence_on_a_skip_is_held_to_the_contract_like_any_other(self) -> None:
+        # Published evidence is published evidence. A value that cannot be written is
+        # the author's bug on a skip as on a pass, and the node does not read Skipped.
+        skip = SKIPPED(_NO_BRIDGE, evidence={"handle": object()})
+        result = await _Flash(name="unit", bridge=skip).run()
+
+        bridge, target = _root(result.summary_tree).children
+        assert result.state is State.FAIL
+        assert bridge.state is State.FAIL
+        assert bridge.skip_reason is None
+        assert bridge.evidence is None
+        failure = bridge.failure
+        assert isinstance(failure, ContractViolation)
+        assert failure.is_bug
+        assert failure.to_json()["key"] == "handle"
+        assert target.state is None
+
+    async def test_evidence_on_a_skip_may_not_reuse_a_ctx_key(self) -> None:
+        class Rev(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"board_rev": "C"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("flash-bridge", self._flash_bridge)
+
+            async def _flash_bridge(self, utils: TestUtils) -> Verdict:
+                return SKIPPED(_NO_BRIDGE, evidence={"board_rev": utils.ctx["board_rev"]})
+
+        result = await Rev(name="unit").run()
+
+        bridge = result.summary_tree.children[0]
+        assert bridge.state is State.FAIL
+        failure = bridge.failure
+        assert isinstance(failure, ContractViolation)
+        assert failure.to_json()["key"] == "board_rev"
+        assert "shadows a ctx key" in str(failure)
+
+    async def test_evidence_on_a_skip_is_masked_like_any_other(self) -> None:
+        class Login(TestComponent):
+            redact_ctx = ("password",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"password": "hunter2-not-for-the-record"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, utils: TestUtils) -> Verdict:
+                tried = f"tried {utils.ctx['password']}"
+                return SKIPPED("this unit has no console", evidence={"attempt": tried})
+
+        result = await Login(name="unit").run()
+
+        login = result.summary_tree.children[0]
+        assert login.state is State.SKIPPED
+        assert login.evidence == {"attempt": "tried <REDACTED>"}
+        assert "hunter2" not in json.dumps(result.to_json())
 
     async def test_the_record_publishes_the_reason_on_the_node(self) -> None:
         result = await _Flash(name="unit", bridge=SKIPPED(_NO_BRIDGE)).run()

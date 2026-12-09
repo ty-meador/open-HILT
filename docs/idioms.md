@@ -64,8 +64,9 @@ async def _check_voltage(self, utils: TestUtils) -> Verdict:
   `ContractViolation` naming the leaf and the key. Extra keys are allowed; the
   declaration is a floor. A failure is not held to it, since a failure may fire before
   every reading was taken; it records what it is handed. A skip is not held to it
-  either: `SKIPPED("why")` took no reading, and the reason is its record (see
-  *A Step Some Units Need* below).
+  either: it did not take the declared readings. It records what it is handed,
+  `SKIPPED("why", evidence={...})`, and with nothing handed the reason is its record
+  (see *A Step Some Units Need* below).
 - The payload is validated entry by entry. A value that is not JSON, or a key that shadows
   a ctx entry or the framework-owned `measurements` slot, is a `ContractViolation` naming
   the key. Nothing is stripped silently.
@@ -503,15 +504,21 @@ class FirmwareLoad(TestComponent):
   as "not 1.x" alone would have read an empty answer from a failed command as
   permission to flash.
 - **The reason is required, and it is written for the technician.** Say what was read
-  on the unit and why that means the step does not apply. It is the whole record of the
-  skip: the Inspector draws it on the row, `hilt run` prints it on the verdict line, and
+  on the unit and why that means the step does not apply. It is what the technician
+  reads of the skip: the Inspector draws it on the row, `hilt run` prints it on the verdict line, and
   the node's log carries `Skipped: <reason>`. The bare word `SKIPPED`, an empty or blank
   reason, and a reason that is not a string are each a `ContractViolation` Fail whose
   message shows the fix. Pyright refuses the bare word under `-> Verdict` before the
   bench does: `SKIPPED` is a verdict only once it is called with its reason.
-- **A skipped claim owes no evidence.** `_flash_bridge_fw` declares `bridge_version` and
-  must carry it when it passes. On a unit it skips there is no reading to carry, and
-  the declaration is not held against it.
+- **A skipped claim owes no evidence, and may carry some.** `_flash_bridge_fw` declares
+  `bridge_version` and must carry it when it passes. On a unit it skips there is no
+  bridge version to carry, and the declaration is not held against it. A claim that
+  read something on the way to deciding may hand that back with the skip, by keyword,
+  the way a failure does:
+  `return SKIPPED("no battery fitted", evidence={"pack_sense_v": 0.02})`.
+  It is recorded as the row's evidence beside the reason. The example above
+  carries none: the version it decided on is already in the context, and an evidence
+  key may not reuse a ctx key.
 - **The sequence goes on.** A Skipped child does not stop a `sequence`, because the
   steps after it are still owed. Fail and Aborted stop it.
 - **The parent does not read Skipped because one child did.** `FirmwareLoad` is Pass
@@ -647,7 +654,7 @@ evidence are the gateway's own, and the devices behind it are never asked.
 
 ## Pass/Fail/Aborted/Skipped Contract
 - A test method returning `PASS`, or `PASS(evidence)` with its readings → test passes (state `Pass`). The check is `isinstance(result, Verdict)`, and only `PASS` and `SKIPPED("why")` mint one. The string `"PASS"` does not pass, and a `PASS` missing a key its `@evidence` declared is a contract violation, not a pass.
-- A test method returning `SKIPPED("why")` → the claim does not apply to this unit (state `Skipped`), and the reason is its record. Only a test method returns it: from `configure()` it is a `ContractViolation` Fail that names the test method as the place for it. A skip with no usable reason (the bare word `SKIPPED`, an empty or blank string, a value that is not a string) → `ContractViolation` Fail (`bug: true`) whose message shows the fix
+- A test method returning `SKIPPED("why")` → the claim does not apply to this unit (state `Skipped`), and the reason is its record, with any `evidence=` it was handed. Only a test method returns it: from `configure()` it is a `ContractViolation` Fail that names the test method as the place for it. A skip with no usable reason (the bare word `SKIPPED`, an empty or blank string, a value that is not a string) → `ContractViolation` Fail (`bug: true`) whose message shows the fix
 - A test method raising `TestFailure` (or subclass) → test fails with structured data (state `Fail`)
 - A test method raising any other exception → `ContractViolation` Fail (banner `CONTRACT VIOLATION`, `bug: true`): the developer didn't model this failure mode. The node's log carries the traceback under the banner, starting at the suite's own code
 - A test method returning anything that is not a verdict (including falling through with `None`) → node-local `Aborted`. No verdict was produced, so the framework refuses to forge one. Siblings are unaffected.

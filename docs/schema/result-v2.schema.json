@@ -242,7 +242,7 @@
         "evidence": {
           "type": ["object", "null"],
           "additionalProperties": true,
-          "description": "The readings this leaf's verdict carried (PASS(evidence) or TestFailure(..., evidence=...)), validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none (issue #118)."
+          "description": "The readings this leaf's verdict carried (PASS(evidence), TestFailure(..., evidence=...), or SKIPPED(reason, evidence=...)), validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none (issue #118). A Skipped leaf owes none and may carry some."
         },
         "evidence_declared": {
           "type": ["array", "null"],

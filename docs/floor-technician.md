@@ -132,7 +132,7 @@ the screen are worth knowing before you need them:
 |---|---|
 | `format_version` | Read this first. Version `2` is this page. A number you do not know is not a result you can guess at — refuse it and get a decoder that names the versions it accepts. |
 | `state` | The root verdict: `Pass`, `Fail`, `Aborted`, or `Skipped`. This is the first word of the recovery protocol. |
-| `skip_reason` | Why the root is `Skipped`, in the developer's words, or `null` in every other state. It is the whole record of a skip: there is no failure and no evidence to read beside it. |
+| `skip_reason` | Why the root is `Skipped`, in the developer's words, or `null` in every other state. It is what to read first on a skip. There is no failure beside it. A skipped check may also carry readings, in its own `evidence`, when the developer chose to keep what was read. |
 | `failure` | Why this node is not Pass, or `null`. Shape below. |
 | `timeout` | `null` unless a time budget determined or contributed to this state. Shape below. |
 | `test_case` | Stable name of this node. The root's name is usually the suite class name. |

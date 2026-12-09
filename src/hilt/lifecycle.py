@@ -386,9 +386,9 @@ class Outcome:
     """Structured time-budget evidence when a clock settled this node."""
 
     evidence: JsonObject | None = None
-    """The detached, validated readings the verdict carried: `PASS(evidence)` or
-    `TestFailure(..., evidence=...)`. `None` when the verdict carried none or the node
-    settled without one."""
+    """The detached, validated readings the verdict carried: `PASS(evidence)`,
+    `TestFailure(..., evidence=...)`, or `SKIPPED("why", evidence=...)`. `None` when
+    the verdict carried none or the node settled without one."""
 
     skip_reason: str | None = None
     """Why the node is Skipped, already masked against the run's secrets. `None` in
@@ -420,7 +420,7 @@ class EvidenceContract:
         """The first way `payload` breaks this contract, or `None`.
 
         `held` is whether the declaration applies: a `PASS` is held to it, a
-        `TestFailure` is not.
+        `TestFailure` and a `SKIPPED` are not.
         """
         invalid = invalid_evidence_key(payload)
         if invalid is not None:
@@ -713,10 +713,29 @@ class ChildBoundary:
         # The bare word carries no reason; a minted skip carries whatever was written.
         reason: object = getattr(result, "skip_reason", None)
         if isinstance(reason, str) and reason.strip():
+            payload = cast("Verdict[Mapping[str, object]]", result).evidence
+            evidence: JsonObject | None = None
+            if payload is not None:
+                # The declaration says what a pass must carry. A skip did not take
+                # those readings, so it is not held to it, as a failure is not. What
+                # it does carry is published, and so is held to the rest of the
+                # contract like any other evidence.
+                violation = self._evidence_contract.violation(self._node, payload, held=False)
+                if violation is not None:
+                    self._logger.error("%s", violation.fail_message)
+                    return Outcome(slot, self._node, State.FAIL, failure=violation, value=result)
+                evidence = self._evidence_json(payload)
             # The reason is the record, and it is published like any other line.
             masked = reason if self._redactions is None else self._redactions.mask(reason)
             self._logger.info("Skipped: %s", masked)
-            return Outcome(slot, self._node, State.SKIPPED, value=result, skip_reason=masked)
+            return Outcome(
+                slot,
+                self._node,
+                State.SKIPPED,
+                value=result,
+                skip_reason=masked,
+                evidence=evidence,
+            )
         written = "SKIPPED" if reason is None else f"SKIPPED({reason!r})"
         violation = ContractViolation(
             self._node,

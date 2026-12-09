@@ -242,7 +242,7 @@ Every `summary_tree` node contains exactly these version-2 fields:
 | `timeout` | object or null | Structured time-budget evidence for this exact node. |
 | `log_path` | string or null | POSIX path of this node's `timeline.jsonl`, relative to the run directory. Null when the node never ran or when its records rolled up into an ancestor. |
 | `children` | array | Ordered child nodes. Groups retain declaration order after settlement. |
-| `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})` or `TestFailure(..., evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none; a `Skipped` leaf took no reading and carries none. |
+| `evidence` | object or null | The readings this leaf's verdict carried: `PASS({...})`, `TestFailure(..., evidence={...})`, or `SKIPPED("why", evidence={...})`, validated entry by entry and detached. Null on a node that is not a leaf, that never ran, or whose verdict carried none. A `Skipped` leaf owes none and usually has none; when its author handed some back, it is here. |
 | `evidence_declared` | array of string or null | The keys the leaf's `@evidence` declaration promised on `PASS`, in declaration order. A declared key absent from `evidence` is a reading that was not taken; show it by name. Null when the node is not a leaf or declared nothing. |
 | `measurements` | array or null | Every `utils.measure` call this node recorded, in call order, as measurement objects (`docs/measurements.md`). An array on every node that ran, empty when it measured nothing; null when the node never ran, matching `state`. A measurement does not satisfy an `@evidence` declaration and `in_limits: false` is not a Fail. |
 

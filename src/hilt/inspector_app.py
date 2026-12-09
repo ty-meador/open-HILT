@@ -153,7 +153,7 @@ def _row_text(display: RowDisplay) -> Text:
     text.append("  ")
     text.append(display.label, style=display.style)
     if display.skip_reason is not None:
-        # The reason is the whole record of a skip. It sits on the row so the
+        # The reason is what a skip says for itself. It sits on the row so the
         # technician reads why beside the word, without opening the log.
         text.append(f": {display.skip_reason}", style=display.style)
     if display.changed:
