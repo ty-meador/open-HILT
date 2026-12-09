@@ -509,6 +509,11 @@ re-run of a node above it may have left a log on that row; the pane does not ope
 log in place of the sentence, because what the technician last asked of the row is
 answered first. The same holds for a re-run that did not settle.
 
+When the picked node is the one that went, its row is no longer drawn and the cursor
+moves to the nearest row that is. The sentence is shown there, still naming the node
+that was picked, so the technician is never left reading an older log under an Enter
+that ran nothing.
+
 The saved run is untouched. A change elsewhere in the tree refuses nothing: the
 technician asked about one node (Ty's ruling of 2026-12-07).
 

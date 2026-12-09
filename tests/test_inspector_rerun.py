@@ -628,6 +628,47 @@ class TestTheSuiteChangedSinceTheTabOpened:
         assert await session.select(PROBE) is not None
         assert saved_bytes(saved.run_root) == archive
 
+    async def test_a_refusal_is_answered_where_the_cursor_rests_when_the_picked_row_is_gone(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's fifth review of !241. The group is re-run, so each of its rows holds
+        # a log. Then the suite stops declaring the group's last step, and Enter is
+        # pressed on that step. Its row is not drawn any more, so the cursor is carried
+        # to the step beside it, and that row has a log of its own from the earlier
+        # re-run. The refusal must be what that row answers with, or the technician
+        # reads an old chronology under an Enter that ran nothing.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        await session.run(1)
+        assert await session.select(PROBE) is not None
+        station.calls.clear()
+        archive = saved_bytes(saved.run_root)
+
+        station.part = "left only"
+        await session.run(PROBE)
+
+        assert station.calls == []
+        # The sentence still names the step that was picked, by the path it had.
+        assert session.diagnostic == (
+            "You selected unit/ports/probe. ports has changed since this run was saved "
+            "and no longer has probe in the same place, so nothing was run. ports now "
+            "contains: read left."
+        )
+        assert _names(session) == ["unit", "ports", "read left"]
+        assert session.tree.selected.index == LEFT
+        assert (_partial(session, 0), _partial(session, 1)) == (True, True)
+        assert await session.select(LEFT) is None
+        # The rows above keep their logs, and coming back finds the sentence again.
+        assert await session.select(1) is not None
+        assert await session.select(LEFT) is None
+        assert saved_bytes(saved.run_root) == archive
+
+        # The next Enter is a new question, and the row opens its log again.
+        await session.run(LEFT)
+        assert session.diagnostic is None
+        assert station.calls == ["left"]
+        assert await session.select(LEFT) is not None
+
     async def test_a_group_s_pass_is_a_verdict_again_when_its_steps_come_back(
         self, tmp_path: Path
     ) -> None:

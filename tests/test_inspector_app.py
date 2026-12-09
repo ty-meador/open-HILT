@@ -475,6 +475,67 @@ class TestTheBranchThatDiffers:
             assert _selected(app) == "ports"
             assert app.log_lines[0].startswith(refusal)
 
+    @pytest.mark.parametrize("earlier", ["unit", "ports"])
+    async def test_a_refusal_is_on_screen_when_the_picked_row_is_gone(
+        self, tmp_path: Path, earlier: str
+    ) -> None:
+        # Ikora's fifth review of !241. An earlier re-run, of the suite or of the
+        # group, leaves a log on every step. The suite then stops declaring the
+        # group's last step and Enter is pressed on it. The row goes, the cursor is
+        # carried to the step beside it, and that step has an older log. The header
+        # must hold the refusal there, straight after Enter and again on coming back.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+        to_earlier = ("down",) if earlier == "ports" else ()
+        to_probe = ("down",) * (3 - len(to_earlier))
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", *to_earlier, "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.press(*to_probe)
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert station.calls == ["left", "probe"]
+            assert any("Reading probe" in line for line in app.log_lines)
+            station.calls.clear()
+            archive = saved_bytes(saved.run_root)
+
+            station.part = "left only"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert saved_bytes(saved.run_root) == archive
+            assert [_row_name(line) for line in app.tree_lines] == ["unit", "ports", "read left"]
+            assert _selected(app) == "read left"
+            assert app.tree_lines[0].endswith("unit  partly re-run")
+            assert app.tree_lines[1].endswith("ports  partly re-run")
+            # The step that was picked is named by the path it had, on the row the
+            # cursor was carried to, and nothing of the older log is under it.
+            refusal = (
+                "log: You selected unit/ports/probe. ports has changed since this run was "
+                "saved and no longer has probe in the same place, so nothing was run."
+            )
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
+            # The group above still opens the chronology of the earlier re-run.
+            await pilot.press("up")
+            await pilot.pause()
+            assert _selected(app) == "ports"
+            owner = "unit" if earlier == "unit" else "unit/ports"
+            assert app.log_lines[0].startswith(f"log: {owner}")
+            assert any("Reading probe" in line for line in app.log_lines)
+
+            # Coming back does not swap the sentence for the older log.
+            await pilot.press("down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
     def test_the_mark_is_its_own_colour_and_never_a_state_colour(self) -> None:
         display = RowDisplay(
             name="read right",

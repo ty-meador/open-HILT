@@ -159,8 +159,9 @@ class RerunSession:
         self._records: dict[int, RerunRecord] = {}
         self._selections: dict[Positions, InspectorSelection] = {}
         self._view: SelectionView | None = None
-        # Where the technician last pressed Enter, while ``diagnostic`` holds what
-        # came of it. See ``select``.
+        # The row that answers for the last Enter while ``diagnostic`` holds what came
+        # of it: the pressed row, or the one the cursor was carried to when the
+        # pressed row is no longer drawn. See ``select`` and ``_answering_place``.
         self._answered_at: Positions | None = None
 
     @property
@@ -261,7 +262,7 @@ class RerunSession:
         finally:
             self.running = None
             if self.diagnostic is not None:
-                self._answered_at = place
+                self._answered_at = self._answering_place(place)
 
     def interrupt(self) -> None:
         """Stop the live re-run the way an operator at the station would.
@@ -278,11 +279,11 @@ class RerunSession:
     async def select(self, index: int) -> SelectionView | None:
         """Rest the bench cursor on ``index`` and load its re-run chronology, if it has one.
 
-        The row where the last Enter ended in a ``diagnostic`` gives no chronology
-        while that diagnostic stands. An earlier re-run of a node above it may have
-        left a log on the row, and the pane would open that log and say nothing of
-        the re-run that was just refused or did not settle. What the technician last
-        asked of this row is answered first; the next Enter clears it.
+        The row that answers for the last Enter gives no chronology while that Enter's
+        ``diagnostic`` stands. An earlier re-run of a node above it may have left a
+        log on the row, and the pane would open that log and say nothing of the
+        re-run that was just refused or did not settle. What the technician last
+        asked is answered first; the next Enter clears it.
         """
         self.tree.select(index)
         record = self._records.get(index)
@@ -304,6 +305,22 @@ class RerunSession:
         self._records.clear()
         self._selections.clear()
         self._view = None
+
+    def _answering_place(self, pressed: Positions) -> Positions:
+        """The row that shows what came of the Enter pressed at ``pressed``.
+
+        It is the pressed row for as long as the bench draws a row in that place. A
+        refusal may be the news that the row is gone: the suite no longer declares
+        it, and the redraw has carried the cursor to a row that is still there. The
+        sentence belongs under the cursor then, because that is the row the
+        technician is left looking at, and a log an earlier re-run left on it would
+        otherwise open over an Enter that ran nothing (Ikora's fifth review of !241).
+        The sentence itself still names the node that was picked.
+        """
+        places = row_positions(self.tree.rows)
+        if pressed in places:
+            return pressed
+        return places[self.tree.selected.index]
 
     def _reset_scratch(self, place: Positions) -> Path:
         if self._root is None:

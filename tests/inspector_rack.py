@@ -327,6 +327,10 @@ class Station:
                 self._part = station.part
 
             def build_suite(self) -> TestComponent:
+                if self._part == "left only":
+                    # The group's last step is gone and nothing stands in its place:
+                    # a cursor that was on "probe" has no row left to stay on.
+                    return self.sequence("ports", [self.test("read left", self._left)])
                 probe = self.test("probe", self._read, "probe")
                 if self._part == "A":
                     return self.sequence("ports", [self.test("read left", self._left), probe])

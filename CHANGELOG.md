@@ -62,7 +62,8 @@ leave a fresh Unreleased section above it. Use the
   was re-run reads `partly re-run`, and so does every row above it: the state it held
   was earned by steps the row no longer shows. A re-run that is refused, or does not
   settle, is answered in the log pane on the pressed row until the next Enter, also
-  where an earlier re-run left a log on that row.
+  where an earlier re-run left a log on that row. When the pressed row is itself gone
+  from the suite, the answer is shown on the row the cursor moves to.
 - Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
   reads why beside the word without opening the log (#186). `h` still hides Pass rows
   only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and
