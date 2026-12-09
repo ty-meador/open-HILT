@@ -87,8 +87,8 @@ class Redactions:
     A value is registered when it enters a context under a redacted key. Only a
     non-empty ``str`` is a needle: a number or a handle under a redacted key is still
     shown as :data:`REDACTED` in the ctx view, but there is no text to hunt for
-    elsewhere. Longer secrets are replaced first so a secret that contains another is
-    masked whole.
+    elsewhere. Longer secrets are searched for first so a secret that contains another
+    is masked whole.
     """
 
     __slots__ = ("_values",)
@@ -108,11 +108,27 @@ class Redactions:
         self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
 
     def mask(self, text: str) -> str:
-        """Return ``text`` with every registered secret replaced by :data:`REDACTED`."""
+        """Return ``text`` with every registered secret replaced by :data:`REDACTED`.
+
+        A secret is looked for in ``text`` as it was given and never in a marker this
+        call writes, so a secret the marker's own letters spell cannot cut into one.
+        A marker already in ``text`` is text like any other and is searched.
+        """
+        # Most text holds no secret. It goes back as the object it came in as, so a
+        # ``str`` subclass in a record keeps its type and nothing is cut up to find
+        # that out.
+        if not any(value in text for value in self._values):
+            return text
+        # The markers are written once, after the last search. Written as each secret
+        # is found, a marker would be text to the next search: with ``hunter2`` and
+        # ``RED`` registered, ``pw=hunter2`` would be recorded as
+        # ``pw=<<REDACTED>ACTED>`` (issue #181). Markers that arrive in ``text`` are
+        # not set aside. A credential that contains one would be split there, match
+        # in neither half, and be written back verbatim.
+        pieces = [text]
         for value in self._values:
-            if value in text:
-                text = text.replace(value, REDACTED)
-        return text
+            pieces = [part for piece in pieces for part in piece.split(value)]
+        return REDACTED.join(pieces)
 
     def mask_json(self, value: Any) -> Any:
         """Return a copy of a JSON-shaped value with every secret string masked.

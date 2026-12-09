@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from hilt import (
     TestUtils,
     Verdict,
 )
+from hilt.errors import bind_redactions
 from hilt.lifecycle import ChildBoundary, Slot, State
 from hilt.redaction import REDACTED, Redactions, compile_redact_ctx, key_is_redacted
 from hilt.run_data import snapshot_run_data
@@ -271,6 +273,17 @@ class TestRedactions:
         redactions.register("abcdef")
         assert redactions.mask("x abcdef y abc z") == f"x {REDACTED} y {REDACTED} z"
 
+    def test_text_that_holds_no_secret_is_returned_as_the_object_it_was(self) -> None:
+        # A ``str`` subclass an author puts in a record is still that type after the
+        # mask has looked at it and found nothing.
+        class Mode(StrEnum):
+            FAST = "fast"
+
+        redactions = Redactions()
+        redactions.register("s3cret")
+        assert redactions.mask(Mode.FAST) is Mode.FAST
+        assert redactions.mask_json({"mode": Mode.FAST})["mode"] is Mode.FAST
+
     def test_mask_json_reaches_nested_strings_and_leaves_the_rest(self) -> None:
         redactions = Redactions()
         redactions.register("s3cret")
@@ -342,6 +355,13 @@ class TestCtxView:
         ctx, redactions = self._context({"sid": _SID, "measurements": [_SID]})
         view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
         assert view == {"measurements": [], "sid": REDACTED}
+
+    def test_the_marker_under_a_redacted_key_is_not_masked_again(self) -> None:
+        # ``RED`` is spelled by the marker the view writes for ``sid``. Masked again
+        # with the entries that follow, that marker read ``<<REDACTED>ACTED>``.
+        ctx, redactions = self._context({"sid": "RED", "note": "RED light"})
+        view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
+        assert view == {"measurements": [], "sid": REDACTED, "note": f"{REDACTED} light"}
 
     def test_a_merge_registers_every_string_under_a_redacted_key(self) -> None:
         ctx, redactions = self._context({"sid": _SID, "api_n": 7, "domain": "bench.example"})
@@ -427,6 +447,17 @@ class TestFailureMasking:
         asyncio.run(boundary.run(Slot.TEST_METHOD, raise_it()))
         assert _SID not in str(outer)
         assert _SID not in str(inner)
+
+    def test_a_marker_in_a_failures_text_is_not_rewritten_by_a_second_secret(self) -> None:
+        # Issue #181 on the other authored text: a failure renders through the same
+        # mask as a log line.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        failure = TestFailure("login refused pw=hunter2")
+        bind_redactions(failure, redactions)
+        assert str(failure) == f"login refused pw={REDACTED}"
+        assert repr(failure) == f"TestFailure('login refused pw={REDACTED}')"
 
     def test_an_unbound_failure_renders_as_written(self) -> None:
         failure = TestFailure(f"refused {_SID}")
@@ -596,6 +627,42 @@ class TestRecordContainment:
         assert login.failure is not None
         assert str(login.failure) == f"FTL refused session {REDACTED}"
         assert login.failure.to_json()["received"] == REDACTED
+
+    async def test_a_marker_just_written_is_not_rewritten_by_a_second_secret(
+        self, tmp_path: Path
+    ) -> None:
+        # The reproduction of issue #181. The marker written over ``hunter2`` spells
+        # ``RED``, and a mask that searched what it had written recorded
+        # ``pw=<<REDACTED>ACTED>`` in the log and in the failure alike.
+        class Suite(TestComponent):
+            redact_ctx = ("pw", "tag")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "tag": "RED"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("login", self._login)
+
+            async def _login(self, utils: TestUtils) -> Verdict:
+                utils.logger.info("pw=hunter2")
+                raise TestFailure("pw=hunter2", "200", "401")
+
+        result = await Suite(name="pihole").run()
+
+        assert result.state is State.FAIL
+        assert result.run_data == {"measurements": [], "pw": REDACTED, "tag": REDACTED}
+        messages = [
+            json.loads(line)["message"]
+            for path in (tmp_path / "artifacts").rglob("timeline.jsonl")
+            for line in path.read_text().splitlines()
+        ]
+        assert f"pw={REDACTED}" in messages
+        assert not any("<<" in message for message in messages)
+        login = (
+            result.summary_tree.children[0] if result.summary_tree.children else result.summary_tree
+        )
+        assert login.failure is not None
+        assert str(login.failure) == f"pw={REDACTED}"
 
     async def test_a_nested_suite_secret_is_masked_run_wide(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

@@ -194,7 +194,16 @@ leave a fresh Unreleased section above it. Use the
   key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
   was written to `result.json` as it stood, while the log beside it showed
   `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
-  name, as the Evidence Contract already said (#180).
+  name, as the Evidence Contract already said (#180). The `<REDACTED>` a redacted key
+  shows is not masked again, so a secret its letters spell, such as `RED`, does not
+  turn it into `<<REDACTED>ACTED>`.
+- A secret that the marker's own letters spell no longer cuts into a marker another
+  secret has just become. With `hunter2` and `RED` both redacted, the log line
+  `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
+  the same way. Both now read `pw=<REDACTED>`. No secret was published either way.
+  A marker already in the text when it is masked is still searched like any other
+  text: set aside, it would split a credential that contains one, neither half would
+  match, and the credential would be written as it stood (#181).
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).
