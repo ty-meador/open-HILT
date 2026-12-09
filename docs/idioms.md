@@ -431,11 +431,24 @@ class FirmwareLoad(TestComponent):
             "no version was read" if version is None else version,
         )
 
+    def _require_version(self, utils: TestUtils) -> str:
+        # The Inspector can re-run one flash step alone, with no fw_version_check
+        # before it. Neither step writes to a unit whose version was never read, so
+        # each asks here first and fails on its own row.
+        version = utils.ctx.get("fw_version")
+        if not version:
+            raise TestFailure(
+                "no firmware version to flash by",
+                "a version read from the unit",
+                "no version was read",
+            )
+        return version
+
     @evidence("bridge_version")
     async def _flash_bridge_fw(self, utils: TestUtils) -> Verdict:
         # Skipped on the line that was read, never on one that merely was not 1.x:
         # fw_version_check admitted two answers and this is the other.
-        version = utils.ctx["fw_version"]
+        version = self._require_version(utils)
         if firmware_line(version) == TAKES_LATEST:
             return SKIPPED(f"firmware {version} takes the latest firmware directly")
         flashed = await utils.exec("fwtool flash bridge.bin")
@@ -456,6 +469,7 @@ class FirmwareLoad(TestComponent):
         )
 
     async def _flash_latest_fw(self, utils: TestUtils) -> Verdict:
+        self._require_version(utils)
         flashed = await utils.exec("fwtool flash latest.bin")
         if flashed.exit_code == 0:
             return PASS
@@ -469,13 +483,20 @@ class FirmwareLoad(TestComponent):
   and what was read, not as a suite that never started.
 - **A reading that was not taken is absent.** When the read fails or is cut short,
   `configure()` leaves `fw_version` out. It does not seed an empty string or a default
-  that a later step could take for an answer. `fw_version_check` reads it with
-  `.get()`, which is how a key that may be absent is read. The bridge step reads it
-  with `[]`: by then the check has passed, and a read of a key `configure()` did not
-  provide is a `ContractViolation` that names the key, never a guess.
+  that a later step could take for an answer. Every step that needs the version reads
+  it with `.get()`, which is how a key that may be absent is read.
 - **The check comes first, and the sequence is the gate.** A `sequence` stops at the
   first Fail, so a unit that fails `fw_version_check` leaves both flash steps pending
   and nothing is written to it.
+- **Each flash step still refuses a unit with no version.** The sequence gates the
+  flash only when the sequence runs. The Inspector's Re-Run executes one step alone
+  when the technician picks it, and then no check runs before it. So both flash steps
+  call `_require_version` first: with no version in the context the step fails on its
+  own row and issues no write. That is all a step checks for itself. Whether the
+  version is one this procedure knows is the claim `fw_version_check` makes, and a
+  technician who re-runs a flash step alone runs it on their own authority, without
+  that claim. Writing the check and the two refusals is the suite author's discipline;
+  the framework runs the step it is told to run (Ty's ruling of 2026-12-08).
 - **Skip on what was read, never on what was not.** The skip is what lets the latest
   firmware go on without the bridge, so it rests on a version the unit positively
   reported: `fw_version_check` admits 1.x and 2.x and nothing else. A condition written

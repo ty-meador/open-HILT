@@ -296,7 +296,7 @@ being a line that is missing.
 
 ```python
 async def _flash_bridge_fw(self, utils: TestUtils) -> Verdict:
-    version = utils.ctx["fw_version"]
+    version = self._require_version(utils)
     if version.startswith("2."):
         return SKIPPED(f"firmware {version} takes the latest firmware directly")
     ...
@@ -307,8 +307,13 @@ next step run without this one. `configure` collects the version and leaves it o
 the dict when the read failed; the first test in the sequence, `fw_version_check`,
 fails unless the version is there and is one you know, so neither flash step runs on a
 unit nobody identified. Written as "not 1.x" alone, an empty answer from a failed
-command would skip the bridge and flash the latest firmware anyway. `docs/idioms.md`
-has the whole suite.
+command would skip the bridge and flash the latest firmware anyway.
+
+The Inspector can re-run one step alone, and then the check does not run before it. So
+each flash step also asks for the version itself (`_require_version` above) and fails
+on its own row, writing nothing, when there is none. Writing the check and those two
+refusals is your job as the suite's author; the framework runs the step it is told to
+run. `docs/idioms.md` has the whole suite.
 
 `SKIPPED` is imported from `hilt` beside `PASS` and returned the same way. The reason
 is required, because it is all the technician has to go on. Only a test method returns

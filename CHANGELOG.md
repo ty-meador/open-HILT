@@ -120,7 +120,10 @@ leave a fresh Unreleased section above it. Use the
   the flash steps can act on, so the bridge is skipped only on a version the unit
   positively reported, and the bridge version is checked before it is published as
   evidence. As first written, an empty answer from a failed command read as "does not
-  need the bridge" and let the flash proceed.
+  need the bridge" and let the flash proceed. Each flash step also fails on its own
+  row, and writes nothing, when the context holds no version: the Inspector can re-run
+  one step alone, without the check before it. A step re-run alone on a version that
+  was read runs on the technician's authority.
 - `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
   Only a test method may skip; `cleanup`'s return is discarded and the node already
   has its state.
