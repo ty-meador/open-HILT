@@ -92,6 +92,15 @@ leave a fresh Unreleased section above it. Use the
   returns nothing, and a statement after the return. A choice that depends on the unit
   is not made in `build_suite`: that claim is declared on every unit and returns
   `SKIPPED`. A `build_suite` that is one `return` of a composition is still clean.
+- `build_suite` is called once for an instance and what it returned is kept (#186). It
+  used to be called again each time the tree was read: by a preview, by the
+  `run(subtree=...)` check, and by the lifecycle after `configure()`. `build_suite`
+  constructs the components it composes, and a constructor that reads the station's
+  part file (#185) could build another tree the second time, so a `run(subtree=...)`
+  or an Inspector re-run could execute a claim other than the one that was checked. The
+  tree that is previewed or checked is now the tree that runs, at every depth. A
+  `build_suite` that raises is asked again. Do not rely on how often or when it is
+  called; it may be called before `configure()`.
 - A class whose `build_suite` takes anything besides `self` is refused at class
   definition (#186). The composition is declared before `configure()` runs, so there is
   nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from

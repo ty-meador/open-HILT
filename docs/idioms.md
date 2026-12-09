@@ -579,7 +579,16 @@ called something, or read a local, the environment, a file, or the clock, could 
 those two callers two different trees. Two instances may still declare two trees, when
 `__init__` read something that changed in between, such as the station's part file. The
 Inspector's Re-Run builds a new instance for every re-run, so it looks for the picked
-node in each one before it runs. Within one instance, so could a read of
+node in each one before it runs.
+
+The framework calls `build_suite` once for an instance and keeps what it returned. A
+component that `build_suite` constructs is therefore constructed once, and its
+constructor reads the part file once. The tree that was previewed, or that Re-Run
+checked, is the tree that runs, at every depth, though the file changes while
+`configure()` waits on the fixture. Do not rely on `build_suite` being called more
+than once, or on when: it may be called before `configure()`.
+
+Within one instance, a different tree could also come from a read of
 `self.run_data` or `self.log_path`: they are attributes of `self`, and the run fills
 them in after the tree has been previewed. `hilt/pure-build-suite`
 flags all of that, and it flags a loop, a write to `self`, a filtered comprehension, a

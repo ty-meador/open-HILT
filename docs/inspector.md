@@ -488,8 +488,12 @@ The part file can change while the tab is open. Before a re-run touches the benc
 new suite is asked one question: is the pressed node still there, in the same place,
 with the same name and kind at every level above it, holding the same nodes beneath
 it. If it is, it runs, whatever else in the tree has changed, and its result is filed
-on its own row by that identity and never by row number. If it is not, nothing is
-executed and the pane says so in a sentence written for the technician:
+on its own row by that identity and never by row number. The suite that was asked is
+the suite that runs: the framework keeps the tree an instance declared, so a part file
+that changes after Enter, while a `configure()` on the way to the node is still
+waiting on the fixture, cannot put another claim in the pressed place. If the node is
+not there, nothing is executed and the pane says so in a sentence written for the
+technician:
 
 ```text
 You selected rack/network/ping. network has changed since this run was saved and no

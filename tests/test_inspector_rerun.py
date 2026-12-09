@@ -648,6 +648,74 @@ class TestTheSuiteChangedSinceTheTabOpened:
         assert [_state(session, index) for index in range(4)] == ["Pass"] * 4
         assert not any(_partial(session, index) for index in range(4))
 
+    async def test_a_nested_claim_replaced_during_configure_does_not_run(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's fourth review of !241. The picked claim sits in a component the
+        # suite composes, and that component's constructor reads the part file. The
+        # file says A when Enter checks the tree, and B by the time the parent's
+        # configure() has waited on the fixture. The lifecycle composed the child a
+        # second time there and ran "read right" where "read left" was picked.
+        part_file = {"part": "A", "after_the_fixture": "A"}
+        trace: list[str] = []
+
+        class Ports(TestComponent):
+            def __init__(self, *, name: str) -> None:
+                super().__init__(name=name)
+                self._part = part_file["part"]
+
+            def build_suite(self) -> TestComponent:
+                if self._part == "A":
+                    return self.test("read left", self._read, "left")
+                return self.test("read right", self._read, "right")
+
+            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+                trace.append(f"read-{port}")
+                return PASS
+
+        class Rack(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                trace.append("fixture-ready")
+                part_file["part"] = part_file["after_the_fixture"]
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence("slots", [Ports(name="ports")])
+
+        production = Rack(name="station")
+        await production.run()
+        assert production.log_path is not None
+        saved = await SavedRunReader().read(production.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        session = RerunSession(saved, lambda: Rack(name="station"), scratch_parent=tmp_path)
+        await session.prepare()
+        assert session.available
+        assert _names(session) == ["station", "slots", "ports", "read left"]
+        archive = saved_bytes(saved.run_root)
+        trace.clear()
+        read_left = 3
+
+        part_file["after_the_fixture"] = "B"
+        await session.run(read_left)
+
+        # The claim that was checked is the claim that ran, and it is filed on its row.
+        assert session.diagnostic is None
+        assert trace == ["fixture-ready", "read-left"]
+        assert (_state(session, read_left), _partial(session, read_left)) == ("Pass", False)
+        assert saved_bytes(saved.run_root) == archive
+
+        # The file says B from here on. The next Enter builds a suite that does not
+        # hold the claim, and is refused before the bench is touched.
+        trace.clear()
+        await session.run(read_left)
+
+        assert trace == []
+        assert session.diagnostic == (
+            "You selected station/slots/ports/read left. ports has changed since this "
+            "run was saved and no longer has read left in the same place, so nothing was "
+            "run. ports now contains: read right."
+        )
+
     async def test_another_suite_altogether_is_named(self, tmp_path: Path) -> None:
         station = Station()
         saved, _ = await station.opened(tmp_path)
@@ -664,29 +732,24 @@ class TestTheSuiteChangedSinceTheTabOpened:
     async def test_a_record_that_does_not_hold_the_picked_node_is_not_shown(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # A suite that breaks the build_suite rule can declare one tree when asked and
-        # run another. hilt-check reports it to its author; the bench cannot stop it
-        # running, and must not file what it ran under the row the technician picked.
+        # One instance holds one composition, so the tree the bench checks is the tree
+        # that runs. This holds the bench to its own check should that ever stop being
+        # true: the check is handed part A's tree here while part B's suite runs. What
+        # ran must not be filed under the row the technician picked.
         station = Station()
-        asked: list[str] = []
-
-        class Shifting(TestComponent):
-            def build_suite(self) -> TestComponent:
-                asked.append("build_suite")
-                name = "read left" if len(asked) == 1 else "read right"
-                return self.sequence(
-                    "ports",
-                    [self.test(name, self._read), self.test("probe", self._read)],
-                )
-
-            async def _read(self, utils: TestUtils) -> Verdict:
-                return PASS
-
         _, session = await station.opened(tmp_path)
-        monkeypatch.setattr(session, "_factory", lambda: Shifting(name="unit"))
+        checked = declared_tree(station.suite())
+        station.part = "B"
+
+        def part_a_s_tree(suite: TestComponent) -> object:
+            del suite
+            return checked
+
+        monkeypatch.setattr("hilt.inspector_rerun.declared_tree", part_a_s_tree)
 
         await session.run(LEFT)
 
+        assert station.calls == ["right"]
         assert session.diagnostic == (
             "re-run of unit/ports/read left recorded a different tree under it than the "
             "suite declared before it ran; nothing from this re-run is shown"

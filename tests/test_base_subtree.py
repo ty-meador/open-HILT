@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from hilt import PASS, ContractViolation, TestComponent, TestFailure, TestUtils, Verdict
+from hilt.base import declared_tree
 from hilt.lifecycle import State
 from hilt.results import RunResult, SummaryTreeNode
 
@@ -163,6 +164,91 @@ class TestTheDeclarationIsAComposition:
             "self.sequence(...), or self.parallel(...) on every path through it"
         )
         assert not root.exists()
+
+
+class TestOneInstanceOneComposition:
+    """Ty's ruling of 2026-12-08 (!241): ``build_suite`` is asked once and its answer kept."""
+
+    async def test_the_claim_that_was_checked_is_the_claim_that_runs(self) -> None:
+        # Ikora's fourth review of !241. The suite composes a component whose
+        # constructor reads the part file, the idiom of #185. run() checks the
+        # selection against the tree before configure(), and the file changes while
+        # configure() waits on the fixture. Composed a second time there, the child
+        # declared another claim in the selected place, and that claim ran.
+        part_file = {"part": "A"}
+        trace: list[str] = []
+
+        class Ports(TestComponent):
+            def __init__(self, *, name: str) -> None:
+                super().__init__(name=name)
+                self._part = part_file["part"]
+
+            def build_suite(self) -> TestComponent:
+                if self._part == "A":
+                    return self.test("read left", self._read, "left")
+                return self.test("read right", self._read, "right")
+
+            async def _read(self, utils: TestUtils, port: str) -> Verdict:
+                trace.append(f"read-{port}")
+                return PASS
+
+        class Station(TestComponent):
+            async def configure(self, utils: TestUtils) -> dict[str, object]:
+                trace.append("fixture-ready")
+                part_file["part"] = "B"
+                return {}
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence("slots", [Ports(name="ports")])
+
+        result = await Station(name="station").run(subtree=(0, 0, 0))
+
+        assert trace == ["fixture-ready", "read-left"]
+        assert _states(result) == {
+            "station": State.PASS,
+            "slots": State.PASS,
+            "ports": State.PASS,
+            "read left": State.PASS,
+        }
+
+    async def test_build_suite_is_asked_once_however_often_the_tree_is_read(self) -> None:
+        asked: list[str] = []
+
+        class Counted(TestComponent):
+            def build_suite(self) -> TestComponent:
+                asked.append("build_suite")
+                return self.test("claim", self._claim)
+
+            async def _claim(self, utils: TestUtils) -> Verdict:
+                return PASS
+
+        suite = Counted(name="bench")
+        previews = [declared_tree(suite).to_json(), declared_tree(suite).to_json()]
+        result = await suite.run(subtree=(0,))
+
+        assert asked == ["build_suite"]
+        assert previews[0] == previews[1]
+        assert result.state is State.PASS
+
+    def test_a_build_suite_that_raised_has_given_no_answer_and_is_asked_again(self) -> None:
+        asked: list[str] = []
+
+        class NotYet(TestComponent):
+            def build_suite(self) -> TestComponent:
+                asked.append("build_suite")
+                if len(asked) == 1:
+                    raise RuntimeError("the table is not loaded")
+                return self.test("claim", self._claim)
+
+            async def _claim(self, utils: TestUtils) -> Verdict:
+                return PASS
+
+        suite = NotYet(name="bench")
+        with pytest.raises(RuntimeError, match="the table is not loaded"):
+            declared_tree(suite)
+
+        assert [child.name for child in declared_tree(suite).children] == ["claim"]
+        assert asked == ["build_suite", "build_suite"]
 
 
 class TestSuiteTarget:

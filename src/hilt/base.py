@@ -392,16 +392,29 @@ def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
 
 
 def _compose(component: TestComponent[Any]) -> TestComponent[Any]:
-    """Call ``component.build_suite`` and refuse a return that is not a component.
+    """The composition ``component`` declares: ``build_suite`` called once and its answer kept.
 
     Every composition goes through here, the walk at entry and the lifecycle alike. A
     branch that falls off the end of ``build_suite`` returns ``None``, and the first
     use of that value raised an ``AttributeError`` about a framework attribute the
     author has never seen. The check names the node and the fix instead.
 
+    The answer is kept because ``build_suite`` constructs the components it composes,
+    and a constructor may read what the station holds at that moment, the part file
+    for one (the idiom of issue #185). Asked a second time, it built new children,
+    and they could declare another tree. A caller that looked at the tree first and
+    ran it afterwards, ``run(subtree=...)`` and the Inspector's Re-Run, then ran a
+    claim it had not looked at (Ikora's fourth review of !241). One instance now
+    holds one composition for as long as it lives, at every depth, so the tree that
+    was previewed or checked is the tree that runs (Ty's ruling of 2026-12-08). A
+    ``build_suite`` that raised has given no answer, and is asked again.
+
     This is a function and not a method so that no suite can replace it: a method of
     the same name on an authored class would have taken over the check it is.
     """
+    kept = component._composed  # pyright: ignore[reportPrivateUsage]
+    if kept is not None:
+        return kept
     # The annotation is the author's promise, and this is the check of it, so the
     # value is taken as untyped before it is tested.
     composed = cast(object, component.build_suite())
@@ -412,7 +425,9 @@ def _compose(component: TestComponent[Any]) -> TestComponent[Any]:
             "return self.test(...), self.sequence(...), or self.parallel(...) "
             "on every path through it",
         )
-    return cast("TestComponent[Any]", composed)
+    kept = cast("TestComponent[Any]", composed)
+    object.__setattr__(component, "_composed", kept)
+    return kept
 
 
 def _function(member: object) -> object:
@@ -477,6 +492,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     __slots__ = (
         "_audits",
         "_children",
+        "_composed",
         "_ctx",
         "_discrete_log_file",
         "_evidence_declared",
@@ -544,6 +560,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         self._fn: _TestFunction | None = None
         self._evidence_declared: tuple[str, ...] | None = None
         self._children: tuple[TestComponent[Any], ...] | None = None
+        # What build_suite() returned, once it has been asked. See ``_compose``.
+        self._composed: TestComponent[Any] | None = None
         self._ctx: Mapping[str, Any] = {}
         self._summary_tree: SummaryTreeNode | None = None
 
