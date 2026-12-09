@@ -723,8 +723,9 @@ class TestTheSuiteChangedSinceTheTabOpened:
         # The whole unit is re-run and passes. The probe port then goes dead and the
         # group is re-run, so the newest reading of "probe" is a Fail. The part
         # changes and Enter on the group is refused. Had the refusal given up the
-        # group's re-run, "probe" would fall back to the Pass of the first re-run: an
-        # older reading shown as the row's state, under an Enter that ran nothing.
+        # group's re-run, "probe" would have lost its newest reading under an Enter
+        # that ran nothing. When this test was written the row then fell back to the
+        # Pass of the first re-run; it would now read not re-run.
         station = Station()
         _, session = await station.opened(tmp_path)
         await session.run(0)
@@ -754,6 +755,34 @@ class TestTheSuiteChangedSinceTheTabOpened:
         )
         assert (_state(session, PROBE), _partial(session, PROBE)) == ("Fail", False)
         assert saved_bytes(session.scratch_root) == bench
+
+    async def test_a_re_run_that_does_not_settle_restores_no_older_reading(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The whole unit passes, then the group is re-run with the probe dead, so the
+        # newest reading of "probe" is a Fail. The group is pressed again and the
+        # bench falls over after the scratch was emptied: the Fail is gone with its
+        # evidence. The whole-unit Pass is still held, but it is older than a reading
+        # that was taken, so it may not come back. Every row the group's re-run was
+        # the last to settle reads not re-run.
+        station = Station()
+        _, session = await station.opened(tmp_path)
+        await session.run(0)
+        station.dead = {"probe"}
+        await session.run(1)
+        assert (_state(session, LEFT), _state(session, PROBE)) == ("Pass", "Fail")
+
+        async def fell_over(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("bench fell over")
+
+        monkeypatch.setattr(TestComponent, "run", fell_over)
+        await session.run(1)
+
+        assert session.diagnostic == (
+            "re-run of unit/ports did not settle: RuntimeError: bench fell over"
+        )
+        assert [_state(session, row) for row in (0, 1, LEFT, PROBE)] == [None] * 4
+        assert await session.select(PROBE) is None
 
     async def test_a_log_loaded_while_the_suite_loads_is_not_shown_under_another_row(
         self, tmp_path: Path

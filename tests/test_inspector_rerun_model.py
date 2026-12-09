@@ -250,9 +250,18 @@ class _Step:
     whatever tree is on screen. ``wander`` moves the cursor after Enter, while the
     suite is still loading, the way a technician's hand does. ``loads`` is False for
     an Enter that finds the station file unreadable, so that no suite is built.
+
+    ``shape`` is None for an Enter that finds the station file as the last Enter
+    left it. Half the generated Enters are like that, so that a scenario often
+    presses one tree several times over. Drawn afresh at every Enter, the shape
+    almost never stayed long enough for a history of re-runs to build up on it,
+    and a reading that returns after a later one was replaced needs three Enters
+    on one tree. This test missed that fault for that reason (Ikora's seventh
+    review of !241): eight thousand scenarios drawn the old way passed on the
+    source that had it.
     """
 
-    shape: _Node
+    shape: _Node | None
     press: int
     wander: int | None = None
     failing: frozenset[str] = frozenset()
@@ -304,14 +313,14 @@ _FAILING = st.sampled_from(
 _STEPS = st.lists(
     st.builds(
         _Step,
-        shape=_SHAPES,
+        shape=st.none() | _SHAPES,
         press=st.integers(0, 7),
         wander=st.none() | st.integers(0, 7),
         failing=_FAILING,
         loads=st.sampled_from((True, True, True, False)),
     ),
     min_size=1,
-    max_size=6,
+    max_size=8,
 )
 
 
@@ -445,12 +454,14 @@ async def _play(saved_shape: _Node, saved_failing: frozenset[str], steps: list[_
         model = _Model(_declare(saved_shape))
         await _hold(session, model, set(), saved.tree)
 
+        shape = saved_shape
         for step in steps:
-            rig.shape, rig.failing, rig.unreadable = step.shape, step.failing, not step.loads
+            shape = step.shape or shape
+            rig.shape, rig.failing, rig.unreadable = shape, step.failing, not step.loads
             before = len(rig.calls)
             picked, path, answering = await _enter(session, rig, step)
             # A suite that never loaded declared nothing, so the tab draws what it drew.
-            called = model.enter(picked, _declare(step.shape), step.failing) if step.loads else None
+            called = model.enter(picked, _declare(shape), step.failing) if step.loads else None
             if called is None:
                 assert rig.calls[before:] == [], path
                 assert session.diagnostic is not None, path

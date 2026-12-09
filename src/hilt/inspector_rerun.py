@@ -154,8 +154,14 @@ class RerunSession:
         self.running: int | None = None
         self.diagnostic: str | None = None
         self._runs: dict[Positions, SavedRun] = {}
-        # Only the last run to settle a row can supply its verdict and log. Keep
-        # ownership by identity across redraws, including rows currently absent.
+        # The re-run that last settled each node, by the node's identity. Only that
+        # re-run supplies the node's verdict and log. It is kept as a fact of its own
+        # and not worked out from ``_runs``, because pressing a place again discards
+        # that place's previous run. Worked out from the runs that are left, "latest"
+        # would then name an older one, and a row whose last reading was a Fail would
+        # show the Pass before it (Ikora's seventh review of !241). A node whose
+        # latest re-run has gone reads not re-run until a re-run reaches it again.
+        # Held by identity, so it stands across redraws and for rows not drawn now.
         self._latest_source: dict[RowKey, Positions] = {}
         self._records: dict[int, RerunRecord] = {}
         self._selections: dict[Positions, InspectorSelection] = {}
@@ -200,7 +206,11 @@ class RerunSession:
         return selection.view
 
     def record(self, index: int) -> RerunRecord | None:
-        """The latest re-run state of the bench row at ``index``, if any run reached it."""
+        """The latest re-run state of the bench row at ``index``, or None.
+
+        None when no re-run reached the row, and also when the re-run that last
+        settled it has since been replaced: an older reading is never offered.
+        """
         return self._records.get(index)
 
     def running_indices(self) -> range:
@@ -275,10 +285,10 @@ class RerunSession:
             # it may have grown or shrunk, so its row is found again, not assumed.
             self.running = _row_keys(self.tree.rows).index(picked)
             # The node will run, so its previous re-run goes now and not before. Had
-            # it gone ahead of the check above, a refused Enter would have dropped the
-            # latest state of every row beneath it, and each row would have fallen
-            # back to whatever an older re-run left there: a reading that is no
-            # longer the newest one, shown under an Enter that ran nothing.
+            # it gone ahead of the check above, a refused Enter would have emptied
+            # every row that re-run was the last to settle, under an Enter that ran
+            # nothing. The rows are forgotten before the scratch is emptied, so the
+            # pane is never asked for a log whose files are being removed.
             self._runs.pop(place, None)
             self._latest_source = {
                 key: source for key, source in self._latest_source.items() if source != place
@@ -444,6 +454,10 @@ class RerunSession:
         A record is hung on a drawn row only where the re-run holds the same node:
         place, name and kind at every level. The two trees can differ in length and in
         what any index means, and neither is compared.
+
+        Of the re-runs that hold a node, only the one that last settled it gives the
+        row its record (``_latest_source``). An older one gives nothing, and still
+        gives nothing after the later one is replaced.
 
         The same node may hold other steps now than it did when the re-run settled
         it. Its record is still hung, for the chronology, and marked partial: the
