@@ -116,8 +116,9 @@ class _Model:
     def __init__(self, saved: _Declared) -> None:
         self.saved = saved
         self.drawn = saved
-        # Oldest first, one per pressed place: pressing a place again replaces its run.
-        self.runs: dict[tuple[int, ...], _Run] = {}
+        # Keep the full history so that discarding evidence cannot erase the fact
+        # that a more recent run measured a node.
+        self.runs: list[_Run] = []
 
     def enter(self, picked: _Key, now: _Declared, failing: frozenset[str]) -> list[_Key] | None:
         """The claims Enter on ``picked`` must call, in order; None when it must run nothing."""
@@ -133,18 +134,21 @@ class _Model:
         state = _settle(declared[picked], failing, states, called)
         # The nodes above ran their lifecycle around the one branch and took its state.
         states.update({picked[:depth]: state for depth in range(1, len(picked))})
-        self.runs.pop(_place(picked), None)
-        self.runs[_place(picked)] = _Run(picked, declared, states, frozenset())
+        self.runs.append(_Run(picked, declared, states, frozenset()))
         return called
 
-    def logged(self, picked: _Key, readings: frozenset[int]) -> None:
-        run = self.runs[_place(picked)]
-        self.runs[_place(picked)] = _Run(run.pressed, run.declared, run.states, readings)
+    def logged(self, readings: frozenset[int]) -> None:
+        run = self.runs[-1]
+        self.runs[-1] = _Run(run.pressed, run.declared, run.states, readings)
 
     def record(self, key: _Key) -> tuple[str, bool, _Run] | None:
         """The state a drawn node shows, whether it is a part-answer, and the run it is from."""
-        latest = next((run for run in reversed(self.runs.values()) if key in run.states), None)
+        latest = next((run for run in reversed(self.runs) if key in run.states), None)
         if latest is None:
+            return None
+        place = _place(latest.pressed)
+        evidence = next(run for run in reversed(self.runs) if _place(run.pressed) == place)
+        if evidence is not latest:
             return None
         beneath = key[: len(latest.pressed)] == latest.pressed
         same_steps = _flat(latest.declared[key]) == _flat(_index(self.drawn)[key])
@@ -461,7 +465,7 @@ async def _play(saved_shape: _Node, saved_failing: frozenset[str], steps: list[_
             else:
                 assert session.diagnostic is None, session.diagnostic
                 assert rig.calls[before:] == called, path
-                model.logged(picked, frozenset(range(before, len(rig.calls))))
+                model.logged(frozenset(range(before, len(rig.calls))))
                 answering = set[int]()
             await _hold(session, model, answering, saved.tree)
 
@@ -481,6 +485,15 @@ class TestTheReRunTabAgainstItsModel:
             _Step(_unit("unit", _LEFT, _RIGHT), press=0),
             _Step(_unit("ports", _LEFT, _RIGHT), press=1),
             _Step(_unit("unit", _LEFT, _RIGHT), press=1),
+        ],
+    )
+    @example(
+        saved=_unit("ports", _LEFT, _PROBE),
+        failing=frozenset[str](),
+        steps=[
+            _Step(_unit("ports", _LEFT, _PROBE), press=0),
+            _Step(_unit("ports", _LEFT, _PROBE), press=1, failing=frozenset({"probe"})),
+            _Step(_unit("ports", _LEFT, _PROBE), press=1, failing=frozenset({"left"})),
         ],
     )
     async def test_any_enter_on_any_shape_is_answered_truthfully(

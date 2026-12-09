@@ -786,6 +786,42 @@ class TestRerunTab:
         assert saved_bytes(saved.run_root) == before
         assert session.scratch_root is None
 
+    async def test_replacing_a_failed_probe_reading_never_restores_an_older_pass(
+        self, tmp_path: Path
+    ) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        archive = saved_bytes(saved.run_root)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert app.tree_lines[-1].endswith("probe  Pass")
+
+            station.dead = {"probe"}
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert app.tree_lines[-1].endswith("probe  Fail")
+
+            station.dead = {"left"}
+            station.calls.clear()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert station.calls == ["left"]
+            await pilot.press("down", "down")
+            assert _selected(app) == "probe"
+            assert app.tree_lines[-1].endswith("probe  not re-run")
+            assert app.log_lines == ("log: not re-run yet: press Enter on a node to execute it", "")
+
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert station.calls == ["left", "probe"]
+            assert app.tree_lines[-1].endswith("probe  Pass")
+            assert any("Reading probe" in line for line in app.log_lines)
+
+        assert saved_bytes(saved.run_root) == archive
+
     async def test_without_a_suite_the_tab_says_why_and_enter_is_inert(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

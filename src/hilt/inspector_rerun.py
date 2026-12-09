@@ -153,9 +153,10 @@ class RerunSession:
         self._root: Path | None = None
         self.running: int | None = None
         self.diagnostic: str | None = None
-        # Oldest first. Where two re-runs reached one node, the later one is the
-        # node's latest state, and ``_reindex`` relies on this order to say so.
         self._runs: dict[Positions, SavedRun] = {}
+        # Only the last run to settle a row can supply its verdict and log. Keep
+        # ownership by identity across redraws, including rows currently absent.
+        self._latest_source: dict[RowKey, Positions] = {}
         self._records: dict[int, RerunRecord] = {}
         self._selections: dict[Positions, InspectorSelection] = {}
         # The row whose log the pane last asked for, and the selection it was asked
@@ -278,9 +279,12 @@ class RerunSession:
             # latest state of every row beneath it, and each row would have fallen
             # back to whatever an older re-run left there: a reading that is no
             # longer the newest one, shown under an Enter that ran nothing.
-            node_root = await asyncio.to_thread(self._reset_scratch, place)
             self._runs.pop(place, None)
+            self._latest_source = {
+                key: source for key, source in self._latest_source.items() if source != place
+            }
             self._reindex()
+            node_root = await asyncio.to_thread(self._reset_scratch, place)
             recorded = cast(dict[str, str], self._saved.tree.result.get("env") or {})
             env = {**recorded, **os.environ, _ARTIFACT_ROOT_VARIABLE: str(node_root)}
             await suite.run(env=env, subtree=place)
@@ -331,6 +335,7 @@ class RerunSession:
             shutil.rmtree(self._root, ignore_errors=True)
         self._root = None
         self._runs.clear()
+        self._latest_source.clear()
         self._records.clear()
         self._selections.clear()
         self._asked = None
@@ -409,7 +414,8 @@ class RerunSession:
             return
         drawn = _row_keys(self.tree.rows)
         wanted = [key for key in drawn if key[: len(picked)] == picked]
-        found = [key for key in _row_keys(rerun.tree.rows) if key[: len(picked)] == picked]
+        live_keys = _row_keys(rerun.tree.rows)
+        found = [key for key in live_keys if key[: len(picked)] == picked]
         if wanted != found:
             # The picked node was found in this suite before it ran, so the record
             # that came back should hold it. One that does not is not read into the
@@ -420,7 +426,11 @@ class RerunSession:
                 "declared before it ran; nothing from this re-run is shown"
             )
             return
-        self._runs[_positions(picked)] = rerun
+        source = _positions(picked)
+        self._runs[source] = rerun
+        for key, row in zip(live_keys, rerun.tree.rows, strict=True):
+            if row.state is not None:
+                self._latest_source[key] = source
         self._reindex()
 
     def _reindex(self) -> None:
@@ -455,7 +465,7 @@ class RerunSession:
             drawn_of = {live: index for index, live in matches.items()}
             for index, live in matches.items():
                 row = rerun.tree.rows[live]
-                if row.state is None:
+                if self._latest_source.get(live_keys[live]) != source:
                     continue
                 owner = row.log_owner_index
                 shown = replace(

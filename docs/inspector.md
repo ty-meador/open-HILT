@@ -557,9 +557,10 @@ issue #177, kept on this line by his word of 2026-12-07).
 scratch directory, in a subdirectory per pressed node. Re-running the same node
 empties that subdirectory first, so the ninth re-run leaves nothing of the eighth; an
 Enter that is refused, or whose suite does not load, empties nothing. The
-whole scratch directory is removed when the Inspector closes. After a re-run the
-pressed node and its descendants that ran show their fresh states; rows the re-run
-never reached keep whatever an earlier re-run left, or **not re-run**. The log pane
+whole scratch directory is removed when the Inspector closes. After a re-run, each row that ran shows its fresh state. An
+unreached row keeps its last reading while the run that produced it still has its
+evidence. If that run was replaced, the row reads **not re-run** and has no log
+until a re-run reaches it again. The log pane
 shows the highlighted node's re-run chronology, read by the same reader as the archive,
 with the same owner arrow; a node no re-run reached says so instead of borrowing the
 archive's log.
