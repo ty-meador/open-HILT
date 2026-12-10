@@ -100,9 +100,8 @@ def snapshot_run_data(
     :meth:`Redactions.mask_json`, the call those surfaces make, so one secret is
     hidden the same way everywhere in ``result.json``.
 
-    The marker written for a redacted key is the framework's and is not masked
-    again. A registered secret its own letters spell, ``RED`` say, would cut into
-    it, and every redacted key would read ``<<REDACTED>ACTED>``.
+    The marker written for a redacted key is the framework's and is not sent
+    through the mask: there is nothing under it left to hide.
     """
     entries: JsonObject = {}
     for key, value in ctx.items():

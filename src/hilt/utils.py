@@ -39,7 +39,7 @@ from hilt.measurement import (
     measurement_label,
     new_measurement,
 )
-from hilt.redaction import Redactions, key_is_redacted
+from hilt.redaction import REDACTED, Redactions, holds_marker, key_is_redacted
 from hilt.remote import RemoteInterface
 from hilt.routing import (
     ExecRouting,
@@ -511,6 +511,14 @@ class RunContext(dict[str, Any]):
             for key, value in self.items():
                 self._register(key, value)
 
+    def _unredactable(self) -> list[str]:
+        """The redacted keys whose value the mask cannot hide. Framework only.
+
+        Such a value contains the framework's own marker, and the mask never searches
+        a marker. The key is still shown as redacted in the ctx view, by name.
+        """
+        return [key for key, value in self.items() if holds_marker(value) and self.redacted(key)]
+
     def __missing__(self, key: str) -> NoReturn:
         raise ContextInsufficient(self.owner or "context", key=key, owner=self.owner)
 
@@ -959,7 +967,24 @@ class NodeRuntime:
 
     def freeze_context(self) -> None:
         """Close the context once ``configure()`` has settled."""
+        # The leaves a suite stamps out share its context and close it again. The
+        # author is warned once, by the node whose ``configure()`` filled it.
+        first = not self.ctx.frozen
         self.ctx._freeze()  # pyright: ignore[reportPrivateUsage]
+        if not first:
+            return
+        for key in self.ctx._unredactable():  # pyright: ignore[reportPrivateUsage]
+            # The value is not named: it may be a credential, and nothing will mask it.
+            self.logger.warning(
+                "ctx key %r is named in redact_ctx but its value contains %s, which "
+                "cannot be redacted because it is the framework's own marker; the key "
+                "reads %s in run_data, and the value is written as it stands anywhere "
+                "else it appears. Do not use %s in a value you redact",
+                key,
+                REDACTED,
+                REDACTED,
+                REDACTED,
+            )
 
     # --- routing and transport teardown ----------------------------------------------
 

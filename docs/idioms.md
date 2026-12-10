@@ -179,6 +179,18 @@ record surface, including a log line or a `TestFailure` the author hands it to. 
 record shows that the key was held; it never shows what. ctx itself is unchanged: the
 claims read the real value.
 
+!!! warning "`<REDACTED>` cannot be redacted"
+    `<REDACTED>` is the framework's own marker. Do not put that text under a redacted
+    key, alone or inside a longer value. The framework reads it as a redaction that has
+    already been made: wherever it stands in a line, it is left as it is and nothing
+    inside it is searched for a secret. That is why a line that is masked a second
+    time, such as a failure an `after_each` hook logs from the result it was handed,
+    reads the same as it did after the first.
+
+    A value that contains the marker is therefore not hidden. The key still reads
+    `<REDACTED>` in `run_data`, the value is written as it stands anywhere else it
+    appears, and the run logs a warning that names the key when `configure()` settles.
+
 ```python
 class BlocklistRoundTrip(TestComponent):
     redact_ctx = ("sid", r"api_.*")
