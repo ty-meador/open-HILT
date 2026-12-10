@@ -16,15 +16,18 @@ import logging
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from hilt import (
     PASS,
     SKIPPED,
+    ArpResolutionFailure,
     Artifact,
     ContractViolation,
+    DeviceApiOperationFailure,
+    ExternalIntegrationFailure,
     Failure,
     RunResult,
     SummaryTreeNode,
@@ -795,6 +798,20 @@ async def _raises_it_from_a_failure(utils: TestUtils) -> Verdict:
         raise RuntimeError(_LINE) from refused
 
 
+# These two framework errors have no ``to_json``, so a record renders them with
+# ``str()``. Once the boundary has bound them, that text is already masked when the
+# record's own mask reaches it. A ``RuntimeError`` in the same place is raw, which is
+# why the stray exception above could never show a second pass.
+async def _raises_it_as_a_device_api_failure(utils: TestUtils) -> Verdict:
+    raise DeviceApiOperationFailure(
+        _LINE, handle="bmc", operation="request", method="GET", path="/login"
+    )
+
+
+async def _raises_it_as_an_arp_failure(utils: TestUtils) -> Verdict:
+    raise ArpResolutionFailure(_LINE, mac="00:11:22:33:44:55", host="bench")
+
+
 async def _fails_holding_a_failure_that_says_it(utils: TestUtils) -> Verdict:
     raise TestFailure(_LINE, "200", TestFailure(_LINE, _LINE, "401"))
 
@@ -832,6 +849,17 @@ async def _cleanup_is_quiet(utils: TestUtils) -> None:
     return None
 
 
+def _causes(record: Any) -> list[Any]:
+    """Every ``cause`` entry in a rendered record, at any depth."""
+    if isinstance(record, dict):
+        fields = cast("dict[str, Any]", record)
+        held: list[Any] = [fields["cause"]] if "cause" in fields else []
+        return held + [cause for value in fields.values() for cause in _causes(value)]
+    if isinstance(record, list):
+        return [cause for value in cast("list[Any]", record) for cause in _causes(value)]
+    return []
+
+
 _CHANNELS = [
     (_logs_it, _cleanup_is_quiet),
     (_passes_with_it_as_evidence, _cleanup_is_quiet),
@@ -840,6 +868,8 @@ _CHANNELS = [
     (_skips_with_it_where_a_reason_belongs, _cleanup_is_quiet),
     (_raises_it_as_a_stray_exception, _cleanup_is_quiet),
     (_raises_it_from_a_failure, _cleanup_is_quiet),
+    (_raises_it_as_a_device_api_failure, _cleanup_is_quiet),
+    (_raises_it_as_an_arp_failure, _cleanup_is_quiet),
     (_fails_holding_a_failure_that_says_it, _cleanup_is_quiet),
     (_fails_holding_an_exception_that_says_it, _cleanup_is_quiet),
     (_fails_with_evidence_under_a_ctx_key, _cleanup_is_quiet),
@@ -936,6 +966,56 @@ class TestEveryMarkerIsWrittenOnce:
             for line in path.read_text().splitlines()
         ]
         assert f"Skipped: pw={REDACTED} stays" in messages
+
+    @pytest.mark.parametrize(
+        ("leaf", "raised"),
+        [
+            (_raises_it_as_a_device_api_failure, "DeviceApiOperationFailure"),
+            (_raises_it_as_an_arp_failure, "ArpResolutionFailure"),
+        ],
+        ids=["device api", "arp"],
+    )
+    async def test_a_framework_error_with_no_record_of_its_own_reads_whole_in_the_record(
+        self, tmp_path: Path, leaf: Any, raised: str
+    ) -> None:
+        # Cayde's second reproduction on !242. The timeline and ``fail_message`` were
+        # whole, and ``cause.message`` beside them read ``pw=<<REDACTED>ACTED>``, in
+        # the live failure and in ``result.json``.
+        class Unit(TestComponent):
+            redact_ctx = ("pw", "tag")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "tag": "RED"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("leaf", self._leaf)
+
+            async def _leaf(self, utils: TestUtils) -> Verdict:
+                return await leaf(utils)
+
+        result = await Unit(name="unit").run()
+
+        saved = json.loads(next((tmp_path / "artifacts").rglob("result.json")).read_text())
+        for record in (result.to_json(), saved):
+            assert {"name": raised, "message": f"pw={REDACTED}"} in _causes(record), record
+            assert "hunter2" not in json.dumps(record, default=str)
+
+    def test_a_hook_failure_that_holds_such_an_error_reads_whole_too(self) -> None:
+        # ``ExternalIntegrationFailure`` keeps the integrator's error on ``cause`` and
+        # renders it the same way, so it took the same second pass.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        held = DeviceApiOperationFailure(
+            _LINE, handle="bmc", operation="request", method="GET", path="/login"
+        )
+        halted = ExternalIntegrationFailure("after_each", held)
+        bind_redactions(halted, redactions)
+
+        assert halted.to_json()["cause"] == {
+            "name": "DeviceApiOperationFailure",
+            "message": f"pw={REDACTED}",
+        }
 
     @pytest.mark.parametrize(
         "leaf",
