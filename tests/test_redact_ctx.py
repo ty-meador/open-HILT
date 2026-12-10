@@ -34,6 +34,7 @@ from hilt import (
     Verdict,
 )
 from hilt.errors import bind_redactions
+from hilt.hooks import AfterEachContext
 from hilt.lifecycle import ChildBoundary, Slot, State
 from hilt.redaction import REDACTED, Redactions, compile_redact_ctx, key_is_redacted
 from hilt.run_data import snapshot_run_data
@@ -273,6 +274,49 @@ class TestRedactions:
         redactions.register("abc")
         redactions.register("abcdef")
         assert redactions.mask("x abcdef y abc z") == f"x {REDACTED} y {REDACTED} z"
+
+    @pytest.mark.parametrize("spelled_by_the_marker", ["RED", "ACT", "ED>", "<", "REDACTED"])
+    def test_a_marker_already_in_the_text_is_left_as_it_stands(
+        self, spelled_by_the_marker: str
+    ) -> None:
+        # The marker is the framework's, whoever wrote this one. Searched, it read
+        # ``<<REDACTED>ACTED>`` in any line that reached the mask a second time.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register(spelled_by_the_marker)
+        once = redactions.mask("pw=hunter2")
+
+        assert once == f"pw={REDACTED}"
+        assert redactions.mask(once) is once
+
+    def test_a_secret_beside_a_marker_is_still_masked(self) -> None:
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        text = f"old={REDACTED} new=hunter2 colour=RED"
+
+        assert redactions.mask(text) == f"old={REDACTED} new={REDACTED} colour={REDACTED}"
+
+    def test_a_marker_bracket_is_not_part_of_a_secret(self) -> None:
+        # ``=<`` is spelled here only with the marker's own bracket. The marker is not
+        # text, so there is nothing to find, and the marker stays whole.
+        redactions = Redactions()
+        redactions.register("=<")
+        redactions.register("D>.")
+
+        assert redactions.mask(f"pw={REDACTED}. a=<b") == f"pw={REDACTED}. a{REDACTED}b"
+
+    @pytest.mark.parametrize("credential_first", [True, False])
+    def test_a_value_that_holds_the_marker_is_not_published(self, credential_first: bool) -> None:
+        # Not a supported secret: ``docs/idioms.md`` tells the author not to redact
+        # the marker. It is still never written back as it stood, which is what
+        # setting every marker aside before the search would do to it.
+        credential = f"hilt-{REDACTED}-credential"
+        redactions = Redactions()
+        for value in (credential, "RED") if credential_first else ("RED", credential):
+            redactions.register(value)
+
+        assert redactions.mask(f"s {credential} e") == f"s {REDACTED} e"
 
     def test_text_that_holds_no_secret_is_returned_as_the_object_it_was(self) -> None:
         # A ``str`` subclass an author puts in a record is still that type after the
@@ -710,11 +754,12 @@ class TestRecordContainment:
 
 # --- every marker is written once (#181) ---------------------------------------------
 #
-# The mask cannot tell a marker it wrote a moment ago from one an author typed, so text
-# that passes through it twice has its first marker searched by the second pass. With
-# ``RED`` registered that reads ``<<REDACTED>ACTED>``. Each place the framework publishes
-# author text therefore masks it once. The channels below are the ways author text
-# reaches the record; the test sends the same line down each and reads every surface.
+# A marker that a secret cut into reads ``<<REDACTED>ACTED>``, and a Floor Technician
+# cannot tell that from damaged text. Two things keep it off the record. The framework
+# masks author text once on its way out, and the mask leaves a marker it is handed as
+# it stands, because the framework does not own every line: a hook can log text that
+# has been masked already. The channels below are the ways author text reaches the
+# record; the test sends the same line down each and reads every surface.
 
 _LINE = "pw=hunter2"
 
@@ -893,6 +938,46 @@ class TestEveryMarkerIsWrittenOnce:
             for line in path.read_text().splitlines()
         ]
         assert f"Skipped: pw={REDACTED} stays" in messages
+
+    @pytest.mark.parametrize(
+        "leaf",
+        [_fails_with_it, _skips_with_it, _passes_with_it_as_evidence],
+        ids=["failure", "skip reason", "evidence"],
+    )
+    async def test_a_hook_that_logs_the_result_it_was_handed_keeps_the_marker_whole(
+        self, tmp_path: Path, leaf: Any
+    ) -> None:
+        # The result a hook is handed has been masked, and the hook's logger masks
+        # the line again. This is the one double pass the framework cannot remove,
+        # so the mask itself has to leave the first marker alone.
+        class Unit(TestComponent):
+            redact_ctx = ("pw", "tag")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "tag": "RED"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("leaf", self._leaf)
+
+            async def _leaf(self, utils: TestUtils) -> Verdict:
+                return await leaf(utils)
+
+        async def after_each(ctx: AfterEachContext) -> None:
+            node = ctx.result.summary_tree
+            ctx.logger.info("hook saw failure: %s", ctx.result.failure)
+            ctx.logger.info("hook saw skip: %s", node.skip_reason)
+            ctx.logger.info("hook saw evidence: %s", node.evidence)
+
+        await Unit(name="unit").run(after_each=after_each)
+
+        seen = [
+            message
+            for path in (tmp_path / "artifacts").rglob("timeline.jsonl")
+            for line in path.read_text().splitlines()
+            if (message := json.loads(line)["message"]).startswith("hook saw")
+        ]
+        assert any(f"pw={REDACTED}" in message for message in seen), seen
+        assert not any("<<" in message or "hunter2" in message for message in seen), seen
 
     def test_a_record_built_on_its_parents_is_masked_once(self) -> None:
         # ``ContractViolation.to_json`` starts from ``TestFailure.to_json``. Both are

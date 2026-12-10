@@ -726,9 +726,8 @@ class ChildBoundary:
                     return Outcome(slot, self._node, State.FAIL, failure=violation, value=result)
                 evidence = self._evidence_json(payload)
             # The reason is the record, and it is published like any other line. The
-            # logger masks what it is given, so it is given the reason as written: a
-            # line masked here and again there has its first marker searched by the
-            # second pass, and the timeline would not say what the node does (#181).
+            # logger masks what it is given, so it is given the reason as written, and
+            # the copy kept on the outcome is masked here: one pass for each (#181).
             self._logger.info("Skipped: %s", reason)
             masked = reason if self._redactions is None else self._redactions.mask(reason)
             return Outcome(

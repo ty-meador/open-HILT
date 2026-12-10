@@ -520,6 +520,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     ``RunResult.to_json()``, and every file in the run directory. This is the same
     standard the framework holds an SSH credential to (``docs/contracts.md``,
     Evidence Contract). An invalid declaration is a ``TypeError`` at class definition.
+
+    ``<REDACTED>`` is the framework's marker. Do not use that text as a redacted value
+    or inside one: wherever it stands in a line it is read as a redaction already
+    made, left as it is, and not searched.
     """
 
     _redact_ctx_patterns: ClassVar[tuple[re.Pattern[str], ...]] = ()

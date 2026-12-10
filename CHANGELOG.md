@@ -200,18 +200,21 @@ leave a fresh Unreleased section above it. Use the
 - A secret that the marker's own letters spell no longer cuts into a marker another
   secret has just become. With `hunter2` and `RED` both redacted, the log line
   `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
-  the same way. Both now read `pw=<REDACTED>`. No secret was published either way.
-  A marker already in the text when it is masked is still searched like any other
-  text: set aside, it would split a credential that contains one, neither half would
-  match, and the credential would be written as it stood (#181).
+  the same way. Both now read `pw=<REDACTED>`. No secret was published either way
+  (#181).
+- `<REDACTED>` is the framework's marker and is no longer searched for a secret. A
+  `<REDACTED>` already in a line is left as it stands, so a line that is masked a
+  second time reads as it did after the first. Before, an `after_each` hook that
+  logged a failure, a skip reason or evidence from the result it was handed wrote
+  `pw=<<REDACTED>ACTED>` when a secret such as `RED` was redacted too. Do not use
+  the text `<REDACTED>` as a redacted value or inside one; `docs/idioms.md` says so
+  beside `redact_ctx` (#181).
 - The framework masks a line once on its way to the record. A skip reason was masked
   and then logged, and a contract violation's record was masked once for each class
   it is built on, so with `hunter2` and `RED` both redacted the timeline read
   `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
   and a stray exception's `fail_message` in `result.json` was cut the same way. Both
-  now read `pw=<REDACTED>` (#181). One case is left: an `after_each` hook that logs
-  text taken from a result it was handed is logging text that is already masked, and
-  such a secret still cuts the marker in that line.
+  now read `pw=<REDACTED>` (#181).
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).

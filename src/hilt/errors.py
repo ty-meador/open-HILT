@@ -132,10 +132,12 @@ def _masking_to_json(
     def masked(self: HiltError) -> dict[str, Any]:
         # One record is masked once, by the rendering that was asked for it. A
         # subclass builds on ``super().to_json()`` and a failure nests the failure it
-        # holds, so several wrapped renderings run inside one another. Were each to
-        # mask, an inner one would write a marker and an outer one would search it:
-        # with ``hunter2`` and ``RED`` registered the record read
-        # ``pw=<<REDACTED>ACTED>`` (issue #181).
+        # holds, so several wrapped renderings run inside one another, and a pass by
+        # the outermost covers them all. This was first done when the mask still
+        # searched a marker it was handed: an inner rendering wrote one, an outer
+        # one cut into it, and with ``hunter2`` and ``RED`` registered the record
+        # read ``pw=<<REDACTED>ACTED>`` (issue #181). The mask leaves a marker
+        # alone now, and one pass is kept because the record needs no more.
         redactions = self._redactions  # pyright: ignore[reportPrivateUsage]
         outer = _RENDERING.get()
         if outer is not None:
