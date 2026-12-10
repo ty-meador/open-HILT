@@ -306,17 +306,15 @@ class TestRedactions:
 
         assert redactions.mask(f"pw={REDACTED}. a=<b") == f"pw={REDACTED}. a{REDACTED}b"
 
-    @pytest.mark.parametrize("credential_first", [True, False])
-    def test_a_value_that_holds_the_marker_is_not_published(self, credential_first: bool) -> None:
-        # Not a supported secret: ``docs/idioms.md`` tells the author not to redact
-        # the marker. It is still never written back as it stood, which is what
-        # setting every marker aside before the search would do to it.
-        credential = f"hilt-{REDACTED}-credential"
+    @pytest.mark.parametrize("value", [REDACTED, f"hilt-{REDACTED}-credential"])
+    def test_a_value_that_holds_the_marker_is_not_taken_as_a_secret(self, value: str) -> None:
+        # The marker is never searched, so such a value could not be found. The
+        # registry does not pretend otherwise; the context warns the author.
         redactions = Redactions()
-        for value in (credential, "RED") if credential_first else ("RED", credential):
-            redactions.register(value)
+        redactions.register(value)
 
-        assert redactions.mask(f"s {credential} e") == f"s {REDACTED} e"
+        assert not redactions
+        assert redactions.mask(f"s {value} e") == f"s {value} e"
 
     def test_text_that_holds_no_secret_is_returned_as_the_object_it_was(self) -> None:
         # A ``str`` subclass an author puts in a record is still that type after the
@@ -978,6 +976,47 @@ class TestEveryMarkerIsWrittenOnce:
         ]
         assert any(f"pw={REDACTED}" in message for message in seen), seen
         assert not any("<<" in message or "hunter2" in message for message in seen), seen
+
+    @pytest.mark.parametrize("value", [REDACTED, f"hilt-{REDACTED}-credential"])
+    async def test_the_author_is_warned_that_the_marker_cannot_be_redacted(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        # Ty's ruling of 2026-12-10: the marker is the framework's, and an author who
+        # puts it under a redacted key is told so once, by key and never by value.
+        class Unit(TestComponent):
+            redact_ctx = ("pw", "sid")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": value, "sid": "hunter2"}
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence(
+                    "steps", [self.test("one", self._passes), self.test("two", self._passes)]
+                )
+
+            async def _passes(self, utils: TestUtils) -> Verdict:
+                utils.logger.info("sid=hunter2")
+                return PASS
+
+        result = await Unit(name="unit").run()
+
+        assert result.state is State.PASS
+        assert result.run_data["pw"] == REDACTED
+        timelines = [
+            [json.loads(line) for line in path.read_text().splitlines()]
+            for path in (tmp_path / "artifacts").rglob("timeline.jsonl")
+        ]
+        records = [record for timeline in timelines for record in timeline]
+        warnings = [record for record in records if "cannot be redacted" in record["message"]]
+        # Once, though both leaves share the context and close it again.
+        assert len(warnings) == 1, warnings
+        warning = warnings[0]["message"]
+        assert warnings[0]["level"] == "warning"
+        assert warning.startswith("ctx key 'pw' is named in redact_ctx")
+        assert "credential" not in warning
+        assert "'sid'" not in warning
+        # The other key is a secret like any other.
+        assert f"sid={REDACTED}" in {record["message"] for record in records}
 
     def test_a_record_built_on_its_parents_is_masked_once(self) -> None:
         # ``ContractViolation.to_json`` starts from ``TestFailure.to_json``. Both are

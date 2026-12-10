@@ -206,9 +206,10 @@ leave a fresh Unreleased section above it. Use the
   `<REDACTED>` already in a line is left as it stands, so a line that is masked a
   second time reads as it did after the first. Before, an `after_each` hook that
   logged a failure, a skip reason or evidence from the result it was handed wrote
-  `pw=<<REDACTED>ACTED>` when a secret such as `RED` was redacted too. Do not use
-  the text `<REDACTED>` as a redacted value or inside one; `docs/idioms.md` says so
-  beside `redact_ctx` (#181).
+  `pw=<<REDACTED>ACTED>` when a secret such as `RED` was redacted too. The marker
+  itself cannot be redacted: a value under a redacted key that contains `<REDACTED>`
+  is no longer hidden outside `run_data`, and the run logs a warning that names the
+  key. `docs/idioms.md` says so beside `redact_ctx` (#181).
 - The framework masks a line once on its way to the record. A skip reason was masked
   and then logged, and a contract violation's record was masked once for each class
   it is built on, so with `hunter2` and `RED` both redacted the timeline read

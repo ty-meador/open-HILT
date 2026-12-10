@@ -18,7 +18,8 @@ secret wherever it appears, not only under the key that declared it.
 :data:`REDACTED` belongs to the framework (Ty's ruling of 2026-12-10). Text can reach
 the mask more than once, and the second pass must not take the first one's marker for
 text: with ``RED`` registered it read ``<<REDACTED>ACTED>`` (issue #181). So a marker
-in a line is never searched, and the author is told not to redact that text.
+in a line is never searched. A value that contains the marker therefore cannot be
+redacted, and the run warns the author who puts one under a redacted key.
 """
 
 from __future__ import annotations
@@ -85,6 +86,11 @@ def key_is_redacted(key: str, patterns: Sequence[re.Pattern[str]]) -> bool:
     return any(pattern.pattern == key or pattern.fullmatch(key) is not None for pattern in patterns)
 
 
+def holds_marker(value: object) -> bool:
+    """True when ``value`` is text that contains :data:`REDACTED`, and so cannot be redacted."""
+    return isinstance(value, str) and REDACTED in value
+
+
 @final
 class Redactions:
     """The secret values of one run, and the masking that keeps them off the record.
@@ -95,35 +101,33 @@ class Redactions:
     elsewhere. Longer secrets are searched for first so a secret that contains another
     is masked whole.
 
-    :data:`REDACTED` is the framework's own marker and is not a value to redact. A
-    marker in the text is left as it stands and never searched, whoever wrote it.
+    :data:`REDACTED` is the framework's own marker and cannot be redacted. A marker
+    in the text is left as it stands and never searched, whoever wrote it, and a
+    value that contains one is not taken as a secret.
     """
 
-    __slots__ = ("_search", "_values")
+    __slots__ = ("_values",)
 
     def __init__(self) -> None:
         """Start with nothing to hide."""
         self._values: tuple[str, ...] = ()
-        self._search: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         """True once at least one secret is registered."""
         return bool(self._values)
 
     def register(self, value: object) -> None:
-        """Learn one secret value; anything that is not a non-empty ``str`` is ignored."""
+        """Learn one secret value; anything that is not a non-empty ``str`` is ignored.
+
+        So is a value that contains :data:`REDACTED`. The mask never searches a
+        marker, so it could not find such a value, and the context that holds it
+        warns the author instead (:func:`holds_marker`).
+        """
         if not isinstance(value, str) or not value or value in self._values:
             return
+        if holds_marker(value):
+            return
         self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
-        # The order ``mask`` searches in. The marker takes its turn as if it were a
-        # secret, which is what leaves it alone: it is claimed whole before any
-        # ordinary secret is looked for, and written back as itself. A value that
-        # contains the marker is not a supported secret (``docs/idioms.md``), but it
-        # is searched ahead of the marker all the same. Searched after, it would be
-        # split at the marker, match in neither half, and be published as written.
-        holds_marker = tuple(known for known in self._values if REDACTED in known)
-        plain = tuple(known for known in self._values if REDACTED not in known)
-        self._search = (*holds_marker, REDACTED, *plain)
 
     def mask(self, text: str) -> str:
         """Return ``text`` with every registered secret replaced by :data:`REDACTED`.
@@ -142,12 +146,12 @@ class Redactions:
         # is found, a marker would be text to the next search: with ``hunter2`` and
         # ``RED`` registered, ``pw=hunter2`` would be recorded as
         # ``pw=<<REDACTED>ACTED>`` (issue #181). A marker that arrives in ``text`` is
-        # one more stretch to split on, so it is rewritten where it stood. The mask
-        # cannot tell a marker the framework wrote a moment ago from one an author
-        # typed, and an ``after_each`` hook that logs a failure it was handed is
-        # logging text that has been masked once already.
-        pieces = [text]
-        for value in self._search:
+        # split on first, ahead of every secret, so it is rewritten where it stood.
+        # The mask cannot tell a marker the framework wrote a moment ago from one an
+        # author typed, and an ``after_each`` hook that logs a failure it was handed
+        # is logging text that has been masked once already.
+        pieces = text.split(REDACTED)
+        for value in self._values:
             pieces = [part for piece in pieces for part in piece.split(value)]
         masked = REDACTED.join(pieces)
         # ``RED`` inside a marker that was already there is found by the test above

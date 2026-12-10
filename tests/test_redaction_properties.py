@@ -14,9 +14,9 @@ the given text and never builds a masked text to search, so it cannot repeat tha
 mistake. The secrets are drawn from the marker's own letters so that a mask which
 does repeat it is caught.
 
-No secret here contains the marker whole. That is not a supported secret
-(``docs/idioms.md``), and ``tests/test_redact_ctx.py`` holds the one thing still
-promised about it.
+No secret here contains the marker whole. The marker cannot be redacted: the registry
+does not take such a value, and ``tests/test_redact_ctx.py`` holds the warning the
+author is given.
 """
 
 import re
