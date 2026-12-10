@@ -23,6 +23,7 @@ a log can tell instantly whose code is wrong.
 import functools
 import signal
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from types import MappingProxyType
 from typing import Any, ClassVar, Literal, cast, final
 
@@ -123,21 +124,44 @@ class HiltError(Exception):
         redactions = self._redactions
         return text if redactions is None else redactions.mask(text)
 
-    def _masked_json(self, payload: dict[str, Any]) -> dict[str, Any]:
-        redactions = self._redactions
-        if redactions is None:
-            return payload
-        return cast("dict[str, Any]", redactions.mask_json(payload))
-
 
 def _masking_to_json(
     to_json: Callable[[Any], dict[str, Any]],
 ) -> Callable[[Any], dict[str, Any]]:
     @functools.wraps(to_json)
     def masked(self: HiltError) -> dict[str, Any]:
-        return self._masked_json(to_json(self))  # pyright: ignore[reportPrivateUsage]
+        # One record is masked once, by the rendering that was asked for it. A
+        # subclass builds on ``super().to_json()`` and a failure nests the failure it
+        # holds, so several wrapped renderings run inside one another. Were each to
+        # mask, an inner one would write a marker and an outer one would search it:
+        # with ``hunter2`` and ``RED`` registered the record read
+        # ``pw=<<REDACTED>ACTED>`` (issue #181).
+        redactions = self._redactions  # pyright: ignore[reportPrivateUsage]
+        outer = _RENDERING.get()
+        if outer is not None:
+            if redactions is not None:
+                outer.append(redactions)
+            return to_json(self)
+        bound_within: list[Redactions] = []
+        token = _RENDERING.set(bound_within)
+        try:
+            payload = to_json(self)
+        finally:
+            _RENDERING.reset(token)
+        # An unbound failure can hold a bound one. The run has one registry, so the
+        # one found inside is the run's, and the whole record is held to it: masking
+        # more than the inner failure alone fails closed.
+        if redactions is None and bound_within:
+            redactions = bound_within[0]
+        if redactions is None:
+            return payload
+        return cast("dict[str, Any]", redactions.mask_json(payload))
 
     return masked
+
+
+_RENDERING: ContextVar[list[Redactions] | None] = ContextVar("hilt_failure_rendering", default=None)
+"""The registries met inside the ``to_json`` now running, or ``None`` outside one."""
 
 
 def bind_redactions(error: BaseException | None, redactions: Redactions) -> None:

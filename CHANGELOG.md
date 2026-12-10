@@ -204,6 +204,14 @@ leave a fresh Unreleased section above it. Use the
   A marker already in the text when it is masked is still searched like any other
   text: set aside, it would split a credential that contains one, neither half would
   match, and the credential would be written as it stood (#181).
+- The framework masks a line once on its way to the record. A skip reason was masked
+  and then logged, and a contract violation's record was masked once for each class
+  it is built on, so with `hunter2` and `RED` both redacted the timeline read
+  `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
+  and a stray exception's `fail_message` in `result.json` was cut the same way. Both
+  now read `pw=<REDACTED>` (#181). One case is left: an `after_each` hook that logs
+  text taken from a result it was handed is logging text that is already masked, and
+  such a secret still cuts the marker in that line.
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).

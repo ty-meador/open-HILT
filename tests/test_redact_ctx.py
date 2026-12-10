@@ -22,6 +22,7 @@ import pytest
 
 from hilt import (
     PASS,
+    SKIPPED,
     Artifact,
     ContractViolation,
     Failure,
@@ -705,3 +706,232 @@ class TestRecordContainment:
         assert _SID.encode() not in haystack
         assert _TOKEN.encode() not in haystack
         assert result.run_data["parent_secret"] == REDACTED
+
+
+# --- every marker is written once (#181) ---------------------------------------------
+#
+# The mask cannot tell a marker it wrote a moment ago from one an author typed, so text
+# that passes through it twice has its first marker searched by the second pass. With
+# ``RED`` registered that reads ``<<REDACTED>ACTED>``. Each place the framework publishes
+# author text therefore masks it once. The channels below are the ways author text
+# reaches the record; the test sends the same line down each and reads every surface.
+
+_LINE = "pw=hunter2"
+
+
+async def _logs_it(utils: TestUtils) -> Verdict:
+    utils.logger.info("pw=%s", "hunter2")
+    utils.logger.info(_LINE, extra={"note": _LINE})
+    return PASS
+
+
+async def _passes_with_it_as_evidence(utils: TestUtils) -> Verdict:
+    return PASS({"note": _LINE})
+
+
+async def _fails_with_it(utils: TestUtils) -> Verdict:
+    raise TestFailure(_LINE, _LINE, _LINE, evidence={"note": _LINE})
+
+
+async def _skips_with_it(utils: TestUtils) -> Verdict:
+    return SKIPPED(f"{_LINE} stays", evidence={"note": _LINE})
+
+
+async def _skips_with_it_where_a_reason_belongs(utils: TestUtils) -> Verdict:
+    return SKIPPED([_LINE])  # pyright: ignore[reportArgumentType]
+
+
+async def _raises_it_as_a_stray_exception(utils: TestUtils) -> Verdict:
+    raise RuntimeError(_LINE)
+
+
+async def _raises_it_from_a_failure(utils: TestUtils) -> Verdict:
+    try:
+        raise TestFailure(_LINE, "200", "401")
+    except TestFailure as refused:
+        raise RuntimeError(_LINE) from refused
+
+
+async def _fails_holding_a_failure_that_says_it(utils: TestUtils) -> Verdict:
+    raise TestFailure(_LINE, "200", TestFailure(_LINE, _LINE, "401"))
+
+
+async def _fails_holding_an_exception_that_says_it(utils: TestUtils) -> Verdict:
+    raise TestFailure(_LINE, "200", RuntimeError(_LINE))
+
+
+async def _fails_with_evidence_under_a_ctx_key(utils: TestUtils) -> Verdict:
+    raise TestFailure(_LINE, "200", _LINE, evidence={"pw": _LINE})
+
+
+async def _captures_it(utils: TestUtils) -> Verdict:
+    await utils.capture_artifact(Artifact(name="note", type="survey", data={"note": _LINE}))
+    return PASS
+
+
+async def _returns_it_in_place_of_a_verdict(utils: TestUtils) -> Verdict:
+    return _LINE  # pyright: ignore[reportReturnType]
+
+
+async def _passes(utils: TestUtils) -> Verdict:
+    return PASS
+
+
+async def _cleanup_fails_with_it(utils: TestUtils) -> None:
+    raise TestFailure(_LINE, _LINE, _LINE)
+
+
+async def _cleanup_raises_it(utils: TestUtils) -> None:
+    raise RuntimeError(_LINE)
+
+
+async def _cleanup_is_quiet(utils: TestUtils) -> None:
+    return None
+
+
+_CHANNELS = [
+    (_logs_it, _cleanup_is_quiet),
+    (_passes_with_it_as_evidence, _cleanup_is_quiet),
+    (_fails_with_it, _cleanup_is_quiet),
+    (_skips_with_it, _cleanup_is_quiet),
+    (_skips_with_it_where_a_reason_belongs, _cleanup_is_quiet),
+    (_raises_it_as_a_stray_exception, _cleanup_is_quiet),
+    (_raises_it_from_a_failure, _cleanup_is_quiet),
+    (_fails_holding_a_failure_that_says_it, _cleanup_is_quiet),
+    (_fails_holding_an_exception_that_says_it, _cleanup_is_quiet),
+    (_fails_with_evidence_under_a_ctx_key, _cleanup_is_quiet),
+    (_captures_it, _cleanup_is_quiet),
+    (_returns_it_in_place_of_a_verdict, _cleanup_is_quiet),
+    (_passes, _cleanup_fails_with_it),
+    (_passes, _cleanup_raises_it),
+    (_fails_with_it, _cleanup_fails_with_it),
+]
+
+
+class TestEveryMarkerIsWrittenOnce:
+    @pytest.mark.parametrize(
+        ("leaf", "cleanup"),
+        _CHANNELS,
+        ids=[f"{leaf.__name__}-{cleanup.__name__}" for leaf, cleanup in _CHANNELS],
+    )
+    @pytest.mark.parametrize("nested", [False, True], ids=["root", "nested"])
+    async def test_no_surface_shows_a_cut_marker(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        leaf: Any,
+        cleanup: Any,
+        nested: bool,
+    ) -> None:
+        class Unit(TestComponent):
+            redact_ctx = ("pw", "tag")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "tag": "RED"}
+
+            def build_suite(self) -> TestComponent:
+                return self.sequence("steps", [self.test("leaf", self._leaf)])
+
+            async def _leaf(self, utils: TestUtils) -> Verdict:
+                return await leaf(utils)
+
+            async def cleanup(self, utils: TestUtils) -> None:
+                await cleanup(utils)
+
+        class Rack(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.sequence("units", [Unit(name="unit")])
+
+        suite = Rack(name="rack") if nested else Unit(name="unit")
+        with caplog.at_level(logging.DEBUG, logger="hilt"):
+            result = await suite.run(env={"PHYSICAL_LOCATION": "bench-181"})
+
+        # With every whole marker taken out, what is left of a cut one is its tail.
+        published = _evidence(result, tmp_path / "artifacts", caplog)
+        remainder = published.replace(REDACTED.encode(), b"")
+        cut = [found.start() for found in re.finditer(rb"ACTED>", remainder)]
+        assert not cut, [remainder[max(0, at - 90) : at + 10] for at in cut[:3]]
+        # The stray exception is the author's object and is left as raised, so the
+        # secret is looked for where the framework writes: the run directory, the
+        # process log, and the result.
+        written = b"\n".join(
+            [
+                _artifact_bytes(tmp_path / "artifacts"),
+                "\n".join(record.getMessage() for record in caplog.records).encode(),
+                json.dumps(result.to_json(), ensure_ascii=False, default=str).encode(),
+            ]
+        )
+        assert b"hunter2" not in written
+
+    async def test_the_skip_line_in_the_timeline_reads_as_the_node_does(
+        self, tmp_path: Path
+    ) -> None:
+        # Cayde's reproduction on !242. The boundary masked the reason and then logged
+        # it, and the logger masked the line again: the node said
+        # ``pw=<REDACTED> stays`` and the timeline said ``pw=<<REDACTED>ACTED> stays``.
+        class Unit(TestComponent):
+            redact_ctx = ("pw", "tag")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                return {"pw": "hunter2", "tag": "RED"}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("rotate", self._rotate)
+
+            async def _rotate(self, utils: TestUtils) -> Verdict:
+                return SKIPPED("pw=hunter2 stays")
+
+        result = await Unit(name="unit").run()
+
+        rotate = (
+            result.summary_tree.children[0] if result.summary_tree.children else result.summary_tree
+        )
+        assert rotate.skip_reason == f"pw={REDACTED} stays"
+        messages = [
+            json.loads(line)["message"]
+            for path in (tmp_path / "artifacts").rglob("timeline.jsonl")
+            for line in path.read_text().splitlines()
+        ]
+        assert f"Skipped: pw={REDACTED} stays" in messages
+
+    def test_a_record_built_on_its_parents_is_masked_once(self) -> None:
+        # ``ContractViolation.to_json`` starts from ``TestFailure.to_json``. Both are
+        # wrapped to mask, and the second pass cut the marker the first had written.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        violation = ContractViolation.escaped("login", RuntimeError(_LINE))
+        bind_redactions(violation, redactions)
+
+        record = violation.to_json()
+
+        assert f"RuntimeError escaped the node: pw={REDACTED};" in record["fail_message"]
+        assert record["cause"] == {"name": "RuntimeError", "message": f"pw={REDACTED}"}
+
+    def test_a_failure_held_by_a_recorded_one_is_masked_once(self) -> None:
+        redactions = Redactions()
+        redactions.register("hunter2")
+        redactions.register("RED")
+        held = TestFailure(_LINE, "200", "401")
+        holder = ContractViolation("login", "the claim raised", cause=held)
+        bind_redactions(holder, redactions)
+
+        assert holder.to_json()["cause"]["fail_message"] == f"pw={REDACTED}"
+        assert held.to_json()["fail_message"] == f"pw={REDACTED}"
+
+    def test_an_unrecorded_failure_that_holds_a_recorded_one_still_hides_the_secret(
+        self,
+    ) -> None:
+        # Only the outermost rendering masks. If it has no registry of its own it
+        # takes the one bound beneath it, or the inner failure's secret would be
+        # published by the very change that stopped it being masked twice.
+        redactions = Redactions()
+        redactions.register("hunter2")
+        recorded = TestFailure(_LINE, "200", "401")
+        bind_redactions(recorded, redactions)
+        unrecorded = TestFailure("wrapped", "200", recorded)
+
+        record = unrecorded.to_json()
+
+        assert "hunter2" not in json.dumps(record)
+        assert record["received"]["fail_message"] == f"pw={REDACTED}"
