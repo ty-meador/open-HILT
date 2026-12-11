@@ -1126,9 +1126,9 @@ class TestEveryMarkerIsWrittenOnce:
     def test_an_unrecorded_failure_that_holds_a_recorded_one_still_hides_the_secret(
         self,
     ) -> None:
-        # Only the outermost rendering masks. If it has no registry of its own it
-        # takes the one bound beneath it, or the inner failure's secret would be
-        # published by the very change that stopped it being masked twice.
+        # The holder was never bound. The failure it holds was, and that failure
+        # masks its own record, so the holder's record shows the marker and not
+        # the secret. A second pass is the same record (#188).
         redactions = Redactions()
         redactions.register("hunter2")
         recorded = TestFailure(_LINE, "200", "401")
