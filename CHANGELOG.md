@@ -84,7 +84,9 @@ leave a fresh Unreleased section above it. Use the
   own `configure()` and every one above it, so the same error arrived only after the
   bench had been used. `docs/idioms.md` already promised the earlier refusal. What the
   walk composed is kept and run, so `build_suite` is still called once per instance,
-  now ahead of that instance's `configure()`.
+  now ahead of that instance's `configure()`. The documented lifecycle order is
+  therefore `build_suite`, `configure`, `cleanup`, and `docs/lifecycle.md`,
+  `docs/contracts.md`, and `docs/overview.md` teach it that way.
 - **BREAKING:** `result.json` and the `hilt run --json` record are `format_version` 2
   (#186). The `state` set gains `Skipped`, and `skip_reason` is a required field of the
   result and of every `summary_tree` node. A reader written for three states would
