@@ -194,7 +194,28 @@ leave a fresh Unreleased section above it. Use the
   key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
   was written to `result.json` as it stood, while the log beside it showed
   `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
-  name, as the Evidence Contract already said (#180).
+  name, as the Evidence Contract already said (#180). The `<REDACTED>` a redacted key
+  shows is not masked again, so a secret its letters spell, such as `RED`, does not
+  turn it into `<<REDACTED>ACTED>`.
+- A secret that the marker's own letters spell no longer cuts into a marker another
+  secret has just become. With `hunter2` and `RED` both redacted, the log line
+  `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
+  the same way. Both now read `pw=<REDACTED>`. No secret was published either way
+  (#181).
+- `<REDACTED>` is the framework's marker and is no longer searched for a secret. A
+  `<REDACTED>` already in a line is left as it stands, so a line that is masked a
+  second time reads as it did after the first. Before, an `after_each` hook that
+  logged a failure, a skip reason or evidence from the result it was handed wrote
+  `pw=<<REDACTED>ACTED>` when a secret such as `RED` was redacted too. The marker
+  itself cannot be redacted: a value under a redacted key that contains `<REDACTED>`
+  is no longer hidden outside `run_data`, and the run logs a warning that names the
+  key. `docs/idioms.md` says so beside `redact_ctx` (#181).
+- The framework masks a line once on its way to the record. A skip reason was masked
+  and then logged, and a contract violation's record was masked once for each class
+  it is built on, so with `hunter2` and `RED` both redacted the timeline read
+  `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
+  and a stray exception's `fail_message` in `result.json` was cut the same way. Both
+  now read `pw=<REDACTED>` (#181).
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).

@@ -99,6 +99,9 @@ def snapshot_run_data(
     the log and the evidence on a verdict already hide. The entries pass
     :meth:`Redactions.mask_json`, the call those surfaces make, so one secret is
     hidden the same way everywhere in ``result.json``.
+
+    The marker written for a redacted key is the framework's and is not sent
+    through the mask: there is nothing under it left to hide.
     """
     entries: JsonObject = {}
     for key, value in ctx.items():
@@ -108,10 +111,9 @@ def snapshot_run_data(
             entries[key] = REDACTED
             continue
         copied = _json_snapshot(value, set())
-        if not isinstance(copied, _Unserializable):
-            entries[key] = copied
-    if redactions is not None:
-        entries = cast(JsonObject, redactions.mask_json(entries))
+        if isinstance(copied, _Unserializable):
+            continue
+        entries[key] = copied if redactions is None else redactions.mask_json(copied)
     # The reserved slot is the framework's and is filled after this view is taken, so
     # it is added outside the mask (docs/measurements.md).
     return {**default_run_data(), **entries}
