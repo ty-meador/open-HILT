@@ -60,6 +60,12 @@ Two things you write are *not* lifecycle steps:
 test and says which method performs it. HILT runs that tree after `build_suite` and
 before `cleanup`.
 
+HILT asks for every `build_suite` in the tree once, before the run starts and before
+any `configure`, and keeps what each returns. That is how a mistake in the suite is
+caught before the device is set up; see
+[When something goes wrong](#when-something-goes-wrong). The lifecycle then runs the
+kept suite in its place, as the chart shows, and does not call `build_suite` again.
+
 ```mermaid
 flowchart LR
     build[["`**build_suite**
@@ -280,6 +286,12 @@ For the fan example, whose suite is a sequence:
 | A test method ends without `return PASS` or `return SKIPPED("why")` | Up to that test | Yes | `Aborted`: no verdict was given |
 
 In a `self.parallel`, one test failing does not stop the others.
+
+A mistake in `build_suite` itself, such as a sequence with no tests in it, is not in the
+table because it is not a result. The error is raised out of `build_suite`, most often
+as a `ContractViolation`, when HILT first asks for the suite, before the run starts. No
+`configure` has run anywhere, so there is nothing to tear down: no `cleanup` runs, no
+run directory is written, and the run ends with the error instead of a verdict.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other
