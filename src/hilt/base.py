@@ -1003,6 +1003,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         are given. ``output_budget`` is the combined stdout+stderr ceiling for every
         ``exec`` this run issues, local or SSH.
 
+        The declared tree is composed once before the run starts. A malformed
+        composition therefore raises from this call what its ``build_suite`` raised,
+        before any ``configure`` and before the run directory exists (issue #190).
+
         ``subtree`` confines execution to one declared node: child positions from the
         root, so ``(0, 1)`` is the second child of the root's suite. Every node on the
         path to it still runs its own configure and cleanup, because that is their
@@ -1028,7 +1032,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "a root time budget is already declared; declare exactly one "
                 "fail_after or abort_after across construction and run",
             )
-        selected = None if subtree is None else self._declared_subtree(subtree)
+        selected = self._declared_subtree(subtree)
         hooks = IntegrationHooks(
             before_each=before_each,
             after_each=after_each,
@@ -1046,14 +1050,32 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     @final
     async def main(self, utils: TestUtils | None = None) -> RunResult:
-        """Execute the sealed lifecycle with an optional framework test seed."""
+        """Execute the sealed lifecycle with an optional framework test seed.
+
+        A malformed declared composition raises before the lifecycle starts, as it
+        does from ``run``.
+        """
         seed = TestUtils() if utils is None else utils
+        # There is no selection to check. The call is made for its walk, which is what
+        # refuses a malformed declaration before any configure.
+        self._declared_subtree(None)
         return await self._execute_run(seed, None, None)
 
     @final
-    def _declared_subtree(self, subtree: Sequence[int]) -> tuple[int, ...]:
-        """Check ``subtree`` against the declared tree before the run directory exists."""
+    def _declared_subtree(self, subtree: Sequence[int] | None) -> tuple[int, ...] | None:
+        """Compose the declared tree before the run directory exists; check ``subtree`` in it.
+
+        Every run composes here, with a selection or without one, because composing is
+        the check: a malformed declaration raises out of its ``build_suite``, and at
+        this point no ``configure`` has run and no evidence has been written. Left to
+        the lifecycle, the same error surfaced only after every ``configure`` above the
+        malformed node had touched the bench (issue #190). ``_compose`` keeps what each
+        node composed, so the lifecycle runs the tree walked here and calls no
+        ``build_suite`` a second time.
+        """
         node = self._pending_summary_tree()
+        if subtree is None:
+            return None
         for depth, position in enumerate(subtree):
             if not 0 <= position < len(node.children):
                 raise ContractViolation(
@@ -1184,28 +1206,20 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         summary_children: tuple[SummaryTreeNode, ...] = ()
         suite: TestComponent[Any] | None = None
 
-        def log_declaration_error(node: str, error: Exception) -> None:
-            utils.logger.error(
-                "Could not declare pending children of %s: %s: %s",
-                node,
-                type(error).__name__,
-                error,
-            )
-            if not isinstance(error, TestFailure):
-                boundary.log_traceback(error)
-
+        # The pending children below are read from compositions the walk at run entry
+        # already made and kept, so reading them cannot raise (issue #190).
         def interrupted_children() -> tuple[SummaryTreeNode, ...]:
             if summary_children:
                 return summary_children
             composed = (suite,) if suite is not None else children
             if composed is None:
-                return self._pending_summary_tree(log_declaration_error).children
+                return self._pending_summary_tree().children
             # Only the execution at this exact position can supply its sealed result.
             return tuple(
                 child._summary_tree
                 if child._run_position == (self._run_position, index)
                 and child._summary_tree is not None
-                else child._pending_summary_tree(log_declaration_error)
+                else child._pending_summary_tree()
                 for index, child in enumerate(composed)
             )
 
@@ -1258,7 +1272,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                             audit_signal=node_audit_signal,
                             time_budget_clocks=active_clocks,
                             subtree=subtree,
-                            on_declaration_error=log_declaration_error,
                         )
                     return await self._run_parallel(
                         utils,
@@ -1946,7 +1959,6 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
         subtree: tuple[int, ...] | None = None,
-        on_declaration_error: Callable[[str, Exception], None] | None = None,
     ) -> RunResult:
         """Run dependent children in order and stop at the first Fail or Aborted.
 
@@ -1983,10 +1995,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     value=tuple(outcomes),
                     timeout=outcome.timeout,
                 )
-                pending = tuple(
-                    child._pending_summary_tree(on_declaration_error=on_declaration_error)
-                    for child in children[index + 1 :]
-                )
+                pending = tuple(child._pending_summary_tree() for child in children[index + 1 :])
                 return self._to_result(
                     aggregate, utils, children=(*trees, outcome.summary_tree, *pending)
                 )
@@ -2020,29 +2029,20 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return NodeType.SUITE
 
     @final
-    def _pending_summary_tree(
-        self, on_declaration_error: Callable[[str, Exception], None] | None = None
-    ) -> SummaryTreeNode:
+    def _pending_summary_tree(self) -> SummaryTreeNode:
         """Describe shape only, even when the author supplies an already-run component.
 
-        A malformed declaration is fatal to a preview. During settlement the caller
-        logs which node could not name its children, preserving the verdict and siblings.
+        A malformed declaration raises out of here. Every run calls this first, before
+        any configure, so that is where a run is refused (issue #190). The compositions
+        it makes are kept, so a later call during settlement reads them and cannot raise.
         """
         children = self._children
         if children is not None:
-            child_trees = tuple(
-                child._pending_summary_tree(on_declaration_error) for child in children
-            )
+            child_trees = tuple(child._pending_summary_tree() for child in children)
         elif self._fn is not None:
             child_trees = ()
         else:
-            try:
-                child_trees = (_compose(self)._pending_summary_tree(on_declaration_error),)
-            except Exception as error:
-                if on_declaration_error is None:
-                    raise
-                on_declaration_error(self.name, error)
-                child_trees = ()
+            child_trees = (_compose(self)._pending_summary_tree(),)
         return SummaryTreeNode(
             name=self.name,
             type=self._node_type(),

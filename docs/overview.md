@@ -48,7 +48,7 @@ what to do next, without opening the suite source.
 - Does not know or care what the DUT is
 - Does not know what stage it's running at
 - Does not know what surrounds it in the composition
-- Only knows: `configure` → `build_suite` → `cleanup`
+- Only knows: `build_suite` → `configure` → its suite → `cleanup`
 
 A rack-level L11 test is not a different kind of thing — it is more atoms composed together. Leaves, sequences, parallel nodes, and full hardware devices are all instances of `TestComponent`; the framework is fractal. A `TestComponent` is simultaneously a claim about hardware and a procedure for verifying that claim: **evidence at scale N−1 becomes a verdict at scale N.** The DUT tree and the test tree are one structure.
 

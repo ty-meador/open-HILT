@@ -76,6 +76,17 @@ leave a fresh Unreleased section above it. Use the
 
 ### Changed
 
+- A malformed declared composition is refused before any hardware is touched (#190).
+  `run()` and `main()`, with or without `subtree=`, compose the declared tree once
+  before the run starts, so an error raised out of any `build_suite` in it leaves the
+  call before the first `configure()`: no run directory is written, no integration
+  hook runs, and no `cleanup()` runs. Before, each component first composed after its
+  own `configure()` and every one above it, so the same error arrived only after the
+  bench had been used. `docs/idioms.md` already promised the earlier refusal. What the
+  walk composed is kept and run, so `build_suite` is still called once per instance,
+  now ahead of that instance's `configure()`. The documented lifecycle order is
+  therefore `build_suite`, `configure`, `cleanup`, and `docs/lifecycle.md`,
+  `docs/contracts.md`, and `docs/overview.md` teach it that way.
 - **BREAKING:** `result.json` and the `hilt run --json` record are `format_version` 2
   (#186). The `state` set gains `Skipped`, and `skip_reason` is a required field of the
   result and of every `summary_tree` node. A reader written for three states would
@@ -188,8 +199,8 @@ leave a fresh Unreleased section above it. Use the
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.
-  Each verdict and log link belongs to the position that ran. A broken declaration
-  is logged beside the original cause (#172).
+  Each verdict and log link belongs to the position that ran (#172). A broken
+  declaration no longer reaches this point: it is refused at run entry (#190).
 - `run_data` no longer publishes a secret that `configure()` returned under a second
   key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
   was written to `result.json` as it stood, while the log beside it showed
