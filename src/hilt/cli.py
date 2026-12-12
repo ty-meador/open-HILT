@@ -42,6 +42,7 @@ import argparse
 import asyncio
 import importlib
 import importlib.util
+import inspect
 import logging
 import os
 import sys
@@ -100,25 +101,42 @@ def _one_line(text: str) -> str:
     return " ".join(line for line in lines if line)
 
 
-_FRAMEWORK_SOURCE = Path(__file__).resolve().parent
+_COMPOSER = "_compose"
+"""The one function in ``hilt.base`` that calls ``build_suite``."""
+
+_COMPOSER_SOURCE = Path(inspect.getfile(TestComponent)).resolve()
 
 
 def _authored_line(caught: TracebackType | None) -> str | None:
     """Name the line of ``build_suite`` a refusal came through, as ``file:line``, or ``None``.
 
     The innermost frame is rarely the author's: it is the framework's factory, or a
-    library their helper called, and neither says which declaration to open. The
-    framework calls each ``build_suite`` directly, so the deepest frame outside this
-    package whose caller is inside it is the ``build_suite`` that was being composed,
-    at the line the refusal came back through. ``caught`` starts in the command, which
-    is inside the package, so the first authored frame always has a caller to test.
+    library their helper called, and neither says which declaration to open. Nor is
+    the first frame outside this package: a callback refused by ``self.test`` is
+    refused inside ``inspect.signature``, which the framework called from below the
+    declaration, and that line is the standard library's (Ikora's review of !246).
+
+    Every ``build_suite`` is called by ``_compose`` and by nothing else, so the frame
+    ``_compose`` entered is the declaration that was being composed, at the line the
+    refusal came back through. A parent's ``build_suite`` has returned before its
+    children are composed, so the deepest such frame is the node that was refused.
+    When ``_compose`` raised the refusal itself, ``build_suite`` had already returned
+    and no declaration is on the stack: that case answers ``None`` and its message
+    names the definition instead.
+
+    The composer is matched by name within its own file rather than by identity, so
+    this module needs no private import from ``hilt.base``.
     """
-    frames = traceback.extract_tb(caught)
-    foreign = [Path(frame.filename).resolve().parent != _FRAMEWORK_SOURCE for frame in frames]
-    for index in range(len(frames) - 1, 0, -1):
-        if foreign[index] and not foreign[index - 1]:
-            return f"{frames[index].filename}:{frames[index].lineno}"
-    return None
+    entered: tuple[str, int] | None = None
+    called_by_composer = False
+    for frame, lineno in traceback.walk_tb(caught):
+        code = frame.f_code
+        if called_by_composer:
+            entered = (code.co_filename, lineno)
+        called_by_composer = (
+            code.co_name == _COMPOSER and Path(code.co_filename).resolve() == _COMPOSER_SOURCE
+        )
+    return None if entered is None else f"{entered[0]}:{entered[1]}"
 
 
 class _Parser(argparse.ArgumentParser):

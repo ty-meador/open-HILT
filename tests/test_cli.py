@@ -231,6 +231,29 @@ class Fickle(TestComponent):
         return PASS
 '''
 
+_NESTED_MISBOUND = '''
+from functools import partial
+
+from hilt import PASS, TestComponent, TestUtils, Verdict
+
+
+class Board(TestComponent):
+    """A child whose declaration binds a keyword its callback does not take."""
+
+    def build_suite(self) -> TestComponent:
+        return self.test("reading", partial(self._read, channel=1))
+
+    async def _read(self, utils: TestUtils, port: int) -> Verdict:
+        return PASS
+
+
+class Rack(TestComponent):
+    """A parent that composes the child and is itself well declared."""
+
+    def build_suite(self) -> TestComponent:
+        return self.sequence("boards", [Board(name="board")])
+'''
+
 _IMPORTS_A_SUITE = """
 from examples.hello_world import HelloWorld
 
@@ -340,6 +363,26 @@ class TestRefusedComposition:
         assert f"{suite}:13" in err
         assert f"{suite}:6" not in err
         assert "ValueError: composition table is malformed" in err
+
+    def test_a_nested_childs_refusal_names_the_childs_declaration_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        suite = _write(tmp_path, "nested_station.py", _NESTED_MISBOUND)
+        root = tmp_path / "evidence"
+        monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(root))
+
+        status, out, err = _run("run", f"{suite}::Rack")
+
+        assert (status, out, err.count("\n")) == (EXIT_USAGE, "", 1)
+        assert err.startswith("hilt run: error: Rack: ")
+        # The refusal is raised from inside ``inspect.signature``, a standard-library
+        # frame that the framework called. The line the author must open is the
+        # child's ``self.test(...)`` that bound the wrong keyword (Ikora's review of
+        # !246), never the library's.
+        assert f" at {suite}:11: " in err
+        assert "inspect.py" not in err
+        assert "Traceback" not in err
+        assert not root.exists()
 
     def test_a_declared_wrong_return_names_where_build_suite_is_defined(
         self, tmp_path: Path
