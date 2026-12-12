@@ -39,6 +39,33 @@ from hilt.run_data import JsonObject
 POWER, CHECKS, VOLTS, SLOW, LATER = 2, 3, 4, 5, 6
 """Row indices in ``MIXED_ROWS``; the recording pins them."""
 
+_A = 3
+"""Row of claim ``a`` in ``unit/steps/s/a``, in both shapes of the same-preorder test."""
+
+_LIFTED_REFUSALS = {
+    0: "You selected unit. s has changed since this run was saved and no longer holds "
+    "the same steps, so nothing was run. s now contains: a.",
+    1: "You selected unit/steps. s has changed since this run was saved and no longer "
+    "holds the same steps, so nothing was run. s now contains: a.",
+    2: "You selected unit/steps/s. s has changed since this run was saved and no longer "
+    "holds the same steps, so nothing was run. s now contains: a.",
+    4: "You selected unit/steps/s/b. s has changed since this run was saved and no "
+    "longer has b in the same place, so nothing was run. s now contains: a.",
+}
+"""Saved as ``steps[s[a, b]]``, declared now as ``steps[s[a], b]``: each row but ``a``."""
+
+_NESTED_REFUSALS = {
+    0: "You selected unit. steps has changed since this run was saved and no longer "
+    "holds the same steps, so nothing was run. steps now contains: s.",
+    1: "You selected unit/steps. steps has changed since this run was saved and no "
+    "longer holds the same steps, so nothing was run. steps now contains: s.",
+    2: "You selected unit/steps/s. s has changed since this run was saved and no longer "
+    "holds the same steps, so nothing was run. s now contains: a, b.",
+    4: "You selected unit/steps/b. steps has changed since this run was saved and no "
+    "longer has b in the same place, so nothing was run. steps now contains: s.",
+}
+"""Saved as ``steps[s[a], b]``, declared now as ``steps[s[a, b]]``: each row but ``a``."""
+
 
 def _state(session: RerunSession, index: int) -> str | None:
     """The re-run state of a row, or None when no re-run reached it."""
@@ -906,6 +933,86 @@ class TestTheSuiteChangedSinceTheTabOpened:
             "run was saved and no longer has read left in the same place, so nothing was "
             "run. ports now contains: read right."
         )
+
+    @pytest.mark.parametrize(
+        ("saved_shape", "now_shape", "refusals"),
+        [
+            pytest.param("nested", "lifted", _LIFTED_REFUSALS, id="b-lifted-out-of-s"),
+            pytest.param("lifted", "nested", _NESTED_REFUSALS, id="b-moved-into-s"),
+        ],
+    )
+    async def test_a_tree_with_the_same_preorder_runs_only_the_node_still_in_place(
+        self,
+        tmp_path: Path,
+        saved_shape: str,
+        now_shape: str,
+        refusals: dict[int, str],
+    ) -> None:
+        # Ty on #191, 2026-12-12: "I want to prevent running anything under the
+        # incorrect name." steps[s[a, b]] and steps[s[a], b] list the same names and
+        # kinds in the same preorder, so the check made when the tab opens cannot tell
+        # them apart. Enter must, in both directions. Only "a" has the same place and
+        # the same name at every level, and the same nodes beneath it. Every other row
+        # is refused before the bench is touched.
+        #
+        # Each Enter is pressed in a tab freshly opened on the saved run. A refusal
+        # redraws the tab with the tree the suite declares now, and a second Enter in
+        # that tab would be checked against the new rows, not the saved ones.
+        shape = {"now": saved_shape}
+        calls: list[str] = []
+
+        class Unit(TestComponent):
+            def __init__(self, *, name: str) -> None:
+                super().__init__(name=name)
+                self._shape = shape["now"]
+
+            def build_suite(self) -> TestComponent:
+                a = self.test("a", self._step, "a")
+                b = self.test("b", self._step, "b")
+                if self._shape == "nested":
+                    return self.sequence("steps", [self.sequence("s", [a, b])])
+                return self.sequence("steps", [self.sequence("s", [a]), b])
+
+            async def _step(self, utils: TestUtils, step: str) -> Verdict:
+                del utils
+                calls.append(step)
+                return PASS
+
+        production = Unit(name="unit")
+        await production.run()
+        assert production.log_path is not None
+        saved = await SavedRunReader().read(production.log_path.parent.parent / "result.json")
+        assert isinstance(saved, SavedRun)
+        archive = saved_bytes(saved.run_root)
+
+        async def enter(index: int) -> RerunSession:
+            """Open the tab on the saved run, change the suite, and press Enter on a row."""
+            shape["now"] = saved_shape
+            scratch = tmp_path / f"enter-{index}"
+            scratch.mkdir()
+            session = RerunSession(saved, lambda: Unit(name="unit"), scratch_parent=scratch)
+            await session.prepare()
+            assert session.available
+            assert _names(session) == ["unit", "steps", "s", "a", "b"]
+            shape["now"] = now_shape
+            calls.clear()
+            await session.run(index)
+            return session
+
+        # The check made when the tab opens passes on the new tree. That is why Enter
+        # checks again.
+        shape["now"] = now_shape
+        assert first_mismatch(saved.tree.rows, declared_tree(Unit(name="unit"))) is None
+
+        for index, diagnostic in refusals.items():
+            session = await enter(index)
+            assert (calls, session.diagnostic) == ([], diagnostic)
+
+        session = await enter(_A)
+        assert session.diagnostic is None
+        assert calls == ["a"]
+        assert (_state(session, _A), _partial(session, _A)) == ("Pass", False)
+        assert saved_bytes(saved.run_root) == archive
 
     async def test_another_suite_altogether_is_named(self, tmp_path: Path) -> None:
         station = Station()
