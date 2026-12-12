@@ -30,7 +30,10 @@ that directory:
 
 `result.json` is present for Pass, Fail, Aborted, **and** Skipped. Absence of the file
 means the invocation never reached a run (usage error, exit 3) — there is no
-hardware story to read.
+hardware story to read. The unit was not tested. When the suite itself was at
+fault, the last line on the terminal says so, and the line above it names a
+`usage-error-*.json` file under the evidence root to hand to the suite's developer
+(`docs/hilt-run.md`).
 
 The last entry in the root node's timeline points at `result.json` with artifact
 name `result` and type `run-result`. You do not have to guess the run directory

@@ -28,6 +28,9 @@ Exit status is the station contract (``docs/hilt-run.md``):
 - ``3`` — usage error: the invocation was wrong, the suite could not be loaded,
   selected, or constructed, its declared composition was refused, ``hilt new``
   could not write, or ``hilt inspect`` found nothing to open. No run took place.
+  When ``hilt run`` was given a suite it could not bring to a run, the fault is
+  also written as one JSON log under the evidence root, and the last line on
+  ``stderr`` is the summary (Ty's ruling of 2026-12-12 on !246).
 - ``4`` — the root settled ``Skipped``: the suite said this unit does not need it.
   Nothing passed and nothing failed, so the status is neither 0 nor 1 and a station
   script cannot take a run that claimed nothing for a good unit.
@@ -48,9 +51,11 @@ import os
 import sys
 import traceback
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, TracebackType
-from typing import Any, NoReturn, TextIO, cast, final
+from typing import Any, Literal, NoReturn, TextIO, cast, final
 
 from hilt.artifacts import record_json
 from hilt.base import TestComponent, declared_tree
@@ -80,25 +85,103 @@ _MODULE_SUITE = "__suite__"
 _ARTIFACT_ROOT_VARIABLE = "HILT_ARTIFACT_ROOT"
 _DEFAULT_ARTIFACT_ROOT = "artifacts"
 _RESULT_FILE = "result.json"
+_FAULT_RECORD_TYPE = "usage-error"
+# The stamp a run directory is named with, so a fault log sorts beside the runs.
+_FAULT_STAMP = "%Y%m%dT%H%M%S.%fZ"
+# Bright white on red, and back to the terminal's own colours.
+_ALARM, _ALARM_END = "\x1b[97;41m", "\x1b[0m"
+
+type _Stage = Literal["load", "construct", "compose"]
 
 
 class UsageError(Exception):
-    """The invocation cannot reach a run. The message names what to change."""
+    """The invocation cannot reach a run. The message names what to change.
+
+    ``location`` is the ``file:line`` of the author's code to open, when the command
+    could tell. It is already in the message for the person; the fault log carries it
+    as a field of its own so a reader does not have to pick it out of a sentence.
+    """
+
+    def __init__(self, message: str, *, location: str | None = None) -> None:
+        super().__init__(message)
+        self.location = location
 
 
 def _one_line(text: str) -> str:
-    """Fold ``text`` onto one line, so one usage error is one line on ``stderr``.
+    """Fold ``text`` onto one line, so what the station reads last is one line.
 
-    A station script takes each ``error:`` line as one diagnostic. Much of a usage
-    error is text the command did not write: an exception an author raised, a
-    constructor's complaint, the saved-run reader's words. A line break inside any of
-    them would hand that script half a diagnostic and then a line it cannot place.
+    Much of a usage error is text the command did not write: an exception an author
+    raised, a constructor's complaint, the saved-run reader's words. A line break
+    inside any of them would split the one line the technician is meant to read, and
+    hand a station script half a diagnostic and then a line it cannot place.
 
     The fold is made where the line is written and not where a message is composed,
-    so no message has to be kept to one line by whoever raises it.
+    so no message has to be kept to one line by whoever raises it. The fault log
+    keeps the text as it was raised.
     """
     lines = (line.strip() for line in text.splitlines())
     return " ".join(line for line in lines if line)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class SuiteFault:
+    """One suite ``hilt run`` could not bring to a run, as the station and the log tell it.
+
+    ``stage`` is the step that refused: ``load`` (the import, and the choice of one
+    class in the module), ``construct``, or ``compose``. ``suite`` is the class that
+    was selected, and is absent when the fault came before one was.
+    """
+
+    target: str
+    stage: _Stage
+    suite: str | None
+    error: UsageError
+    at: datetime
+
+    @property
+    def summary(self) -> str:
+        """The one line for the person at the station.
+
+        It leads with the consequence, because that is what the technician acts on: no
+        step touched the unit, so this run says nothing about it. What to fix follows
+        and is for the developer the line is handed to.
+        """
+        return (
+            f"The suite failed to {self.stage}, so the unit was not tested: "
+            f"{_one_line(str(self.error))}"
+        )
+
+    def record(self) -> dict[str, object]:
+        """The fault log: this failure and nothing else (Ty's ruling of 2026-12-12).
+
+        No environment, no argument vector, no version table: a reader opening the
+        file wants the fault, and anything beside it is something to read past. No
+        value is masked, because no ``configure`` has run and so no secret has been
+        registered with a run yet.
+        """
+        cause = self.error.__cause__
+        raised: dict[str, object] | None = None
+        if cause is not None:
+            raised = {
+                "type": type(cause).__name__,
+                "message": str(cause),
+                # One string per line. Held as a single string, a traceback is one
+                # unbroken row of ``\n`` escapes once the record is pretty-printed.
+                "traceback": "".join(traceback.format_exception(cause)).splitlines(),
+            }
+        return {
+            "type": _FAULT_RECORD_TYPE,
+            "timestamp": self.at.isoformat().replace("+00:00", "Z"),
+            "target": self.target,
+            "stage": self.stage,
+            "suite": self.suite,
+            "summary": self.summary,
+            # As raised, line breaks kept; only the summary is folded.
+            "message": str(self.error),
+            "location": self.error.location,
+            "exception": raised,
+        }
 
 
 _COMPOSER = "_compose"
@@ -206,6 +289,14 @@ class SuiteLoader:
             ) from exc
         except HiltError as exc:
             raise UsageError(f"{suite_class.__qualname__}: {exc}") from exc
+        except Exception as exc:  # whatever the constructor raised is the message
+            # Left to leave the command, this was a traceback and exit status 1: a
+            # unit read as Failed because a constructor could not finish. It is the
+            # fault of issue #184 one step earlier, so it gets the same answer.
+            raise UsageError(
+                f"{suite_class.__qualname__}: its constructor raised "
+                f"{type(exc).__name__}: {exc}; fix that __init__ and run again"
+            ) from exc
 
     @staticmethod
     def compose(suite: TestComponent) -> None:
@@ -215,8 +306,8 @@ class SuiteLoader:
         finds, which suits a developer's own harness. From the command line that
         exception was a traceback and exit status 1, which a station script reads as a
         unit that Failed, for a unit no step had touched. Composed here first, a
-        refusal is what it is: a suite that could not be put together, reported in one
-        line, with nothing run (issue #184, Ty's ruling of 2026-12-05).
+        refusal is what it is: a suite that could not be put together, reported as a
+        usage error, with nothing run (issue #184, Ty's ruling of 2026-12-05).
 
         Walking here costs nothing twice: each instance keeps what its ``build_suite``
         returned, so the walk inside ``run()`` reads this tree and asks no
@@ -236,8 +327,8 @@ class SuiteLoader:
             what = str(exc) if isinstance(exc, HiltError) else f"{type(exc).__name__}: {exc}"
             raise UsageError(
                 f"{type(suite).__qualname__}: the suite's declared composition was "
-                f"refused{at}: {what}. Nothing ran and no evidence was written, so the "
-                "unit was not tested; fix that build_suite and run again"
+                f"refused{at}: {what}; fix that build_suite and run again",
+                location=where,
             ) from exc
 
     @staticmethod
@@ -394,7 +485,9 @@ class HiltCommand:
     to and call :meth:`run` with the argument vector. Tests drive it exactly the way
     the console script does. For ``run``, the verdict line and the run log go to
     ``stderr``; only the ``--json`` record goes to ``stdout``, so a station can
-    capture it alone. For ``new``, the written paths go to ``stdout``. For ``inspect``,
+    capture it alone. A suite that cannot be brought to a run is reported on
+    ``stderr`` too, as its fault log, where that log is, and the summary last.
+    For ``new``, the written paths go to ``stdout``. For ``inspect``,
     the terminal belongs to the Inspector until it is closed; a refusal goes to
     ``stderr`` and nothing is opened.
     """
@@ -427,10 +520,8 @@ class HiltCommand:
         error at the prompt, while the recorded ``suite_target`` is loaded only when
         the technician first opens that tab, so inspection alone still imports nothing.
         """
-        root = args.artifact_root
-        if root is None:
-            root = os.environ.get(_ARTIFACT_ROOT_VARIABLE, _DEFAULT_ARTIFACT_ROOT)
-        selected = SavedRunLocator().locate(args.path, artifact_root=Path(root))
+        root = self._artifact_root(args.artifact_root)
+        selected = SavedRunLocator().locate(args.path, artifact_root=root)
         saved = asyncio.run(SavedRunReader().read(selected))
         if isinstance(saved, ArtifactDiagnostic):
             # The reader's words are the refusal: what was selected, and why it is not
@@ -462,9 +553,17 @@ class HiltCommand:
     def _run_suite(self, args: argparse.Namespace) -> int:
         """Load, construct, compose, and run the suite ``args.target`` selects."""
         loader = SuiteLoader()
-        suite_class = loader.load(args.target)
-        suite = loader.construct(suite_class)
-        loader.compose(suite)
+        stage: _Stage = "load"
+        selected: str | None = None
+        try:
+            suite_class = loader.load(args.target)
+            stage, selected = "construct", suite_class.__qualname__
+            suite = loader.construct(suite_class)
+            stage = "compose"
+            loader.compose(suite)
+        except UsageError as error:
+            fault = SuiteFault(args.target, stage, selected, error, datetime.now(UTC))
+            return self._report(fault, self._artifact_root(args.artifact_root))
         self._attach_console_log()
         result = asyncio.run(
             suite.run(
@@ -474,6 +573,61 @@ class HiltCommand:
         )
         self._render(result, json_out=args.json)
         return _EXIT_BY_STATE[result.state]
+
+    def _report(self, fault: SuiteFault, root: Path) -> int:
+        """Write the fault log, then tell the station: the log, where it is, the summary.
+
+        The order is Ty's (2026-12-12). The record can be longer than the terminal is
+        tall, and what scrolls away is the top. So the summary is the last line, where
+        the technician's eye already is, and the path sits directly above it for
+        whoever the line is handed to.
+
+        All of it goes to ``stderr``. ``stdout`` is for the ``--json`` result record
+        alone, and a run that never started has none.
+        """
+        text = record_json(fault.record(), indent=2)
+        try:
+            where = f"Detailed log file {self._write_fault_log(root.resolve(), fault.at, text)}"
+        except OSError as exc:
+            # An evidence root that cannot be written must not hide the fault it was
+            # meant to hold. The record is on the terminal either way.
+            where = f"Detailed log file could not be written ({_one_line(str(exc))})"
+        summary = f"-> {fault.summary}"
+        if self._stderr.isatty():
+            # Colour is for a person at a terminal. A station that captures stderr to
+            # a file gets the words without escape codes in them.
+            summary = f"{_ALARM}{summary}{_ALARM_END}"
+        self._stderr.write(f"{text}\n^^ {where} ^^\n    {summary}\n")
+        return EXIT_USAGE
+
+    @staticmethod
+    def _write_fault_log(root: Path, at: datetime, text: str) -> Path:
+        """Write ``text`` as a new file under ``root`` and return where it is.
+
+        The file is created, never opened over: two stations sharing a root, or two
+        faults in the same microsecond, each keep their own log, by the rule the run
+        directories beside it are named with.
+        """
+        root.mkdir(parents=True, exist_ok=True)
+        stamp = at.strftime(_FAULT_STAMP)
+        collision = 0
+        while True:
+            suffix = "" if collision == 0 else f".{collision}"
+            path = root / f"{_FAULT_RECORD_TYPE}-{stamp}{suffix}.json"
+            try:
+                with path.open("x", encoding="utf-8") as log:
+                    log.write(f"{text}\n")
+            except FileExistsError:
+                collision += 1
+                continue
+            return path
+
+    @staticmethod
+    def _artifact_root(explicit: str | None) -> Path:
+        """The evidence root as given: the flag, then the variable, then the default."""
+        if explicit is not None:
+            return Path(explicit)
+        return Path(os.environ.get(_ARTIFACT_ROOT_VARIABLE, _DEFAULT_ARTIFACT_ROOT))
 
     def _new(self, args: argparse.Namespace) -> int:
         """Write a gated-PASS suite and its self-test into ``args.directory``."""

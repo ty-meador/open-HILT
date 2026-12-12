@@ -30,7 +30,7 @@ being told again (`docs/inspector.md`).
 | `0` | The root settled **Pass**. |
 | `1` | The root settled **Fail**. |
 | `2` | The root settled **Aborted**. |
-| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, constructed, or composed (a `build_suite` in its tree was refused). No run took place, no evidence was written. |
+| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, constructed, or composed (a `build_suite` in its tree was refused). No run took place and no run directory was written. A suite that could not be brought to a run leaves one fault log under the evidence root. |
 | `4` | The root settled **Skipped**. The suite said this unit does not need it; the verdict line carries the reason. |
 
 Each of the four terminal states has its own code, and `3` is the only code that is not
@@ -38,12 +38,57 @@ a state. A station script treats `0` as ship, `1` as reject, `2` as re-run after
 operator looks, `3` as a suite-authoring or configuration fault that never reached
 hardware, and `4` as a run that claimed nothing about the unit.
 
-A usage error is one line on `stderr`, starting `hilt run: error:`, with no traceback.
-For a refused composition the line names the suite, the `file:line` of the
-`build_suite` to open, and what was wrong, and says the unit was not tested. The
-developer fixes the suite; the technician hands that line on and does not judge the
-unit by this run. A fault inside HILT itself is the one exception: it keeps its
-traceback, because the line is for the maintainers and not for the suite's author.
+### When the suite cannot be brought to a run
+
+Once `hilt run` has been given a `TARGET`, a suite it cannot load, select, construct,
+or compose is reported in three parts on `stderr`, with no traceback:
+
+```text
+{
+  "exception": { ... },
+  "location": "/srv/station/suites/psu.py:42",
+  "message": "Psu: the suite's declared composition was refused at ...",
+  "stage": "compose",
+  "suite": "Psu",
+  ...
+}
+^^ Detailed log file /var/lib/hilt/psu-0042/usage-error-20261212T163000.123456Z.json ^^
+    -> The suite failed to compose, so the unit was not tested: Psu: the suite's declared composition was refused at /srv/station/suites/psu.py:42: ...
+```
+
+The summary is the **last** line so that it is still on the screen when the log above
+it has scrolled. It says first that the unit was not tested, because that is what the
+technician acts on: this run says nothing about the unit. The rest of the line is for
+the developer it is handed to. At a terminal the summary is white on red; when
+`stderr` is captured to a file it carries no colour codes.
+
+The line above the summary gives the absolute path of the **fault log**, and what is
+printed above that is the file itself. The log is written under the evidence root
+(`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`), beside the run
+directories and named with the same timestamp. It holds this fault and nothing else:
+
+| Field | Meaning |
+|---|---|
+| `type` | Always `usage-error`. |
+| `timestamp` | When the fault was reported, UTC. |
+| `target` | `TARGET` as it was typed. |
+| `stage` | The step that refused: `load` (the import, and the choice of one class), `construct`, or `compose`. |
+| `suite` | The class that was selected, or null when the fault came before one was. |
+| `summary` | The summary line, as printed. |
+| `message` | The same fault as it was raised, with its own line breaks. |
+| `location` | The `file:line` of the `build_suite` to open, when a composition was refused; otherwise null. |
+| `exception` | What the suite's code raised: `type`, `message`, and `traceback` as a list of lines. Null when nothing was raised, as for a file that is not there. |
+
+The log is there to be read by a person. It is not one of the promised records
+(`docs/api-stability.md`): it has no schema and no `format_version`, and a station
+script should branch on the exit status, not on its fields. If the evidence root
+cannot be written, the report is the same and the line that would name the file says
+why it could not be written.
+
+A mistyped command line is different: no suite was named, so there is nothing to keep.
+It is one line, `hilt: error: ...`, and no file is written. A fault inside HILT itself
+while composing keeps its traceback, because it is for the maintainers and not for
+the suite's author.
 
 Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
 script that ships on `0` does not ship the unit; nothing failed, so a script that

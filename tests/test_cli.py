@@ -10,8 +10,10 @@ from __future__ import annotations
 import io
 import json
 import sys
+from datetime import datetime, tzinfo
 from pathlib import Path
 from textwrap import dedent
+from typing import Any
 
 import pytest
 
@@ -273,6 +275,43 @@ def _run(*argv: str) -> tuple[int, str, str]:
     return status, out.getvalue(), err.getvalue()
 
 
+_POINTER_OPENS, _POINTER_CLOSES = "^^ Detailed log file ", " ^^"
+_SUMMARY_OPENS = "    -> "
+
+
+def _fault_report(err: str) -> tuple[dict[str, Any], Path, str]:
+    """Split a suite-fault report into the printed record, the log it names, the summary.
+
+    The split is from the end, the way the technician reads it: the last line is the
+    summary, the line above it says where the log is, and everything before that is
+    the record. A report in any other order fails here, for every test that uses it.
+    """
+    printed, pointer, summary = err.removesuffix("\n").rsplit("\n", 2)
+    assert pointer.startswith(_POINTER_OPENS)
+    assert pointer.endswith(_POINTER_CLOSES)
+    assert summary.startswith(_SUMMARY_OPENS)
+    log = Path(pointer.removeprefix(_POINTER_OPENS).removesuffix(_POINTER_CLOSES))
+    # What was printed is the file, byte for byte: the terminal shows the log itself,
+    # not a second rendering that could drift from it.
+    assert log.read_text(encoding="utf-8") == f"{printed}\n"
+    return json.loads(printed), log, summary.removeprefix(_SUMMARY_OPENS)
+
+
+class _Terminal(io.StringIO):
+    """A stream that says it is a terminal, as ``stderr`` does at a station."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+class _FixedClock(datetime):
+    """``datetime`` whose ``now`` never moves, so two faults share one instant."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> _FixedClock:
+        return cls(2026, 12, 12, 16, 30, 0, 123456, tzinfo=tz)
+
+
 class TestExitStatus:
     """The three terminal states map onto three exit codes; nothing else does."""
 
@@ -326,7 +365,7 @@ class TestRefusedComposition:
     a station script reads as "this unit Failed" for a unit no step had touched.
     """
 
-    def test_a_malformed_declared_suite_is_one_error_line_and_exit_three(
+    def test_a_malformed_declared_suite_is_exit_three_with_the_summary_last(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         suite = _write(tmp_path, "malformed.py", _MALFORMED_DECLARATION)
@@ -334,20 +373,57 @@ class TestRefusedComposition:
         monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(root))
 
         status, out, err = _run("run", str(suite))
+        _, log, summary = _fault_report(err)
 
         assert status == EXIT_USAGE
         assert out == ""
-        # One line, for whoever is at the station: which suite, which of its lines,
-        # what was wrong, that the unit was not tested, and what fixes it.
-        assert err.count("\n") == 1
-        assert err.startswith("hilt run: error: Malformed: ")
-        assert f"{suite}:15" in err
-        assert "a sequence must contain at least one child" in err
-        assert "Nothing ran and no evidence was written, so the unit was not tested" in err
-        assert err.endswith("fix that build_suite and run again\n")
-        assert "Traceback" not in err
+        # One line, for whoever is at the station: that the unit was not tested, which
+        # suite, which of its lines, what was wrong, and what fixes it.
+        assert summary.startswith(
+            "The suite failed to compose, so the unit was not tested: Malformed: "
+        )
+        assert f"{suite}:15" in summary
+        assert "a sequence must contain at least one child" in summary
+        assert summary.endswith("fix that build_suite and run again")
+        assert "Traceback" not in summary
         assert not (tmp_path / "configured").exists()
-        assert not root.exists()
+        # The log is the only thing under the root: no run directory was started.
+        assert list(root.iterdir()) == [log]
+
+    def test_the_log_holds_the_failure_and_nothing_else(self, tmp_path: Path) -> None:
+        suite = _write(tmp_path, "malformed.py", _MALFORMED_DECLARATION)
+
+        _, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+        record, _, summary = _fault_report(err)
+
+        # Every field is about this fault. A field added here is a field the reader
+        # has to read past, so the set is pinned and not only its members.
+        assert set(record) == {
+            "type",
+            "timestamp",
+            "target",
+            "stage",
+            "suite",
+            "summary",
+            "message",
+            "location",
+            "exception",
+        }
+        assert (record["type"], record["stage"], record["suite"]) == (
+            "usage-error",
+            "compose",
+            "Malformed",
+        )
+        assert record["target"] == str(suite)
+        assert record["location"] == f"{suite}:15"
+        assert record["summary"] == summary
+        assert record["timestamp"].endswith("Z")
+        assert record["exception"]["type"] == "ContractViolation"
+        # The traceback the terminal no longer shows is kept here, a line to a string
+        # so the pretty-printed file reads as a traceback does.
+        trace = record["exception"]["traceback"]
+        assert trace[0] == "Traceback (most recent call last):"
+        assert any(f'"{suite}", line 15' in line for line in trace)
 
     def test_a_plain_exception_from_a_declaration_names_the_exception_and_the_line(
         self, tmp_path: Path
@@ -355,34 +431,36 @@ class TestRefusedComposition:
         suite = _write(tmp_path, "raising.py", _RAISING_DECLARATION)
 
         status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+        record, _, summary = _fault_report(err)
 
         assert status == EXIT_USAGE
-        assert err.count("\n") == 1
         # The line is the one in build_suite, not the helper's line that raised: the
         # declaration is what the author opens first.
-        assert f"{suite}:13" in err
-        assert f"{suite}:6" not in err
-        assert "ValueError: composition table is malformed" in err
+        assert f"{suite}:13" in summary
+        assert f"{suite}:6" not in summary
+        assert "ValueError: composition table is malformed" in summary
+        # The helper's line is detail, and the log is where detail lives.
+        assert record["exception"]["type"] == "ValueError"
+        assert any(f'"{suite}", line 6' in line for line in record["exception"]["traceback"])
 
     def test_a_nested_childs_refusal_names_the_childs_declaration_line(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         suite = _write(tmp_path, "nested_station.py", _NESTED_MISBOUND)
-        root = tmp_path / "evidence"
-        monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(root))
+        monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(tmp_path / "evidence"))
 
         status, out, err = _run("run", f"{suite}::Rack")
+        record, _, summary = _fault_report(err)
 
-        assert (status, out, err.count("\n")) == (EXIT_USAGE, "", 1)
-        assert err.startswith("hilt run: error: Rack: ")
+        assert (status, out) == (EXIT_USAGE, "")
+        assert summary.startswith("The suite failed to compose, so the unit was not tested: Rack: ")
         # The refusal is raised from inside ``inspect.signature``, a standard-library
         # frame that the framework called. The line the author must open is the
         # child's ``self.test(...)`` that bound the wrong keyword (Ikora's review of
         # !246), never the library's.
-        assert f" at {suite}:11: " in err
-        assert "inspect.py" not in err
-        assert "Traceback" not in err
-        assert not root.exists()
+        assert f" at {suite}:11: " in summary
+        assert "inspect.py" not in summary
+        assert record["location"] == f"{suite}:11"
 
     def test_a_declared_wrong_return_names_where_build_suite_is_defined(
         self, tmp_path: Path
@@ -390,29 +468,33 @@ class TestRefusedComposition:
         suite = _write(tmp_path, "empty.py", _RETURNS_NOTHING)
 
         status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+        record, _, summary = _fault_report(err)
 
         assert status == EXIT_USAGE
-        assert err.count("\n") == 1
-        assert "build_suite() returned None, not a composition" in err
+        assert "build_suite() returned None, not a composition" in summary
         # No line of the author's is on the stack once build_suite has returned, so
         # the refusal points at the definition instead of at nothing.
-        assert f"build_suite is defined at {suite}:8" in err
+        assert f"build_suite is defined at {suite}:8" in summary
+        assert record["location"] is None
 
-    def test_a_refusal_whose_text_spans_lines_is_still_one_error_line(self, tmp_path: Path) -> None:
+    def test_a_refusal_whose_text_spans_lines_is_one_summary_line(self, tmp_path: Path) -> None:
         suite = _write(tmp_path, "two_lines.py", _TWO_LINE_REFUSAL)
 
         status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+        record, _, summary = _fault_report(err)
 
         assert status == EXIT_USAGE
-        # The author's text broke the line. A station script would have read the second
-        # half as a diagnostic of its own, so the break is folded and both halves stay.
-        assert err.count("\n") == 1
-        assert "ValueError: missing settings expected a revision. " in err
+        # The author's text broke the line. Left alone it would push the first half of
+        # the summary up into the record above it, so the break is folded and both
+        # halves stay. The log keeps the text as the author raised it.
+        assert "ValueError: missing settings expected a revision; " in summary
+        assert "missing settings\nexpected a revision" in record["message"]
 
     def test_a_framework_fault_while_composing_keeps_its_traceback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         suite = _write(tmp_path, "passing.py", _PASSING)
+        root = tmp_path / "evidence"
 
         def broken(_suite: object) -> object:
             raise FrameworkContractViolation("Passing", detail="the walk lost a node")
@@ -420,9 +502,10 @@ class TestRefusedComposition:
         monkeypatch.setattr("hilt.base._compose", broken)
 
         # The author cannot fix this one and the maintainers need the traceback, so it
-        # is not folded into a usage line that tells the author to fix build_suite.
+        # is not turned into a report that tells the author to fix build_suite.
         with pytest.raises(FrameworkContractViolation, match="the walk lost a node"):
-            _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+            _run("run", str(suite), "--artifact-root", str(root))
+        assert not root.exists()
 
     def test_a_refused_declaration_was_asked_once_and_nothing_else_ran(
         self, tmp_path: Path
@@ -431,12 +514,13 @@ class TestRefusedComposition:
         root = tmp_path / "evidence"
 
         status, out, err = _run("run", str(suite), "--artifact-root", str(root))
+        _, log, _ = _fault_report(err)
 
-        assert (status, out, err.count("\n")) == (EXIT_USAGE, "", 1)
+        assert (status, out) == (EXIT_USAGE, "")
         # The command's walk refuses and run() is never called.
         assert (tmp_path / "asked").read_text(encoding="utf-8") == "asked\n"
         assert not (tmp_path / "configured").exists()
-        assert not root.exists()
+        assert list(root.iterdir()) == [log]
 
     def test_the_tree_the_command_composed_is_the_tree_that_runs(self, tmp_path: Path) -> None:
         suite = _write(tmp_path, "fickle.py", _SECOND_ANSWER_DIFFERS)
@@ -565,9 +649,9 @@ class TestUsageErrors:
         status, _, err = _run("run", str(path))
 
         assert status == EXIT_USAGE
-        assert "hilt run: error: Passing:" in err
+        assert "The suite failed to construct, so the unit was not tested: Passing:" in err
 
-    def test_a_usage_error_is_one_line_whatever_text_it_carries(self, tmp_path: Path) -> None:
+    def test_a_summary_is_one_line_whatever_text_it_carries(self, tmp_path: Path) -> None:
         # The fold is made where the line is written, so it holds for text no refusal
         # composed: here a constructor's own complaint, with a blank line and an indent.
         source = _PASSING.replace(
@@ -579,10 +663,133 @@ class TestUsageErrors:
         path = _write(tmp_path, "two_line_complaint.py", source)
 
         status, _, err = _run("run", str(path))
+        _, _, summary = _fault_report(err)
 
         assert status == EXIT_USAGE
+        assert "(rack table missing give a rack)" in summary
+
+    def test_a_constructor_that_raises_is_a_usage_error_and_not_a_traceback(
+        self, tmp_path: Path
+    ) -> None:
+        # The fault of issue #184 one step earlier: an exception the constructor let
+        # out left the command as a traceback and exit 1, which a station reads as a
+        # unit that Failed.
+        source = _PASSING.replace(
+            "class Passing(TestComponent):",
+            "class Passing(TestComponent):\n"
+            "    def __init__(self, *, name: str) -> None:\n"
+            '        raise RuntimeError("rack table unreadable")\n',
+        )
+        path = _write(tmp_path, "unreadable_table.py", source)
+
+        status, _, err = _run("run", str(path))
+        record, _, summary = _fault_report(err)
+
+        assert status == EXIT_USAGE
+        assert "Passing: its constructor raised RuntimeError: rack table unreadable" in summary
+        assert (record["stage"], record["suite"]) == ("construct", "Passing")
+        assert record["exception"]["type"] == "RuntimeError"
+
+
+class TestFaultReport:
+    """What the station sees and keeps when a suite cannot be brought to a run.
+
+    Ty's ruling of 2026-12-12 on !246: the fault is written as one JSON log under the
+    evidence root, the terminal shows that log, then where it is, then the summary.
+    The summary is last so it is still on the screen when the log has scrolled.
+    """
+
+    def test_a_fault_before_any_class_is_selected_names_no_suite(self, tmp_path: Path) -> None:
+        status, _, err = _run("run", str(tmp_path / "absent.py"))
+        record, _, summary = _fault_report(err)
+
+        assert status == EXIT_USAGE
+        assert summary.startswith("The suite failed to load, so the unit was not tested: ")
+        assert (record["stage"], record["suite"]) == ("load", None)
+        # Nothing was raised by anyone's code: the file is simply not there.
+        assert record["exception"] is None
+
+    def test_an_import_failure_keeps_its_traceback_in_the_log(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, "explodes.py", "raise RuntimeError('boom at import')\n")
+
+        _, _, err = _run("run", str(path))
+        record, _, _ = _fault_report(err)
+
+        assert record["stage"] == "load"
+        assert record["exception"]["message"] == "boom at import"
+        assert any(f'"{path}", line 1' in line for line in record["exception"]["traceback"])
+
+    def test_the_log_is_an_absolute_path_under_the_flag_over_the_variable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(tmp_path / "from-variable"))
+        monkeypatch.chdir(tmp_path)
+
+        # A relative root, as a station script would give it.
+        _, _, err = _run("run", "absent.py", "--artifact-root", "from-flag")
+        _, log, _ = _fault_report(err)
+
+        assert log.is_absolute()
+        assert log.parent == tmp_path / "from-flag"
+        assert log.name.startswith("usage-error-")
+        assert log.suffix == ".json"
+        assert not (tmp_path / "from-variable").exists()
+
+    def test_two_faults_in_one_instant_each_keep_their_log(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("hilt.cli.datetime", _FixedClock)
+
+        _, _, first = _run("run", "absent.py")
+        _, _, second = _run("run", "missing.py")
+        first_record, first_log, _ = _fault_report(first)
+        second_record, second_log, _ = _fault_report(second)
+
+        # Created, never opened over: the first log still tells the first fault.
+        assert first_log != second_log
+        assert first_log.parent == second_log.parent
+        assert (first_record["target"], second_record["target"]) == ("absent.py", "missing.py")
+
+    def test_a_root_that_cannot_be_written_still_reports_the_fault(self, tmp_path: Path) -> None:
+        taken = _write(tmp_path, "evidence", "a file where the root should be\n")
+
+        status, _, err = _run("run", "absent.py", "--artifact-root", str(taken))
+        printed, pointer, summary = err.removesuffix("\n").rsplit("\n", 2)
+
+        # The root's fault must not hide the suite's: same exit, same record on the
+        # terminal, same summary last. Only the pointer changes, and says why.
+        assert status == EXIT_USAGE
+        assert json.loads(printed)["stage"] == "load"
+        assert pointer.startswith("^^ Detailed log file could not be written (")
+        assert pointer.endswith(") ^^")
+        assert summary.startswith("    -> The suite failed to load, so the unit was not tested: ")
+
+    def test_the_summary_is_white_on_red_at_a_terminal_and_plain_when_captured(
+        self, tmp_path: Path
+    ) -> None:
+        terminal = _Terminal()
+
+        HiltCommand(stdout=io.StringIO(), stderr=terminal).run(["run", "absent.py"])
+        _, _, captured = _run("run", "absent.py")
+
+        last = terminal.getvalue().removesuffix("\n").rsplit("\n", 1)[1]
+        # The indent is outside the colour, so the red bar starts at the arrow.
+        assert last.startswith("    \x1b[97;41m-> The suite failed to load")
+        assert last.endswith("\x1b[0m")
+        # A station that redirects stderr to a file gets no escape codes in it.
+        assert "\x1b" not in captured
+
+    def test_a_mistyped_command_line_is_one_line_and_writes_no_log(self, tmp_path: Path) -> None:
+        root = tmp_path / "evidence"
+
+        status, _, err = _run("run", "--artifact-root", str(root))
+
+        # No suite was named, so there is no suite fault to keep: the line is all
+        # there is to say, and a typo does not leave a file behind.
+        assert status == EXIT_USAGE
         assert err.count("\n") == 1
-        assert "(rack table missing give a rack)" in err
+        assert err.startswith("hilt: error: ")
+        assert not root.exists()
 
 
 class TestSelection:

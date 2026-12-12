@@ -316,9 +316,9 @@ table because it is not a result. The error is raised out of `build_suite`, most
 as a `ContractViolation`, when HILT first asks for the suite, before the run starts. No
 `configure` has run anywhere, so there is nothing to tear down: no `cleanup` runs, no
 run directory is written, and the run ends with the error instead of a verdict. From
-`hilt run` that is exit status `3` and one line naming the `build_suite` to fix
-([hilt run](hilt-run.md#exit-status)); from `run()` in your own code, the error is
-raised.
+`hilt run` that is exit status `3`, a fault log, and a last line naming the
+`build_suite` to fix ([hilt run](hilt-run.md#when-the-suite-cannot-be-brought-to-a-run));
+from `run()` in your own code, the error is raised.
 
 `TestFailure` is a verdict: the device did not pass. Whether the cause is the hardware
 or the bench around it is for the person at the station to work out. Any other

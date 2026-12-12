@@ -76,6 +76,15 @@ leave a fresh Unreleased section above it. Use the
 
 ### Changed
 
+- A suite `hilt run` cannot load, select, construct, or compose is now reported in
+  three parts on `stderr` (#184): a JSON fault log, the absolute path it was written
+  to, and a one-line summary last, so the summary is still on the screen when the log
+  has scrolled. The summary says the unit was not tested and what to fix, and is white
+  on red at a terminal. The log is written under the evidence root as
+  `usage-error-<timestamp>.json` and holds only that fault, the traceback included.
+  The earlier single `hilt run: error:` line for these faults is gone; a mistyped
+  command line is still one `hilt: error:` line and writes nothing. Exit `3` no longer
+  means nothing was written under the evidence root (`docs/hilt-run.md`).
 - A malformed declared composition is refused before any hardware is touched (#190).
   `run()` and `main()`, with or without `subtree=`, compose the declared tree once
   before the run starts, so an error raised out of any `build_suite` in it leaves the
@@ -185,15 +194,13 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
-- `hilt run` exits `3` with one error line, not a traceback and exit `1`, when the
-  suite's declared composition is refused (#184). A station script read the `1` as a
-  unit that Failed, for a unit no step had touched. The line names the suite, the
-  `file:line` of the `build_suite` to open, and what was wrong, and says the unit was
-  not tested. A `build_suite` that returns something other than a composition now
-  names where it is defined, since no line of the author's is left on the stack to
-  point at. A framework fault while composing keeps its traceback. `run()` called from
-  Python still raises the refusal as before. Every usage error is now folded onto one
-  line, whatever text it carries.
+- `hilt run` exits `3`, not `1` with a traceback, when the suite's declared
+  composition is refused or its constructor raises (#184). A station script read the
+  `1` as a unit that Failed, for a unit no step had touched. A `build_suite` that
+  returns something other than a composition now names where it is defined, since no
+  line of the author's is left on the stack to point at. A framework fault while
+  composing keeps its traceback. `run()` called from Python still raises the refusal
+  as before.
 - The Inspector's Re-Run tab no longer runs another claim in place of the one the
   technician picked. Every re-run builds the suite afresh, and a suite whose
   constructor reads the station's part file may declare a different tree than it did
