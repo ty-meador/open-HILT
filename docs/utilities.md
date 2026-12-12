@@ -11,6 +11,7 @@
 
 Construct an immutable `Artifact` and pass it to `utils.capture_artifact()`. The method persists the JSON artifact under `HILT_ARTIFACT_ROOT`, then emits a structured pointer through the same scoped logger that records the surrounding test events. `Artifact` deliberately has no `write()` method: a file without its pointer would be absent from the chronology.
 
+<!-- hilt-check: claim -->
 ```python
 from hilt import Artifact
 
@@ -38,6 +39,7 @@ Create one via `utils.get_arp_resolver()` in `configure()`, call `resolve()`, an
 
 `ArpResolutionFailure` is not a `TestFailure`. Catch it in `configure` and re-raise as `TestFailure` so a missing ARP entry is a verdict. Uncaught, it is a developer bug: the suite did not model the failure mode.
 
+<!-- hilt-check: configure -->
 ```python
 arp = utils.get_arp_resolver(mac=self._mac)
 try:
@@ -63,6 +65,7 @@ Each `utils.exec` over the hop opens its own SSH session, and an sshd grants a l
 
 Pass the `Shell` an earlier `get_shell()` returned as the `via` argument to the next one to tunnel the new connection through it.
 
+<!-- hilt-check: configure -->
 ```python
 jump = await utils.get_shell(host=jump_host, username=jump_user)
 target = await utils.get_shell(host=target_host, username=target_user, via=jump)
@@ -94,11 +97,19 @@ A device API is not `exec` with a URL. Open a session from `configure()` with `u
 Retries default to zero and each declared attempt is logged. POST refuses retry unless `retry_non_idempotent=True`. Attempt logs keep header names and withhold every value unless the author lists that name in `evidence_headers`. Abort closes the session; it does not invent a shutdown PUT.
 
 ```python
-api = await utils.get_http(base_url="https://dut.local")
-response = await api.request(DeviceRequest(method="GET", path="/whoami"))
-if response.status != 200:
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    return {"api": await utils.get_http(base_url="https://dut.local")}
+
+
+async def _whoami(self, utils: TestUtils) -> Verdict:
+    api = utils.ctx["api"]
+    try:
+        response = await api.request(DeviceRequest(method="GET", path="/whoami"))
+    except DeviceApiOperationFailure as error:
+        raise TestFailure("whoami request did not complete", "a response", str(error)) from error
+    if response.status == 200:
+        return PASS({"status": response.status})
     raise TestFailure("whoami rejected", 200, response.status)
-return PASS({"status": response.status})
 ```
 
 The backends stay off the public surface, the way `SshInterface` does.

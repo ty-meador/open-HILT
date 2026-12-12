@@ -23,6 +23,7 @@ meant, and the framework forges nothing.
 service object every lifecycle method already receives, so a measurement is scoped to
 its node the way a log line is.
 
+<!-- hilt-check: fragment measurement API signature -->
 ```python
 def measure(
     self,
@@ -78,6 +79,10 @@ With `limits=None` the measurement is recorded for trend and `in_limits` is `nul
 on it in plain sight:
 
 ```python
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    return {"ip": utils.env.require("DUT_ADDRESS")}
+
+
 @evidence("output_voltage_v")
 async def _check_rail(self, utils: TestUtils) -> Verdict:
     v = await self._read_rail(utils, utils.ctx["ip"])
