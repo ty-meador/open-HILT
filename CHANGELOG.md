@@ -206,8 +206,8 @@ leave a fresh Unreleased section above it. Use the
   was written to `result.json` as it stood, while the log beside it showed
   `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
   name, as the Evidence Contract already said (#180). The `<REDACTED>` a redacted key
-  shows is not masked again, so a secret its letters spell, such as `RED`, does not
-  turn it into `<<REDACTED>ACTED>`.
+  shows stays whole, even when a secret its letters spell, such as `RED`, is redacted
+  too.
 - A secret that the marker's own letters spell no longer cuts into a marker another
   secret has just become. With `hunter2` and `RED` both redacted, the log line
   `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
@@ -221,12 +221,23 @@ leave a fresh Unreleased section above it. Use the
   itself cannot be redacted: a value under a redacted key that contains `<REDACTED>`
   is no longer hidden outside `run_data`, and the run logs a warning that names the
   key. `docs/idioms.md` says so beside `redact_ctx` (#181).
-- The framework masks a line once on its way to the record. A skip reason was masked
-  and then logged, and a contract violation's record was masked once for each class
-  it is built on, so with `hunter2` and `RED` both redacted the timeline read
+- A skip reason in the timeline and a contract violation's record in `result.json`
+  no longer cut a marker. With `hunter2` and `RED` both redacted the timeline read
   `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
   and a stray exception's `fail_message` in `result.json` was cut the same way. Both
   now read `pw=<REDACTED>` (#181).
+- A number, `true`, `false`, or `null` whose JSON text holds a registered secret is
+  written as the string `<REDACTED>` (#197). With `"200"` registered, the integer
+  `200` is hidden, and so are `1200` and `200.5`. A string is still masked in place;
+  if what remains spells the secret once it is written as JSON, a control character's
+  escape included, the whole string is `<REDACTED>`. A list or mapping equal to the
+  data that secret parses to is `<REDACTED>` whole. This covers evidence, `run_data`,
+  an artifact's `data`, the fields of a failure the suite wrote, and the `extra` of
+  a scoped-log record. Measurements and the timeout record are not redacted and stay
+  typed. A field the framework wrote
+  (`format_version`, a state, a timestamp, `bug`, a class or artifact name) stays as
+  written, matched by that value and not by the field's name, so a secret `1` or
+  `true` does not make the record unreadable. `format_version` stays 2.
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).
