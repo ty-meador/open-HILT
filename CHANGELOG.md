@@ -185,6 +185,15 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- `hilt run` exits `3` with one error line, not a traceback and exit `1`, when the
+  suite's declared composition is refused (#184). A station script read the `1` as a
+  unit that Failed, for a unit no step had touched. The line names the suite, the
+  `file:line` of the `build_suite` to open, and what was wrong, and says the unit was
+  not tested. A `build_suite` that returns something other than a composition now
+  names where it is defined, since no line of the author's is left on the stack to
+  point at. A framework fault while composing keeps its traceback. `run()` called from
+  Python still raises the refusal as before. Every usage error is now folded onto one
+  line, whatever text it carries.
 - The Inspector's Re-Run tab no longer runs another claim in place of the one the
   technician picked. Every re-run builds the suite afresh, and a suite whose
   constructor reads the station's part file may declare a different tree than it did

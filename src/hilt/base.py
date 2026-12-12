@@ -419,11 +419,21 @@ def _compose(component: TestComponent[Any]) -> TestComponent[Any]:
     # value is taken as untyped before it is tested.
     composed = cast(object, component.build_suite())
     if not isinstance(composed, TestComponent):
+        # build_suite has returned, so no line the author wrote is on the stack and no
+        # traceback can say which file to open. The definition is the nearest line
+        # that can be, and the node's name alone does not find it once the same class
+        # is composed under several names (issue #184).
+        code = getattr(type(component).build_suite, "__code__", None)
+        defined = (
+            ""
+            if code is None
+            else f" (build_suite is defined at {code.co_filename}:{code.co_firstlineno})"
+        )
         raise ContractViolation(
             component.name,
             f"build_suite() returned {_returned_kind(composed)}, not a composition; "
             "return self.test(...), self.sequence(...), or self.parallel(...) "
-            "on every path through it",
+            f"on every path through it{defined}",
         )
     kept = cast("TestComponent[Any]", composed)
     object.__setattr__(component, "_composed", kept)

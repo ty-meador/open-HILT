@@ -15,7 +15,7 @@ from textwrap import dedent
 
 import pytest
 
-from hilt import ContractViolation
+from hilt import FrameworkContractViolation
 from hilt.cli import (
     EXIT_ABORTED,
     EXIT_FAIL,
@@ -155,6 +155,82 @@ class Malformed(TestComponent):
         return self.sequence("stage", [])
 '''
 
+_RAISING_DECLARATION = '''
+from hilt import TestComponent
+
+
+def table() -> TestComponent:
+    raise ValueError("composition table is malformed")
+
+
+class Raising(TestComponent):
+    """A declaration whose helper raises something the framework never named."""
+
+    def build_suite(self) -> TestComponent:
+        return table()
+'''
+
+_RETURNS_NOTHING = '''
+from hilt import TestComponent
+
+
+class Empty(TestComponent):
+    """A declaration that hands back nothing."""
+
+    def build_suite(self) -> TestComponent:  # type: ignore[return-value]
+        return None
+'''
+
+_TWO_LINE_REFUSAL = '''
+from hilt import TestComponent
+
+
+class TwoLines(TestComponent):
+    """A declaration whose own error text carries a line break."""
+
+    def build_suite(self) -> TestComponent:
+        raise ValueError("missing settings\\nexpected a revision")
+'''
+
+_COUNTED_REFUSAL = '''
+from pathlib import Path
+
+from hilt import TestComponent, TestUtils
+
+
+class Counted(TestComponent):
+    """A malformed declaration that records each time it is asked."""
+
+    async def configure(self, utils: TestUtils) -> dict[str, object]:
+        Path(__file__).with_name("configured").touch()
+        return {}
+
+    def build_suite(self) -> TestComponent:
+        with Path(__file__).with_name("asked").open("a", encoding="utf-8") as asked:
+            asked.write("asked\\n")
+        return self.sequence("stage", [])
+'''
+
+_SECOND_ANSWER_DIFFERS = '''
+from pathlib import Path
+
+from hilt import PASS, TestComponent, TestUtils, Verdict
+
+
+class Fickle(TestComponent):
+    """A declaration that composes when first asked and raises if it is asked again."""
+
+    def build_suite(self) -> TestComponent:
+        asked = Path(__file__).with_name("asked")
+        if asked.exists():
+            raise ValueError("the table changed between calls")
+        asked.touch()
+        return self.test("claim", self._claim)
+
+    async def _claim(self, utils: TestUtils) -> Verdict:
+        return PASS
+'''
+
 _IMPORTS_A_SUITE = """
 from examples.hello_world import HelloWorld
 
@@ -219,25 +295,116 @@ class TestExitStatus:
         assert "hilt run: Failing: Fail" in capsys.readouterr().err
 
 
-class TestRefusalAtRunEntry:
-    """A malformed declaration stops ``hilt run`` before the lifecycle starts (issue #190)."""
+class TestRefusedComposition:
+    """A suite that cannot be put together is a usage error, not a Fail (issues #190, #184).
 
-    def test_a_malformed_declared_suite_is_refused_before_configure_and_leaves_no_evidence(
+    The walk at entry refuses a malformed declaration before any ``configure``. Left to
+    leave the command as an exception, that refusal was a traceback and exit 1, which
+    a station script reads as "this unit Failed" for a unit no step had touched.
+    """
+
+    def test_a_malformed_declared_suite_is_one_error_line_and_exit_three(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         suite = _write(tmp_path, "malformed.py", _MALFORMED_DECLARATION)
         root = tmp_path / "evidence"
         monkeypatch.setenv("HILT_ARTIFACT_ROOT", str(root))
 
-        # The command does not translate the refusal yet: it leaves as the exception
-        # the composition raised, the way a ContractViolation out of ``run()`` always
-        # has. Its exit status is #184. No verdict line is printed, because no run
-        # took place.
-        with pytest.raises(ContractViolation, match="a sequence must contain at least one child"):
-            _run("run", str(suite))
+        status, out, err = _run("run", str(suite))
 
+        assert status == EXIT_USAGE
+        assert out == ""
+        # One line, for whoever is at the station: which suite, which of its lines,
+        # what was wrong, that the unit was not tested, and what fixes it.
+        assert err.count("\n") == 1
+        assert err.startswith("hilt run: error: Malformed: ")
+        assert f"{suite}:15" in err
+        assert "a sequence must contain at least one child" in err
+        assert "Nothing ran and no evidence was written, so the unit was not tested" in err
+        assert err.endswith("fix that build_suite and run again\n")
+        assert "Traceback" not in err
         assert not (tmp_path / "configured").exists()
         assert not root.exists()
+
+    def test_a_plain_exception_from_a_declaration_names_the_exception_and_the_line(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "raising.py", _RAISING_DECLARATION)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        # The line is the one in build_suite, not the helper's line that raised: the
+        # declaration is what the author opens first.
+        assert f"{suite}:13" in err
+        assert f"{suite}:6" not in err
+        assert "ValueError: composition table is malformed" in err
+
+    def test_a_declared_wrong_return_names_where_build_suite_is_defined(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "empty.py", _RETURNS_NOTHING)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        assert "build_suite() returned None, not a composition" in err
+        # No line of the author's is on the stack once build_suite has returned, so
+        # the refusal points at the definition instead of at nothing.
+        assert f"build_suite is defined at {suite}:8" in err
+
+    def test_a_refusal_whose_text_spans_lines_is_still_one_error_line(self, tmp_path: Path) -> None:
+        suite = _write(tmp_path, "two_lines.py", _TWO_LINE_REFUSAL)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        assert status == EXIT_USAGE
+        # The author's text broke the line. A station script would have read the second
+        # half as a diagnostic of its own, so the break is folded and both halves stay.
+        assert err.count("\n") == 1
+        assert "ValueError: missing settings expected a revision. " in err
+
+    def test_a_framework_fault_while_composing_keeps_its_traceback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        suite = _write(tmp_path, "passing.py", _PASSING)
+
+        def broken(_suite: object) -> object:
+            raise FrameworkContractViolation("Passing", detail="the walk lost a node")
+
+        monkeypatch.setattr("hilt.base._compose", broken)
+
+        # The author cannot fix this one and the maintainers need the traceback, so it
+        # is not folded into a usage line that tells the author to fix build_suite.
+        with pytest.raises(FrameworkContractViolation, match="the walk lost a node"):
+            _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+    def test_a_refused_declaration_was_asked_once_and_nothing_else_ran(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _write(tmp_path, "counted.py", _COUNTED_REFUSAL)
+        root = tmp_path / "evidence"
+
+        status, out, err = _run("run", str(suite), "--artifact-root", str(root))
+
+        assert (status, out, err.count("\n")) == (EXIT_USAGE, "", 1)
+        # The command's walk refuses and run() is never called.
+        assert (tmp_path / "asked").read_text(encoding="utf-8") == "asked\n"
+        assert not (tmp_path / "configured").exists()
+        assert not root.exists()
+
+    def test_the_tree_the_command_composed_is_the_tree_that_runs(self, tmp_path: Path) -> None:
+        suite = _write(tmp_path, "fickle.py", _SECOND_ANSWER_DIFFERS)
+
+        status, _, err = _run("run", str(suite), "--artifact-root", str(tmp_path / "evidence"))
+
+        # The command composes before run() and run() walks again. Each instance keeps
+        # its answer (Ty's ruling of 2026-12-08), so build_suite is asked once and the
+        # second walk cannot meet a declaration that answers differently.
+        assert status == EXIT_PASS
+        assert "hilt run: Fickle: Pass" in err
 
 
 class TestUsageErrors:
@@ -356,6 +523,23 @@ class TestUsageErrors:
 
         assert status == EXIT_USAGE
         assert "hilt run: error: Passing:" in err
+
+    def test_a_usage_error_is_one_line_whatever_text_it_carries(self, tmp_path: Path) -> None:
+        # The fold is made where the line is written, so it holds for text no refusal
+        # composed: here a constructor's own complaint, with a blank line and an indent.
+        source = _PASSING.replace(
+            "class Passing(TestComponent):",
+            "class Passing(TestComponent):\n"
+            "    def __init__(self, *, name: str) -> None:\n"
+            '        raise TypeError("rack table missing\\n\\n  give a rack")\n',
+        )
+        path = _write(tmp_path, "two_line_complaint.py", source)
+
+        status, _, err = _run("run", str(path))
+
+        assert status == EXIT_USAGE
+        assert err.count("\n") == 1
+        assert "(rack table missing give a rack)" in err
 
 
 class TestSelection:

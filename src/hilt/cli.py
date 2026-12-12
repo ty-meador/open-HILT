@@ -26,8 +26,8 @@ Exit status is the station contract (``docs/hilt-run.md``):
 - ``1`` — the root settled ``Fail``.
 - ``2`` — the root settled ``Aborted``.
 - ``3`` — usage error: the invocation was wrong, the suite could not be loaded,
-  selected, or constructed, ``hilt new`` could not write, or ``hilt inspect``
-  found nothing to open. No run took place.
+  selected, or constructed, its declared composition was refused, ``hilt new``
+  could not write, or ``hilt inspect`` found nothing to open. No run took place.
 - ``4`` — the root settled ``Skipped``: the suite said this unit does not need it.
   Nothing passed and nothing failed, so the status is neither 0 nor 1 and a station
   script cannot take a run that claimed nothing for a good unit.
@@ -45,14 +45,15 @@ import importlib.util
 import logging
 import os
 import sys
+import traceback
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, TracebackType
 from typing import Any, NoReturn, TextIO, cast, final
 
 from hilt.artifacts import record_json
-from hilt.base import TestComponent
-from hilt.errors import HiltError
+from hilt.base import TestComponent, declared_tree
+from hilt.errors import FrameworkContractViolation, HiltError
 from hilt.inspector_app import InspectorApp
 from hilt.inspector_artifacts import ArtifactDiagnostic
 from hilt.inspector_rerun import RerunSession, SuiteFactory
@@ -82,6 +83,42 @@ _RESULT_FILE = "result.json"
 
 class UsageError(Exception):
     """The invocation cannot reach a run. The message names what to change."""
+
+
+def _one_line(text: str) -> str:
+    """Fold ``text`` onto one line, so one usage error is one line on ``stderr``.
+
+    A station script takes each ``error:`` line as one diagnostic. Much of a usage
+    error is text the command did not write: an exception an author raised, a
+    constructor's complaint, the saved-run reader's words. A line break inside any of
+    them would hand that script half a diagnostic and then a line it cannot place.
+
+    The fold is made where the line is written and not where a message is composed,
+    so no message has to be kept to one line by whoever raises it.
+    """
+    lines = (line.strip() for line in text.splitlines())
+    return " ".join(line for line in lines if line)
+
+
+_FRAMEWORK_SOURCE = Path(__file__).resolve().parent
+
+
+def _authored_line(caught: TracebackType | None) -> str | None:
+    """Name the line of ``build_suite`` a refusal came through, as ``file:line``, or ``None``.
+
+    The innermost frame is rarely the author's: it is the framework's factory, or a
+    library their helper called, and neither says which declaration to open. The
+    framework calls each ``build_suite`` directly, so the deepest frame outside this
+    package whose caller is inside it is the ``build_suite`` that was being composed,
+    at the line the refusal came back through. ``caught`` starts in the command, which
+    is inside the package, so the first authored frame always has a caller to test.
+    """
+    frames = traceback.extract_tb(caught)
+    foreign = [Path(frame.filename).resolve().parent != _FRAMEWORK_SOURCE for frame in frames]
+    for index in range(len(frames) - 1, 0, -1):
+        if foreign[index] and not foreign[index - 1]:
+            return f"{frames[index].filename}:{frames[index].lineno}"
+    return None
 
 
 class _Parser(argparse.ArgumentParser):
@@ -151,6 +188,39 @@ class SuiteLoader:
             ) from exc
         except HiltError as exc:
             raise UsageError(f"{suite_class.__qualname__}: {exc}") from exc
+
+    @staticmethod
+    def compose(suite: TestComponent) -> None:
+        """Compose the declared tree of ``suite``, or raise ``UsageError`` naming the fix.
+
+        ``run()`` makes this same walk before it starts anything and raises what it
+        finds, which suits a developer's own harness. From the command line that
+        exception was a traceback and exit status 1, which a station script reads as a
+        unit that Failed, for a unit no step had touched. Composed here first, a
+        refusal is what it is: a suite that could not be put together, reported in one
+        line, with nothing run (issue #184, Ty's ruling of 2026-12-05).
+
+        Walking here costs nothing twice: each instance keeps what its ``build_suite``
+        returned, so the walk inside ``run()`` reads this tree and asks no
+        ``build_suite`` again. Every exception out of the walk is a refusal before any
+        ``configure``, because no ``configure`` has been called yet.
+
+        Only what the suite's own code raised is translated. A framework fault keeps
+        its traceback, because the maintainers need it and the author cannot act on it.
+        """
+        try:
+            declared_tree(suite)
+        except FrameworkContractViolation:
+            raise
+        except Exception as exc:  # whatever the declaration raised is the message
+            where = _authored_line(exc.__traceback__)
+            at = "" if where is None else f" at {where}"
+            what = str(exc) if isinstance(exc, HiltError) else f"{type(exc).__name__}: {exc}"
+            raise UsageError(
+                f"{type(suite).__qualname__}: the suite's declared composition was "
+                f"refused{at}: {what}. Nothing ran and no evidence was written, so the "
+                "unit was not tested; fix that build_suite and run again"
+            ) from exc
 
     @staticmethod
     def canonical(target: str, suite_class: type[TestComponent]) -> str:
@@ -328,7 +398,7 @@ class HiltCommand:
                 return self._inspect(args)
             return self._run_suite(args)
         except UsageError as exc:
-            self._stderr.write(f"{prefix}: error: {exc}\n")
+            self._stderr.write(f"{prefix}: error: {_one_line(str(exc))}\n")
             return EXIT_USAGE
 
     def _inspect(self, args: argparse.Namespace) -> int:
@@ -372,10 +442,11 @@ class HiltCommand:
         return lambda: loader.construct(loader.load(recorded))
 
     def _run_suite(self, args: argparse.Namespace) -> int:
-        """Load, construct, and run the suite ``args.target`` selects."""
+        """Load, construct, compose, and run the suite ``args.target`` selects."""
         loader = SuiteLoader()
         suite_class = loader.load(args.target)
         suite = loader.construct(suite_class)
+        loader.compose(suite)
         self._attach_console_log()
         result = asyncio.run(
             suite.run(

@@ -30,13 +30,20 @@ being told again (`docs/inspector.md`).
 | `0` | The root settled **Pass**. |
 | `1` | The root settled **Fail**. |
 | `2` | The root settled **Aborted**. |
-| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, or constructed. No run took place, no evidence was written. |
+| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, constructed, or composed (a `build_suite` in its tree was refused). No run took place, no evidence was written. |
 | `4` | The root settled **Skipped**. The suite said this unit does not need it; the verdict line carries the reason. |
 
 Each of the four terminal states has its own code, and `3` is the only code that is not
 a state. A station script treats `0` as ship, `1` as reject, `2` as re-run after the
 operator looks, `3` as a suite-authoring or configuration fault that never reached
 hardware, and `4` as a run that claimed nothing about the unit.
+
+A usage error is one line on `stderr`, starting `hilt run: error:`, with no traceback.
+For a refused composition the line names the suite, the `file:line` of the
+`build_suite` to open, and what was wrong, and says the unit was not tested. The
+developer fixes the suite; the technician hands that line on and does not judge the
+unit by this run. A fault inside HILT itself is the one exception: it keeps its
+traceback, because the line is for the maintainers and not for the suite's author.
 
 Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
 script that ships on `0` does not ship the unit; nothing failed, so a script that

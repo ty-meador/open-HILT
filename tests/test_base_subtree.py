@@ -159,9 +159,11 @@ class TestTheDeclarationIsAComposition:
         with pytest.raises(ContractViolation) as refused:
             await Empty(name="bench").run(env={"HILT_ARTIFACT_ROOT": str(root)}, subtree=())
 
+        code = Empty.build_suite.__code__
         assert refused.value.detail == (
             "build_suite() returned None, not a composition; return self.test(...), "
-            "self.sequence(...), or self.parallel(...) on every path through it"
+            "self.sequence(...), or self.parallel(...) on every path through it "
+            f"(build_suite is defined at {code.co_filename}:{code.co_firstlineno})"
         )
         assert not root.exists()
 
