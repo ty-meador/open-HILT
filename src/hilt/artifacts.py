@@ -9,6 +9,13 @@ from datetime import UTC, datetime
 from typing import final
 
 _ARTIFACT_FORMAT_VERSION = 1
+ENVELOPE_FIELDS = frozenset({"format_version", "name", "timestamp", "type"})
+"""The fields of a saved artifact the framework writes; ``data`` alone is the suite's.
+
+Redaction leaves these as made (``Redactions.mask_record``): the reader checks each one
+before it opens the capture, and the name and type are already the file's name on disk
+(issue #197).
+"""
 _VALID_IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
 

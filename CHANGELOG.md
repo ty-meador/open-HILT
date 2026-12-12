@@ -227,6 +227,18 @@ leave a fresh Unreleased section above it. Use the
   `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
   and a stray exception's `fail_message` in `result.json` was cut the same way. Both
   now read `pw=<REDACTED>` (#181).
+- A number, `true`, `false`, or `null` whose JSON text holds a registered secret is
+  written as the string `<REDACTED>` (#197). With `"200"` registered, the integer
+  `200` is hidden, and so are `1200` and `200.5`. A string is still masked in place;
+  if what remains spells the secret once it is written as JSON, a control character's
+  escape included, the whole string is `<REDACTED>`. A list or mapping equal to the
+  data that secret parses to is `<REDACTED>` whole. This covers evidence, `run_data`,
+  an artifact's `data`, the fields of a failure the suite wrote, and the `extra` of
+  a scoped-log record. Measurements and the timeout record are not redacted and stay
+  typed. A field the framework wrote
+  (`format_version`, a state, a timestamp, `bug`, a class or artifact name) stays as
+  written, matched by that value and not by the field's name, so a secret `1` or
+  `true` does not make the record unreadable. `format_version` stays 2.
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).

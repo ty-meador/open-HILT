@@ -29,6 +29,8 @@ from hilt import (
     DeviceApiOperationFailure,
     ExternalIntegrationFailure,
     Failure,
+    MissingVerdict,
+    OperatorInterrupt,
     RunResult,
     SummaryTreeNode,
     TestComponent,
@@ -41,6 +43,7 @@ from hilt.hooks import AfterEachContext
 from hilt.lifecycle import ChildBoundary, Slot, State
 from hilt.redaction import REDACTED, Redactions, compile_redact_ctx, key_is_redacted
 from hilt.run_data import snapshot_run_data
+from hilt.timeline import ArtifactPointer
 from hilt.utils import RunContext, ScopedLogger
 
 _SID = "hilt-154-sid-7c1e9a42b0d8"
@@ -343,6 +346,99 @@ class TestRedactions:
         untouched = {"a": "plain"}
         assert Redactions().mask_json(untouched) is untouched
 
+    def test_a_number_true_false_or_null_whose_json_text_holds_a_secret_is_the_string(self) -> None:
+        # A redacted value is always a string, so the record still parses. A key is a
+        # name and stays as written: masking one could fold two names into one.
+        redactions = Redactions()
+        redactions.register("200")
+        redactions.register("true")
+        redactions.register("false")
+        redactions.register("null")
+        redactions.register('{"user": "x",\n "pass": "y"}')
+        payload = {
+            "code": 200,
+            "ports": 1200,
+            "other": 404,
+            "ratio": 200.5,
+            "ok": True,
+            "no": False,
+            "empty": None,
+            "creds": {"pass": "y", "user": "x"},
+            "near": {"user": "x"},
+            "sid-200": ["v"],
+            "gap": "1\u2009V",
+            "note": "port 200 open",
+        }
+
+        assert redactions.mask_json(payload) == {
+            "code": REDACTED,
+            "ports": REDACTED,
+            "other": 404,
+            "ratio": REDACTED,
+            "ok": REDACTED,
+            "no": REDACTED,
+            "empty": REDACTED,
+            "creds": REDACTED,
+            "near": {"user": "x"},
+            "sid-200": ["v"],
+            "gap": REDACTED,
+            "note": f"port {REDACTED} open",
+        }
+        # The record handed in is published as an object, so it stays one even when it
+        # is the credential itself. Every value in it is redacted.
+        assert redactions.mask_json({"user": "x", "pass": "y"}) == {
+            "user": REDACTED,
+            "pass": REDACTED,
+        }
+        assert redactions.mask_json(200) == REDACTED
+        assert redactions.mask_json(1200) == REDACTED
+        assert redactions.mask_json(200.5) == REDACTED
+        assert redactions.mask_json(True) == REDACTED
+        assert redactions.mask_json(False) == REDACTED
+        assert redactions.mask_json(None) == REDACTED
+        # ``1`` equals ``True`` in Python and is a different text in the record.
+        assert redactions.mask_json(1) == 1
+        handle = _Handle()
+        assert redactions.mask_json({"session": handle})["session"] is handle
+        # A list is the same rule as a mapping, spacing included. The object handed
+        # to the mask stays one; a member of a record does not.
+        listed = Redactions()
+        listed.register(" [1,  2] ")
+        assert listed.mask_json({"seq": [1, 2], "longer": [1, 2, 3]}) == {
+            "seq": REDACTED,
+            "longer": [1, 2, 3],
+        }
+        assert listed.mask_json([1, 2]) == [REDACTED, REDACTED]
+
+    def test_a_marker_already_in_json_text_is_not_taken_for_a_secret(self) -> None:
+        # The string was masked as it is today. What remains is the marker, and the
+        # marker's own letters are not a secret in the JSON text either.
+        redactions = Redactions()
+        redactions.register("RED")
+        marked = f"pw={REDACTED}"
+
+        assert redactions.mask_json(marked) == marked
+        assert redactions.mask_json({"line": marked})["line"] == marked
+
+    def test_mask_record_leaves_the_value_the_framework_wrote(self) -> None:
+        # A reader opens the record by the fields the framework wrote. The mask is
+        # text matching, so a secret that spells one of them would otherwise rewrite
+        # it. A field the framework did not claim is redacted like any other value.
+        redactions = Redactions()
+        redactions.register("1")
+        redactions.register('{"user": "x"}')
+        record = {"format_version": 1, "name": "rail-1", "data": {"user": "x"}, "added": 1}
+
+        assert redactions.mask_record(record, framework={"format_version", "name"}) == {
+            "format_version": 1,
+            "name": "rail-1",
+            "data": REDACTED,
+            "added": REDACTED,
+        }
+        copied = Redactions().mask_record(record, framework=())
+        assert copied == record
+        assert copied is not record
+
 
 class TestCtxView:
     def _context(self, seed: dict[str, Any]) -> tuple[RunContext, Redactions]:
@@ -402,6 +498,24 @@ class TestCtxView:
         view = snapshot_run_data(ctx, redacted=ctx.redacted, redactions=redactions)
         assert view == {"measurements": [], "sid": REDACTED}
 
+    def test_a_ctx_entry_that_is_a_secrets_data_is_redacted_whole(self) -> None:
+        # The entry is a member of the view. ``mask_json`` on the object itself would
+        # keep the object and redact its values; the view writes ``<REDACTED>``.
+        redactions = Redactions()
+        redactions.register('{"user": "x"}')
+        redactions.register("200")
+        view = snapshot_run_data(
+            {"creds": {"user": "x"}, "code": 200, "other": 404},
+            redactions=redactions,
+        )
+
+        assert view == {
+            "measurements": [],
+            "creds": REDACTED,
+            "code": REDACTED,
+            "other": 404,
+        }
+
     def test_the_marker_under_a_redacted_key_is_not_masked_again(self) -> None:
         # ``RED`` is spelled by the marker the view writes for ``sid``. Masked again
         # with the entries that follow, that marker read ``<<REDACTED>ACTED>``.
@@ -451,6 +565,33 @@ class TestScopedLoggerMasking:
             logger.info("session %s opened", _SID)
         assert caplog.records[0].getMessage() == f"session {_SID} opened"
         assert caplog.records[0].args == (_SID,)
+
+    def test_a_pointer_is_left_alone_and_an_author_dict_with_its_keys_is_not(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The four keys do not earn the exemption. The framework's pointer does,
+        # because those values are the file it just wrote.
+        redactions = Redactions()
+        redactions.register("200")
+        logger = ScopedLogger(logging.getLogger("hilt.pointer"), ("rack",), redactions=redactions)
+        pointer = ArtifactPointer(
+            name="pin200",
+            kind="survey",
+            path=Path("/tmp/pin200.artifact"),
+            timestamp="2026-12-12T00:00:00.200Z",
+        )
+        with caplog.at_level(logging.DEBUG, logger="hilt.pointer"):
+            logger.info("saved", extra=pointer)
+            logger.info("author", extra={"artifact_name": "pin200", "n": 200})
+
+        saved = caplog.records[0]
+        author = caplog.records[1]
+        assert getattr(saved, "artifact_name", None) == "pin200"
+        assert getattr(saved, "artifact_path", None) == "/tmp/pin200.artifact"
+        assert getattr(saved, "artifact_timestamp", None) == "2026-12-12T00:00:00.200Z"
+        assert getattr(saved, "artifact_type", None) == "survey"
+        assert getattr(author, "artifact_name", None) == f"pin{REDACTED}"
+        assert getattr(author, "n", None) == REDACTED
 
 
 class TestFailureMasking:
@@ -509,6 +650,268 @@ class TestFailureMasking:
         failure = TestFailure(f"refused {_SID}")
         assert str(failure) == f"refused {_SID}"
         assert failure.to_json()["fail_message"] == f"refused {_SID}"
+
+    def test_a_failures_authored_number_is_the_string(self) -> None:
+        redactions = Redactions()
+        redactions.register("200")
+        failure = TestFailure(
+            "port 200 open",
+            200,
+            200.5,
+            evidence={"ports": 1200, "note": "port 200 open", "gap": "1\u2009V"},
+        )
+        bind_redactions(failure, redactions)
+
+        assert failure.to_json() == {
+            "name": "TestFailure",
+            "fail_message": f"port {REDACTED} open",
+            "state": "Fail",
+            "expected": REDACTED,
+            "received": REDACTED,
+            "evidence": {"ports": REDACTED, "note": f"port {REDACTED} open", "gap": REDACTED},
+        }
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            TestFailure("unit refused the login"),
+            MissingVerdict("login", 42),
+            ContractViolation("login", "returned nothing"),
+            ExternalIntegrationFailure("before_each", RuntimeError("fixture down")),
+            OperatorInterrupt(2),
+        ],
+        ids=lambda failure: type(failure).__name__,
+    )
+    def test_a_failure_keeps_the_fields_the_framework_wrote(self, failure: Failure) -> None:
+        # The fields a reader branches on are the framework's. A secret that spells
+        # one must not rewrite it: here every such value is itself registered.
+        written = failure.to_json()
+        owned = ("name", "state", "banner", "node", "bug", "hook", "operator", "signal")
+        redactions = Redactions()
+        for key in owned:
+            if key in written:
+                redactions.register(json.dumps(written[key]).strip('"'))
+        bind_redactions(failure, redactions)
+
+        masked = failure.to_json()
+        assert {key: masked[key] for key in owned if key in masked} == {
+            key: written[key] for key in owned if key in written
+        }
+        if "node" in written:
+            assert REDACTED in masked["fail_message"]
+
+    def test_a_field_a_suite_adds_to_its_failure_is_still_redacted(self) -> None:
+        class Refused(TestFailure):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), "session": _SID}
+
+        redactions = Redactions()
+        redactions.register(_SID)
+        failure = Refused("refused")
+        bind_redactions(failure, redactions)
+
+        assert failure.to_json() == {
+            "name": "Refused",
+            "fail_message": "refused",
+            "state": "Fail",
+            "session": REDACTED,
+        }
+
+    @pytest.mark.parametrize("field", ["banner", "node", "signal", "name"])
+    def test_a_suite_value_under_a_name_the_framework_uses_is_still_redacted(
+        self, field: str
+    ) -> None:
+        # ``banner``, ``node``, and ``signal`` are the framework's on other failures,
+        # and ``name`` is its own on this one until the suite rewrites it. Who wrote
+        # the value decides, not what the field is called.
+        class Refused(TestFailure):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), field: f"session {_SID}"}
+
+        redactions = Redactions()
+        redactions.register(_SID)
+        failure = Refused("refused")
+        bind_redactions(failure, redactions)
+
+        assert failure.to_json() == {
+            "name": "Refused",
+            "fail_message": "refused",
+            "state": "Fail",
+            field: f"session {REDACTED}",
+        }
+
+    def test_a_number_that_equals_the_frameworks_flag_is_not_taken_for_it(self) -> None:
+        # ``1 == True`` in Python, and ``1`` is a different text in the record.
+        class Counted(ContractViolation):
+            def to_json(self) -> dict[str, Any]:
+                return {**super().to_json(), "bug": 1}
+
+        redactions = Redactions()
+        redactions.register("1")
+        failure = Counted("login", "returned nothing")
+        bind_redactions(failure, redactions)
+
+        assert failure.to_json()["bug"] == REDACTED
+
+
+class TestNumericSeal:
+    async def test_author_surfaces_seal_a_number_and_the_frameworks_fields_stay(
+        self, tmp_path: Path
+    ) -> None:
+        class Suite(TestComponent):
+            redact_ctx = ("pin_text", "bundle", "one", "two")
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                utils.measure("rail", 200, unit="mV")
+                return {
+                    "pin_text": "200",
+                    "bundle": '{"user": "x", "pass": "y"}',
+                    "one": "1",
+                    "two": "2",
+                    "code": 200,
+                    "ports": 1200,
+                    "ratio": 200.5,
+                    "ones": 1,
+                    "other": 404,
+                    "ok": True,
+                    "gap": "1\u2009V",
+                    "note": "port 200 open",
+                    "creds": {"user": "x", "pass": "y"},
+                    "near": {"user": "x"},
+                }
+
+            def build_suite(self) -> TestComponent:
+                return self.test("claim", self._claim)
+
+            async def _claim(self, utils: TestUtils) -> Verdict:
+                await utils.capture_artifact(
+                    Artifact(
+                        name="pin200",
+                        type="survey",
+                        data={
+                            "pin": 200,
+                            "creds": {"pass": "y", "user": "x"},
+                            "ones": 1,
+                        },
+                    )
+                )
+                return PASS(
+                    {
+                        "seen_code": 200,
+                        "seen_ports": 1200,
+                        "seen_ratio": 200.5,
+                        "seen_ones": 1,
+                        "seen_other": 404,
+                        "seen_ok": True,
+                        "seen_gap": "1\u2009V",
+                        "seen_note": "port 200 open",
+                        "seen_creds": {"user": "x", "pass": "y"},
+                    }
+                )
+
+        result = await Suite(name="bench").run(env={"PHYSICAL_LOCATION": "bench-197"})
+
+        assert result.state is State.PASS
+        assert result.to_json()["format_version"] == 2
+        assert result.run_data["code"] == REDACTED
+        assert result.run_data["ports"] == REDACTED
+        assert result.run_data["ratio"] == REDACTED
+        assert result.run_data["ones"] == REDACTED
+        assert result.run_data["other"] == 404
+        assert result.run_data["ok"] is True
+        assert result.run_data["gap"] == REDACTED
+        assert result.run_data["note"] == f"port {REDACTED} open"
+        assert result.run_data["creds"] == REDACTED
+        assert result.run_data["near"] == {"user": "x"}
+        assert result.run_data["pin_text"] == REDACTED
+        reading = result.run_data["measurements"][0]
+        assert reading == result.summary_tree.measurements[0]
+        assert reading["value"] == 200
+        assert reading["name"] == "rail"
+        assert str(reading["timestamp"]).endswith("Z")
+        assert REDACTED not in json.dumps(reading)
+
+        evidence_nodes = [node for node in _walk(result.summary_tree) if node.evidence]
+        assert len(evidence_nodes) == 1
+        assert evidence_nodes[0].evidence == {
+            "seen_code": REDACTED,
+            "seen_ports": REDACTED,
+            "seen_ratio": REDACTED,
+            "seen_ones": REDACTED,
+            "seen_other": 404,
+            "seen_ok": True,
+            "seen_gap": REDACTED,
+            "seen_note": f"port {REDACTED} open",
+            "seen_creds": REDACTED,
+        }
+
+        root = tmp_path / "artifacts"
+        saved = json.loads(next(root.rglob("result.json")).read_text(encoding="utf-8"))
+        assert saved["format_version"] == 2
+        artifact = json.loads(next(root.rglob("*.artifact")).read_text(encoding="utf-8"))
+        assert artifact["format_version"] == 1
+        assert artifact["name"] == "pin200"
+        assert artifact["type"] == "survey"
+        assert str(artifact["timestamp"]).endswith("Z")
+        assert REDACTED not in artifact["timestamp"]
+        assert artifact["data"] == {"pin": REDACTED, "creds": REDACTED, "ones": REDACTED}
+        timelines = [
+            json.loads(line)
+            for path in root.rglob("timeline.jsonl")
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        pointer = next(record for record in timelines if record.get("artifact_name") == "pin200")
+        assert pointer["artifact_type"] == "survey"
+        assert "pin200" in pointer["artifact_path"]
+        assert str(pointer["artifact_timestamp"]).endswith("Z")
+        assert REDACTED not in pointer["artifact_timestamp"]
+
+    async def test_a_timeout_record_stays_typed_while_the_same_number_in_run_data_does_not(
+        self, tmp_path: Path
+    ) -> None:
+        class Suite(TestComponent):
+            redact_ctx = ("dwell_text",)
+
+            async def configure(self, utils: TestUtils) -> dict[str, Any]:
+                utils.measure("rail", 5, unit="V")
+                return {"dwell_text": "0.05", "dwell": 0.05}
+
+            def build_suite(self) -> TestComponent:
+                return self.test("claim", self._claim, fail_after=0.05)
+
+            async def _claim(self, utils: TestUtils) -> Verdict:
+                await asyncio.sleep(30)
+                return PASS
+
+        result = await asyncio.wait_for(
+            Suite(name="bench").run(env={"PHYSICAL_LOCATION": "bench-197"}),
+            5,
+        )
+
+        assert result.state is State.FAIL
+        claim = next(node for node in _walk(result.summary_tree) if node.timeout is not None)
+        assert claim.timeout is not None
+        assert claim.timeout.budget_seconds == 0.05
+        assert isinstance(claim.timeout.elapsed_seconds, float)
+        timeout = claim.timeout.to_json()
+        assert timeout["reason"] == "timeout"
+        assert timeout["declared"] == "fail_after"
+        assert timeout["budget_seconds"] == 0.05
+        assert isinstance(timeout["elapsed_seconds"], float)
+        assert result.run_data["dwell"] == REDACTED
+        assert result.run_data["measurements"][0]["value"] == 5
+        saved = json.loads(
+            next((tmp_path / "artifacts").rglob("result.json")).read_text(encoding="utf-8")
+        )
+        assert saved["format_version"] == 2
+        assert saved["summary_tree"]["children"][0]["timeout"]["budget_seconds"] == 0.05
+
+
+def _walk(node: SummaryTreeNode) -> list[SummaryTreeNode]:
+    found = [node]
+    for child in node.children:
+        found.extend(_walk(child))
+    return found
 
 
 class TestRecordContainment:
@@ -1126,9 +1529,9 @@ class TestEveryMarkerIsWrittenOnce:
     def test_an_unrecorded_failure_that_holds_a_recorded_one_still_hides_the_secret(
         self,
     ) -> None:
-        # Only the outermost rendering masks. If it has no registry of its own it
-        # takes the one bound beneath it, or the inner failure's secret would be
-        # published by the very change that stopped it being masked twice.
+        # The holder was never bound. The failure it holds was, and that rendering
+        # masks its own record. The holder borrows the same registry for its own
+        # fields, so the secret stays off both.
         redactions = Redactions()
         redactions.register("hunter2")
         recorded = TestFailure(_LINE, "200", "401")
@@ -1139,3 +1542,75 @@ class TestEveryMarkerIsWrittenOnce:
 
         assert "hunter2" not in json.dumps(record)
         assert record["received"]["fail_message"] == f"pw={REDACTED}"
+
+    def test_a_nested_contract_violation_keeps_its_bug_flag(self) -> None:
+        # Line 5 has no depth. ``true`` registered used to blank the inner ``bug``.
+        redactions = Redactions()
+        redactions.register("true")
+        inner = ContractViolation("inner", "bug is true in the cause")
+        holder = ContractViolation("login", "the holder", cause=inner)
+        bind_redactions(holder, redactions)
+
+        record = holder.to_json()
+        cause = record["cause"]
+
+        assert record["bug"] is True
+        assert cause["bug"] is True
+        assert cause["name"] == "ContractViolation"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == (
+            f"CONTRACT VIOLATION IN inner: bug is {REDACTED} in the cause"
+        )
+
+    def test_a_nested_test_failure_keeps_its_name_and_state(self) -> None:
+        redactions = Redactions()
+        redactions.register("Fail")
+        inner = TestFailure("state Fail")
+        holder = ContractViolation("login", "the holder", cause=inner)
+        bind_redactions(holder, redactions)
+
+        record = holder.to_json()
+        cause = record["cause"]
+
+        assert record["name"] == "ContractViolation"
+        assert record["state"] == "Fail"
+        assert cause["name"] == "TestFailure"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == f"state {REDACTED}"
+
+    def test_a_nested_plain_exception_keeps_its_class_name(self) -> None:
+        redactions = Redactions()
+        redactions.register("Error")
+        holder = ContractViolation("login", "the holder", cause=ValueError("Error in the message"))
+        bind_redactions(holder, redactions)
+
+        cause = holder.to_json()["cause"]
+
+        assert cause["name"] == "ValueError"
+        assert cause["message"] == f"{REDACTED} in the message"
+
+    def test_an_integration_failure_keeps_the_framework_fields_of_its_cause(self) -> None:
+        # ``ExternalIntegrationFailure.cause`` is the same rendering path.
+        redactions = Redactions()
+        redactions.register("Fail")
+        held = TestFailure("state Fail")
+        halted = ExternalIntegrationFailure("before_each", held)
+        bind_redactions(halted, redactions)
+        record = halted.to_json()
+        cause = record["cause"]
+        assert record["name"] == "ExternalIntegrationFailure"
+        assert record["state"] == "Aborted"
+        assert record["hook"] == "before_each"
+        assert cause["name"] == "TestFailure"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == f"state {REDACTED}"
+
+        redactions = Redactions()
+        redactions.register("Error")
+        halted = ExternalIntegrationFailure("after_each", ValueError("Error from the hook"))
+        bind_redactions(halted, redactions)
+        cause = halted.to_json()["cause"]
+        assert cause["name"] == "ValueError"
+        assert cause["message"] == f"{REDACTED} from the hook"
+        assert halted.to_json()["hook"] == "after_each"
+        assert halted.to_json()["name"] == "ExternalIntegrationFailure"

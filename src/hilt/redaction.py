@@ -12,8 +12,11 @@ Two mechanisms do that work. The ctx view replaces a matching key's value with
 a redacted key is hidden too. Everything is then masked by value, the rest of the ctx
 view included (issue #180): a :class:`Redactions` registry, one per run, learns each
 secret string as it enters a context and replaces every occurrence of it on every
-record surface. The registry is run-wide because the record is run-wide; a secret is
-secret wherever it appears, not only under the key that declared it.
+record surface. A number, ``true``, ``false``, or ``null`` whose JSON text holds one
+of those strings is written as :data:`REDACTED` whole, and so is a list or mapping
+equal to the data a registered secret parses to (issue #197). The registry is
+run-wide because the record is run-wide; a secret is secret wherever it appears, not
+only under the key that declared it.
 
 :data:`REDACTED` belongs to the framework (Ty's ruling of 2026-12-10). Text can reach
 the mask more than once, and the second pass must not take the first one's marker for
@@ -24,8 +27,10 @@ redacted, and the run warns the author who puts one under a redacted key.
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from typing import Any, cast, final
 
 REDACTED = "<REDACTED>"
@@ -97,20 +102,22 @@ class Redactions:
 
     A value is registered when it enters a context under a redacted key. Only a
     non-empty ``str`` is a needle: a number or a handle under a redacted key is still
-    shown as :data:`REDACTED` in the ctx view, but there is no text to hunt for
-    elsewhere. Longer secrets are searched for first so a secret that contains another
-    is masked whole.
+    shown as :data:`REDACTED` in the ctx view, and is not itself registered. The
+    string is hunted in text and in the JSON text of a number, ``true``, ``false``,
+    or ``null`` (issue #197). Longer secrets are searched for first so a secret that
+    contains another is masked whole.
 
     :data:`REDACTED` is the framework's own marker and cannot be redacted. A marker
     in the text is left as it stands and never searched, whoever wrote it, and a
     value that contains one is not taken as a secret.
     """
 
-    __slots__ = ("_values",)
+    __slots__ = ("_data", "_values")
 
     def __init__(self) -> None:
         """Start with nothing to hide."""
         self._values: tuple[str, ...] = ()
+        self._data: tuple[list[Any] | dict[str, Any], ...] = ()
 
     def __bool__(self) -> bool:
         """True once at least one secret is registered."""
@@ -128,6 +135,13 @@ class Redactions:
         if holds_marker(value):
             return
         self._values = tuple(sorted((*self._values, value), key=len, reverse=True))
+        # A credential kept as JSON text is the same secret once a suite parses it,
+        # and no string inside the parsed data holds the whole text. Learn the data
+        # too, so a record can redact it as a value however the text was spaced.
+        with suppress(ValueError):
+            data = json.loads(value)
+            if isinstance(data, list | dict):
+                self._data = (*self._data, cast("list[Any] | dict[str, Any]", data))
 
     def mask(self, text: str) -> str:
         """Return ``text`` with every registered secret replaced by :data:`REDACTED`.
@@ -159,19 +173,76 @@ class Redactions:
         return text if masked == text else masked
 
     def mask_json(self, value: Any) -> Any:
-        """Return a copy of a JSON-shaped value with every secret string masked.
+        """Return a copy of a JSON-shaped record with every secret in it redacted.
 
-        Strings are masked wherever they sit: as values, inside lists, inside nested
-        mappings. Keys and non-string scalars pass through untouched, as does any
-        object that is not a list, tuple, mapping, or string.
+        A redacted value is always a string, so the record still parses and a reader
+        never meets half a number (issue #197). A string is masked as :meth:`mask`
+        masks it today. Any string, number, ``true``, ``false``, or ``null`` whose
+        JSON text then still holds a secret becomes :data:`REDACTED` whole: the digits
+        of ``200``, or of the escape a control character is written as. A marker
+        already in the text is not searched, in that JSON text either. A list or
+        mapping equal to the data a registered secret parses to becomes
+        :data:`REDACTED` whole.
+
+        A key is a name and is shown as written. Masking one could fold two names
+        into one and lose a reading, and a name is not where a secret belongs.
+
+        A list or mapping passed in stays one, because its caller publishes a record
+        of that shape: the rule applies to what it holds, and when the record is
+        itself a secret's data every value in it is redacted. Any object that is not
+        JSON data passes through untouched.
         """
         if not self._values:
             return value
-        if isinstance(value, str):
-            return self.mask(value)
+        whole = any(value == data for data in self._data)
         if isinstance(value, list | tuple):
-            return [self.mask_json(item) for item in cast("Sequence[object]", value)]
+            return [
+                REDACTED if whole else self._redacted(item)
+                for item in cast("Sequence[object]", value)
+            ]
         if isinstance(value, Mapping):
             items = cast("Mapping[object, object]", value).items()
-            return {key: self.mask_json(item) for key, item in items}
-        return value
+            return {key: REDACTED if whole else self._redacted(item) for key, item in items}
+        return self._redacted(value)
+
+    def mask_record(
+        self, record: Mapping[str, Any], *, framework: Collection[str]
+    ) -> dict[str, Any]:
+        """Redact the author's values in a record whose ``framework`` fields are not theirs.
+
+        A record the framework publishes holds two kinds of field. Some carry what the
+        suite supplied: a failure's message, an artifact's ``data``. Those are redacted
+        as :meth:`mask_json` redacts a member. The rest the framework wrote itself: a
+        format version, a state, a timestamp, the name of a class or an artifact. A
+        reader opens the record by them. They are published as made, because the mask
+        is plain text matching: a PIN equal to the year would otherwise rewrite every
+        timestamp, and a secret ``1`` every ``format_version``.
+
+        ``framework`` names the fields that still hold what the framework wrote. The
+        caller decides that by value, not by the field's name alone: a suite value
+        under a name the framework uses is redacted. A field it does not name is
+        redacted, so one a subclass adds is hidden until it is named here.
+        """
+        if not self._values:
+            return dict(record)
+        return {
+            key: value if key in framework else self._redacted(value)
+            for key, value in record.items()
+        }
+
+    def _redacted(self, value: object) -> Any:
+        """Redact one value: a member of a record, or a record that is a single scalar."""
+        if isinstance(value, list | tuple | Mapping):
+            if any(value == data for data in self._data):
+                return REDACTED
+            return self.mask_json(value)
+        if isinstance(value, str):
+            value = self.mask(value)
+        elif not (value is None or isinstance(value, bool | int | float)):
+            return value
+        text = json.dumps(value)
+        return REDACTED if self._json_spells_secret(text) else value
+
+    def _json_spells_secret(self, text: str) -> bool:
+        """True when ``text``, apart from markers already in it, holds a registered secret."""
+        return any(secret in piece for piece in text.split(REDACTED) for secret in self._values)
