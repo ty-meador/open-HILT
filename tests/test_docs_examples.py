@@ -12,6 +12,7 @@ from pathlib import Path
 from textwrap import indent
 
 import pytest
+from markdown.extensions.attr_list import get_attrs_and_remainder
 from markdown_it import MarkdownIt
 from mdit_py_plugins.admon import admon_plugin
 
@@ -41,26 +42,45 @@ def _in_scope(source: str, scope: str) -> str:
     return source
 
 
-def _examples() -> Iterator[tuple[str, str, str]]:
+def _fence_language(info: str) -> str:
+    header = info.strip()
+    if header.startswith("{") and header.endswith("}"):
+        # SuperFences takes the first class as the language. IDs and quoted
+        # attribute values can precede it without changing what the reader sees.
+        attrs, _ = get_attrs_and_remainder(header[1:-1].expandtabs())
+        return next((value.lower() for key, value in attrs if key == "."), "")
+    return next(iter(header.split(maxsplit=1)), "").removeprefix(".").lower()
+
+
+def _examples(docs: Path) -> Iterator[tuple[str, str, str]]:
     markdown = MarkdownIt().use(admon_plugin)
-    for page in sorted(_DOCS.rglob("*.md")):
+    for page in sorted(docs.rglob("*.md")):
         source = page.read_text(encoding="utf-8")
         lines = source.splitlines()
         for token in markdown.parse(source):
             if token.type != "fence":
                 continue
-            language = token.info.partition(" ")[0].strip("{.}").lower()
-            if language not in {"python", "py", "python3"}:
+            if _fence_language(token.info) not in {"python", "py", "python3"}:
                 continue
             assert token.map is not None
             start = token.map[0]
-            where = f"{page.relative_to(_DOCS.parent)}:{start + 1}"
+            where = f"{page.relative_to(docs.parent)}:{start + 1}"
             previous = lines[start - 1].lstrip(" >\t") if start else ""
             marker = _MARKER.fullmatch(previous.rstrip())
             yield where, marker[1] if marker else "", token.content
 
 
 class TestDocsExamples:
+    def test_fence_options_preserve_the_language_the_page_displays(self, tmp_path: Path) -> None:
+        page = tmp_path / "station.md"
+        page.write_text(
+            '``` python\tlinenums="1"\nfirst\n```\n'
+            '```{#station title="fixture .sh" .py .example}\nsecond\n```\n'
+            "```{#console .sh .python}\nignored\n```\n",
+            encoding="utf-8",
+        )
+        assert [source for _, _, source in _examples(tmp_path)] == ["first\n", "second\n"]
+
     def test_every_python_fence_meets_its_declared_expectation(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -69,7 +89,7 @@ class TestDocsExamples:
         checked = 0
         fragments: list[str] = []
         problems: list[str] = []
-        for where, directive, source in _examples():
+        for where, directive, source in _examples(_DOCS):
             if directive.startswith("fragment "):
                 name = directive.removeprefix("fragment ").strip()
                 assert name, f"{where}: name the fragment beside the block"

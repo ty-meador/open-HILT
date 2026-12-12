@@ -998,6 +998,7 @@ bench = [
 ]
 dev = [
     { name = "hypothesis" },
+    { name = "markdown" },
     { name = "markdown-it-py" },
     { name = "mdit-py-plugins" },
     { name = "mkdocs" },
@@ -1030,6 +1031,7 @@ provides-extras = ["pylsp", "serial", "yaml"]
 bench = [{ name = "gpiod", specifier = ">=2.5.0" }]
 dev = [
     { name = "hypothesis", specifier = ">=6.151" },
+    { name = "markdown", specifier = ">=3.10" },
     { name = "markdown-it-py", specifier = ">=4" },
     { name = "mdit-py-plugins", specifier = ">=0.6" },
     { name = "mkdocs", specifier = ">=1.6.1" },
