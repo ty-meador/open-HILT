@@ -233,8 +233,9 @@ leave a fresh Unreleased section above it. Use the
   if what remains spells the secret once it is written as JSON, a control character's
   escape included, the whole string is `<REDACTED>`. A list or mapping equal to the
   data that secret parses to is `<REDACTED>` whole. This covers evidence, `run_data`,
-  an artifact's `data`, and the fields of a failure the suite wrote. Measurements and
-  the timeout record are not redacted and stay typed. A field the framework wrote
+  an artifact's `data`, the fields of a failure the suite wrote, and the `extra` of
+  a scoped-log record. Measurements and the timeout record are not redacted and stay
+  typed. A field the framework wrote
   (`format_version`, a state, a timestamp, `bug`, a class or artifact name) stays as
   written, matched by that value and not by the field's name, so a secret `1` or
   `true` does not make the record unreadable. `format_version` stays 2.

@@ -1529,9 +1529,9 @@ class TestEveryMarkerIsWrittenOnce:
     def test_an_unrecorded_failure_that_holds_a_recorded_one_still_hides_the_secret(
         self,
     ) -> None:
-        # Only the outermost rendering masks. If it has no registry of its own it
-        # takes the one bound beneath it, or the inner failure's secret would be
-        # published by the very change that stopped it being masked twice.
+        # The holder was never bound. The failure it holds was, and that rendering
+        # masks its own record. The holder borrows the same registry for its own
+        # fields, so the secret stays off both.
         redactions = Redactions()
         redactions.register("hunter2")
         recorded = TestFailure(_LINE, "200", "401")
@@ -1542,3 +1542,75 @@ class TestEveryMarkerIsWrittenOnce:
 
         assert "hunter2" not in json.dumps(record)
         assert record["received"]["fail_message"] == f"pw={REDACTED}"
+
+    def test_a_nested_contract_violation_keeps_its_bug_flag(self) -> None:
+        # Line 5 has no depth. ``true`` registered used to blank the inner ``bug``.
+        redactions = Redactions()
+        redactions.register("true")
+        inner = ContractViolation("inner", "bug is true in the cause")
+        holder = ContractViolation("login", "the holder", cause=inner)
+        bind_redactions(holder, redactions)
+
+        record = holder.to_json()
+        cause = record["cause"]
+
+        assert record["bug"] is True
+        assert cause["bug"] is True
+        assert cause["name"] == "ContractViolation"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == (
+            f"CONTRACT VIOLATION IN inner: bug is {REDACTED} in the cause"
+        )
+
+    def test_a_nested_test_failure_keeps_its_name_and_state(self) -> None:
+        redactions = Redactions()
+        redactions.register("Fail")
+        inner = TestFailure("state Fail")
+        holder = ContractViolation("login", "the holder", cause=inner)
+        bind_redactions(holder, redactions)
+
+        record = holder.to_json()
+        cause = record["cause"]
+
+        assert record["name"] == "ContractViolation"
+        assert record["state"] == "Fail"
+        assert cause["name"] == "TestFailure"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == f"state {REDACTED}"
+
+    def test_a_nested_plain_exception_keeps_its_class_name(self) -> None:
+        redactions = Redactions()
+        redactions.register("Error")
+        holder = ContractViolation("login", "the holder", cause=ValueError("Error in the message"))
+        bind_redactions(holder, redactions)
+
+        cause = holder.to_json()["cause"]
+
+        assert cause["name"] == "ValueError"
+        assert cause["message"] == f"{REDACTED} in the message"
+
+    def test_an_integration_failure_keeps_the_framework_fields_of_its_cause(self) -> None:
+        # ``ExternalIntegrationFailure.cause`` is the same rendering path.
+        redactions = Redactions()
+        redactions.register("Fail")
+        held = TestFailure("state Fail")
+        halted = ExternalIntegrationFailure("before_each", held)
+        bind_redactions(halted, redactions)
+        record = halted.to_json()
+        cause = record["cause"]
+        assert record["name"] == "ExternalIntegrationFailure"
+        assert record["state"] == "Aborted"
+        assert record["hook"] == "before_each"
+        assert cause["name"] == "TestFailure"
+        assert cause["state"] == "Fail"
+        assert cause["fail_message"] == f"state {REDACTED}"
+
+        redactions = Redactions()
+        redactions.register("Error")
+        halted = ExternalIntegrationFailure("after_each", ValueError("Error from the hook"))
+        bind_redactions(halted, redactions)
+        cause = halted.to_json()["cause"]
+        assert cause["name"] == "ValueError"
+        assert cause["message"] == f"{REDACTED} from the hook"
+        assert halted.to_json()["hook"] == "after_each"
+        assert halted.to_json()["name"] == "ExternalIntegrationFailure"

@@ -86,7 +86,16 @@ def _json_safe(value: object) -> Any:
     ):
         return value.to_json()
     if isinstance(value, BaseException):
-        return {"name": type(value).__name__, "message": str(value)}
+        # No ``to_json`` of its own. The class name is one the framework wrote and
+        # the message is the author's. Sealed here, while this rendering's registry
+        # is already known, so the outer record does not take the name for a value
+        # the suite supplied (issue #197).
+        record = {"name": type(value).__name__, "message": str(value)}
+        frame = _RENDERING.get()
+        redactions = _run_registry(None, frame)
+        if frame is None or redactions is None:
+            return record
+        return _rendered_record(redactions, record, {"name": record["name"]}, frame.done)
     if _is_json_serializable(value):
         return _normalize_json(value)
     return str(value)
@@ -141,56 +150,118 @@ class HiltError(Exception):
         return {}
 
 
+class _Rendering:
+    """The ``to_json`` now running.
+
+    ``active`` is the registry of the failure that was asked for the record, when it
+    has one. ``borrowed`` collects registries met on nested failures, so a holder that
+    was never bound still uses the run's. ``done`` is every nested record already
+    masked, keyed by ``id``, and it holds the record: an id alone is reused once the
+    record is no longer referenced, and the outer pass would then skip the wrong value.
+    """
+
+    __slots__ = ("active", "borrowed", "done")
+
+    def __init__(self, active: Redactions | None) -> None:
+        self.active = active
+        self.borrowed: list[Redactions] = []
+        self.done: dict[int, dict[str, Any]] = {}
+
+
+def _run_registry(own: Redactions | None, frame: _Rendering | None) -> Redactions | None:
+    """The registry this rendering masks with.
+
+    Its own when it has one. Otherwise the one on the failure that was asked for the
+    record, and otherwise the first one a nested failure carried. A plain exception
+    has none, so it takes the run's the same way.
+    """
+    if own is not None:
+        return own
+    if frame is None:
+        return None
+    if frame.active is not None:
+        return frame.active
+    if frame.borrowed:
+        return frame.borrowed[0]
+    return None
+
+
+def _rendered_record(
+    redactions: Redactions,
+    payload: Mapping[str, Any],
+    written: Mapping[str, Any],
+    done: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """Redact ``payload``, then remember the record so an outer pass leaves it alone.
+
+    A field stays as written only while it still holds what ``written`` says this
+    failure put there, compared by type as well as value: ``1`` equals ``True`` in
+    Python and is a different text in the record. A value already in ``done`` is a
+    nested failure's own rendering. Walking it again would take that failure's fields
+    for the author's, and the mask does not search a marker, so the record is published
+    as the inner pass left it.
+    """
+    kept = {
+        key
+        for key, value in written.items()
+        if key in payload and type(payload[key]) is type(value) and payload[key] == value
+    }
+    rendered: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key in kept or id(value) in done:
+            rendered[key] = value
+            continue
+        rendered[key] = redactions._redacted(value)  # pyright: ignore[reportPrivateUsage]
+    done[id(rendered)] = rendered
+    return rendered
+
+
 def _masking_to_json(
     to_json: Callable[[Any], dict[str, Any]],
 ) -> Callable[[Any], dict[str, Any]]:
     @functools.wraps(to_json)
     def masked(self: HiltError) -> dict[str, Any]:
-        # One record is masked once, by the rendering that was asked for it. A
-        # subclass builds on ``super().to_json()`` and a failure nests the failure it
-        # holds, so several wrapped renderings run inside one another, and a pass by
-        # the outermost covers them all. This was first done when the mask still
-        # searched a marker it was handed: an inner rendering wrote one, an outer
-        # one cut into it, and with ``hunter2`` and ``RED`` registered the record
-        # read ``pw=<<REDACTED>ACTED>`` (issue #181). The mask leaves a marker
-        # alone now, and one pass is kept because the record needs no more.
+        # Each failure in the chain masks its own record. A subclass builds on
+        # ``super().to_json()`` and a failure nests the one it holds, so several
+        # wrapped renderings run inside one another. The outermost used to be the
+        # only pass, and it handed the whole ``cause`` to the mask as a value the
+        # suite supplied. With ``true`` registered, a nested contract violation's
+        # ``bug`` was recorded as ``<REDACTED>``; a class name was cut the same way.
+        # Line 5 has no depth (issue #197). The inner record is left as it stands.
         redactions = self._redactions  # pyright: ignore[reportPrivateUsage]
-        outer = _RENDERING.get()
-        if outer is not None:
+        frame = _RENDERING.get()
+        if frame is not None:
             if redactions is not None:
-                outer.append(redactions)
-            return to_json(self)
-        bound_within: list[Redactions] = []
-        token = _RENDERING.set(bound_within)
+                frame.borrowed.append(redactions)
+            payload = to_json(self)
+            return _mask_rendering(self, payload, frame, redactions)
+        frame = _Rendering(redactions)
+        token = _RENDERING.set(frame)
         try:
             payload = to_json(self)
         finally:
             _RENDERING.reset(token)
-        # An unbound failure can hold a bound one. The run has one registry, so the
-        # one found inside is the run's, and the whole record is held to it: masking
-        # more than the inner failure alone fails closed.
-        if redactions is None and bound_within:
-            redactions = bound_within[0]
-        if redactions is None:
-            return payload
-        # A field is the framework's only while it still holds what this failure
-        # wrote. The schema leaves a failure open, so a suite's subclass may add a
-        # field, or put its own text under a name the framework uses on some other
-        # failure. Compared by type as well as value: ``1`` equals ``True`` in Python
-        # and is a different text in the record (issue #197).
-        written = self._framework_fields()  # pyright: ignore[reportPrivateUsage]
-        kept = {
-            key
-            for key, value in written.items()
-            if key in payload and type(payload[key]) is type(value) and payload[key] == value
-        }
-        return redactions.mask_record(payload, framework=kept)
+        return _mask_rendering(self, payload, frame, redactions)
 
     return masked
 
 
-_RENDERING: ContextVar[list[Redactions] | None] = ContextVar("hilt_failure_rendering", default=None)
-"""The registries met inside the ``to_json`` now running, or ``None`` outside one."""
+def _mask_rendering(
+    failure: HiltError,
+    payload: dict[str, Any],
+    frame: _Rendering,
+    own: Redactions | None,
+) -> dict[str, Any]:
+    """Mask one rendering with the run's registry, or return it when the run has none."""
+    chosen = _run_registry(own, frame)
+    if chosen is None:
+        return payload
+    written = failure._framework_fields()  # pyright: ignore[reportPrivateUsage]
+    return _rendered_record(chosen, payload, written, frame.done)
+
+
+_RENDERING: ContextVar[_Rendering | None] = ContextVar("hilt_failure_rendering", default=None)
+"""The rendering now running, or ``None`` outside one."""
 
 
 def bind_redactions(error: BaseException | None, redactions: Redactions) -> None:
