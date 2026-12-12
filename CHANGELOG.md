@@ -206,8 +206,8 @@ leave a fresh Unreleased section above it. Use the
   was written to `result.json` as it stood, while the log beside it showed
   `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
   name, as the Evidence Contract already said (#180). The `<REDACTED>` a redacted key
-  shows is not masked again, so a secret its letters spell, such as `RED`, does not
-  turn it into `<<REDACTED>ACTED>`.
+  shows stays whole, even when a secret its letters spell, such as `RED`, is redacted
+  too.
 - A secret that the marker's own letters spell no longer cuts into a marker another
   secret has just become. With `hunter2` and `RED` both redacted, the log line
   `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
@@ -221,9 +221,8 @@ leave a fresh Unreleased section above it. Use the
   itself cannot be redacted: a value under a redacted key that contains `<REDACTED>`
   is no longer hidden outside `run_data`, and the run logs a warning that names the
   key. `docs/idioms.md` says so beside `redact_ctx` (#181).
-- The framework masks a line once on its way to the record. A skip reason was masked
-  and then logged, and a contract violation's record was masked once for each class
-  it is built on, so with `hunter2` and `RED` both redacted the timeline read
+- A skip reason in the timeline and a contract violation's record in `result.json`
+  no longer cut a marker. With `hunter2` and `RED` both redacted the timeline read
   `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
   and a stray exception's `fail_message` in `result.json` was cut the same way. Both
   now read `pw=<REDACTED>` (#181).
