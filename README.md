@@ -192,7 +192,7 @@ The same record is available as versioned JSON (`--json`, with
 
 - [Getting started](docs/getting-started.md): install, first run, examples, deployment
 - [Overview](docs/overview.md): the philosophy and the failure taxonomy
-- [Lifecycle](docs/lifecycle.md): `configure`, `build_suite`, and `cleanup` in
+- [Lifecycle](docs/lifecycle.md): `build_suite`, `configure`, and `cleanup` in
   diagrams, with one small component in code
 - [Contracts](docs/contracts.md): what the framework guarantees and what it asks of you
 - [Idioms](docs/idioms.md): authoring patterns

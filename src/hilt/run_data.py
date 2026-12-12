@@ -92,27 +92,36 @@ def snapshot_run_data(
     the value :data:`REDACTED` whatever it holds; the value is never inspected, so a
     secret under a redacted key is neither copied nor judged for serializability.
 
-    Every value the view keeps is then redacted by value against ``redactions``,
-    the run's registry (issue #180). ``configure()`` often builds a second value
-    from a credential, a URL or a header, and returns it under a key the
-    declaration does not name. The declaration reads as complete, so the view must
-    not publish what the log and the evidence on a verdict already hide. The
-    entries pass :meth:`Redactions.mask_json`, the call those surfaces make, so one
-    secret is hidden the same way everywhere in ``result.json``. The marker
-    written for a redacted key goes through that same call. The mask leaves a
-    marker as it stands.
+    Every other entry is then redacted by value against ``redactions``, the run's
+    registry (issue #180). ``configure()`` often builds a second value from a
+    credential, a URL or a header, and returns it under a key the declaration does
+    not name. The declaration reads as complete, so the view must not publish what
+    the log and the evidence on a verdict already hide. Each entry is a member of
+    the view, not the view itself: a number, ``true``, ``false``, or ``null`` whose
+    JSON text holds a secret is written as the string :data:`REDACTED`, and a list
+    or mapping equal to the data a registered secret parses to is written as
+    :data:`REDACTED` whole (issue #197). :meth:`Redactions.mask_json` would keep
+    that object and redact only what it holds, which is the rule for a record the
+    caller is publishing.
+
+    The marker written for a redacted key is the framework's and is not sent
+    through the mask: there is nothing under it left to hide.
     """
     entries: JsonObject = {}
     for key, value in ctx.items():
         if type(key) is not str or key == MEASUREMENTS_KEY:
             continue
         if redacted is not None and redacted(key):
-            copied: object = REDACTED
+            entries[key] = REDACTED
+            continue
+        copied = _json_snapshot(value, set())
+        if isinstance(copied, _Unserializable):
+            continue
+        if redactions is None:
+            entries[key] = copied
         else:
-            copied = _json_snapshot(value, set())
-            if isinstance(copied, _Unserializable):
-                continue
-        entries[key] = copied if redactions is None else redactions.mask_json(copied)
+            # Member rule, not the record rule. See the docstring above.
+            entries[key] = redactions.mask_record({key: copied}, framework=())[key]
     # The reserved slot is the framework's and is filled after this view is taken, so
     # it is added outside the mask (docs/measurements.md).
     return {**default_run_data(), **entries}
