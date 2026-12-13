@@ -48,6 +48,13 @@ path. `@evidence` is the method's return signature — it names the keys a pass 
 carry, beside the code that keeps the promise (issue #118).
 
 ```python
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    return {
+        "ip": utils.env.require("DUT_ADDRESS"),
+        "voltage_high_v": utils.env.float("VOLTAGE_HIGH_V"),
+    }
+
+
 @evidence("output_voltage_v")
 async def _check_voltage(self, utils: TestUtils) -> Verdict:
     v = await self._read(utils, utils.ctx["ip"])
@@ -85,6 +92,7 @@ async def _check_voltage(self, utils: TestUtils) -> Verdict:
   pyright checks the `PASS({...})` payload against the shape at write time; at run time
   the `TypedDict`'s required keys are the declaration.
 
+<!-- hilt-check: fragment typed evidence signature -->
 ```python
 class VoltageEvidence(TypedDict):
     output_voltage_v: float
@@ -141,10 +149,17 @@ same thing, that thing belongs in `TestUtils`, where the framework inherits it d
 tree and records which way it went; it never travels through ctx or the constructor. A
 fallback in `configure()` is the smell that says a utility is missing.
 
+<!-- hilt-check: expect hilt/no-input-fallback -->
 ```python
 # Not allowed: two sources of truth for one ctx key, a branch the suite engineer
 # wrote, and a record that cannot say which path produced the value.
-ip = self._ip or await utils.get_arp_resolver(mac=self._mac).resolve()
+class Device(TestComponent):
+    async def configure(self, utils: TestUtils) -> dict[str, Any]:
+        try:
+            ip = self._ip or (await utils.get_arp_resolver(mac=self._mac).resolve())["ip"]
+        except ArpResolutionFailure as error:
+            raise TestFailure("address lookup failed", self._mac, error.host) from error
+        return {"ip": ip}
 ```
 
 The framework already does this twice. The route flows down through `use_shell` and is
@@ -637,8 +652,12 @@ def build_suite(self) -> TestComponent:
         ],
         fail_after=120.0,
     )
+```
 
+Set the outer deadline on the run itself.
 
+<!-- hilt-check: async -->
+```python
 result = await rack.run(abort_after=300.0)
 ```
 
@@ -748,6 +767,7 @@ rail down in `cleanup`.
 
 For composing HILT into a larger harness (shop-floor DB, lab coordinator, audit pipeline), pass `before_each` and `after_each` to the root `run()` call:
 
+<!-- hilt-check: async -->
 ```python
 await root.run(
     before_each=lambda ctx: shopfloor_db.record_started(
@@ -783,6 +803,7 @@ annotation would not allow. This is static information only: a `TypedDict` is st
 ordinary mutable dict at runtime, and the framework copies it into `utils.ctx`. A context dataclass is deliberately out of contract because it would fight
 dict merge semantics and require special handling in the default `run_data` path.
 
+<!-- hilt-check: fragment typed context signature -->
 ```python
 class DeviceContext(TypedDict):
     ssh: RemoteInterface
@@ -918,6 +939,7 @@ through the same scoped logger that records the surrounding test events. `Artifa
 deliberately has no `write()` or `write_file()` method: a file without its pointer would
 be absent from the authoritative chronology.
 
+<!-- hilt-check: claim -->
 ```python
 from hilt import Artifact
 
@@ -986,20 +1008,21 @@ An SSH hop is shared differently: each `utils.exec` opens its own session on the
 `ArpResolutionFailure` is not a `TestFailure`. Catch it in `configure` and re-raise as `TestFailure` so a missing ARP entry is a verdict. Uncaught, it is a developer bug — the suite did not model the failure mode.
 
 ```python
-# In configure():
-arp = utils.get_arp_resolver(mac=self._mac)
-try:
-    resolved = await arp.resolve()
-except ArpResolutionFailure as error:
-    raise TestFailure(
-        f"{error.mac} did not appear on the network",
-        error.mac,
-        error.host,
-    ) from error
-return {**resolved, "arp": arp}
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    arp = utils.get_arp_resolver(mac=self._mac)
+    try:
+        resolved = await arp.resolve()
+    except ArpResolutionFailure as error:
+        raise TestFailure(
+            f"{error.mac} did not appear on the network",
+            error.mac,
+            error.host,
+        ) from error
+    return {**resolved, "arp": arp}
 
-# In build_suite():
-self.test("reachability", self._reachability)
+
+def build_suite(self) -> TestComponent:
+    return self.test("reachability", self._reachability)
 ```
 
 See `examples/networked_device.py`.
@@ -1011,13 +1034,9 @@ See `examples/networked_device.py`.
 When the test host cannot reach the target network directly, the SE code is identical to the local case. Compose the device under a gateway parent whose `configure()` opened the hop, and the framework routes the lookup — the SE never touches SSH.
 
 ```python
-# DutDevice.configure() — no SSH awareness, identical to local ArpResolver usage:
-arp = utils.get_arp_resolver(mac=self._mac)
-resolved = await arp.resolve()
-return {**resolved, "arp": arp}
-
-# Gateway.build_suite() — the parent names what sits behind its hop:
-return self.sequence([self.test("gateway-up", self._gateway_up), DutDevice(name="dut")])
+# Gateway composes the device whose configure resolves the MAC.
+def build_suite(self) -> TestComponent:
+    return self.sequence([self.test("gateway-up", self._gateway_up), DutDevice(name="dut")])
 ```
 
 See `examples/networked_device.py`. `hilt run ...::DutDevice` reads the test host's ARP table; `hilt run ...::Gateway` runs the same DUT class through the hop.
@@ -1044,6 +1063,7 @@ surveys that tail service logs for the Floor Technician.
 
 Pass the `Shell` an earlier `utils.get_shell()` returned as the `via` argument to the next `utils.get_shell()` to tunnel the new connection through it. Both interfaces are framework-managed — no `cleanup()` override is needed.
 
+<!-- hilt-check: configure -->
 ```python
 jump = await utils.get_shell(host=jump_host, username=jump_user)
 target = await utils.get_shell(host=target_host, username=target_user, via=jump)
@@ -1077,11 +1097,19 @@ fails with `DeviceApiOperationFailure`, the same class as any other transfer
 that did not complete. Measure the DUT alone with one handle per leaf.
 
 ```python
-api = await utils.get_http(base_url="https://dut.local")
-response = await api.request(DeviceRequest(method="GET", path="/whoami"))
-if response.status != 200:
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    return {"api": await utils.get_http(base_url="https://dut.local")}
+
+
+async def _whoami(self, utils: TestUtils) -> Verdict:
+    api = utils.ctx["api"]
+    try:
+        response = await api.request(DeviceRequest(method="GET", path="/whoami"))
+    except DeviceApiOperationFailure as error:
+        raise TestFailure("whoami request did not complete", "a response", str(error)) from error
+    if response.status == 200:
+        return PASS({"status": response.status})
     raise TestFailure("whoami rejected", 200, response.status)
-return PASS({"status": response.status})
 ```
 
 The backends stay off the public surface, the way `SshInterface` does.
@@ -1093,8 +1121,13 @@ hand. Read it back with `.json()`, or select the parser with
 propagate, so model a malformed response as `TestFailure` when it is a DUT failure
 mode. Neither the transfer nor the parser chooses a verdict.
 
+<!-- hilt-check: claim -->
 ```python
-response = await api.request(DeviceRequest(method="PUT", path="/settings", json={"enabled": True}))
+request = DeviceRequest(method="PUT", path="/settings", json={"enabled": True})
+try:
+    response = await api.request(request)
+except DeviceApiOperationFailure as error:
+    raise TestFailure("settings request did not complete", "a response", str(error)) from error
 if response.status == 200 and response.json().get("enabled") is True:
     return PASS({"enabled": True})
 raise TestFailure("device did not enable", "enabled", response.status)

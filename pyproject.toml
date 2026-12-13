@@ -74,6 +74,9 @@ dev = [
     "pyserial-asyncio>=0.6",
     "types-PyYAML>=6.0.12",
     "mkdocs-material>=9.8",
+    "markdown>=3.10",
+    "markdown-it-py>=4",
+    "mdit-py-plugins>=0.6",
 ]
 
 [project.scripts]

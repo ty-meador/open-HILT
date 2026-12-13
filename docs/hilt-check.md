@@ -45,6 +45,15 @@ was not checked. Unknown rule codes fail the same way so a typo in a CI job cann
 quietly disable a rule. `make check` runs the tool over `examples/`, which is the
 scaffolding suite authors copy from, so the examples always demonstrate the idiom.
 
+The gate also lints fenced Python examples under `docs/`. A standalone method is
+checked inside a `TestComponent`. For a method body, put `<!-- hilt-check: configure -->`
+or `<!-- hilt-check: claim -->` immediately above the fence. Use `async` in the same
+comment for an async caller outside the suite. A deliberate mistake names its expected
+rule, for example `<!-- hilt-check: expect hilt/no-input-fallback -->`. The gate checks
+that the named rule fires once and reports any other finding. A signature or other
+incomplete fragment can carry `<!-- hilt-check: fragment NAME -->`. The gate lists
+each such name and its page location.
+
 ## Rules
 
 | Code | Idiom | Runtime counterpart (the guarantee) |

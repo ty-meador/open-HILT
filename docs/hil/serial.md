@@ -31,6 +31,7 @@ opens one as an auxiliary endpoint, both hand back a `Shell`, and the framework
 owns the close (see "Routing" below). The transport itself is constructed only by
 the router and the self-tests.
 
+<!-- hilt-check: configure -->
 ```python
 await utils.use_serial(device="/dev/ttyUSB0", baud=115200)
 ```
