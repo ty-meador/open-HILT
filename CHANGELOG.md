@@ -82,7 +82,10 @@ leave a fresh Unreleased section above it. Use the
   has scrolled. The summary says the unit was not tested and what to fix, and is white
   on red at a terminal. The log is written under the evidence root as
   `usage-error-<timestamp>.json` and holds only that fault, the traceback included.
-  The earlier single `hilt run: error:` line for these faults is gone; a mistyped
+  It takes that name only once it is written in full, so a write cut short leaves no
+  partial log. A leading `~` in the evidence root is now expanded for the fault log
+  and for `hilt inspect`'s search, as a run already expanded it, so one setting names
+  one directory. The earlier single `hilt run: error:` line for these faults is gone; a mistyped
   command line is still one `hilt: error:` line and writes nothing. Exit `3` no longer
   means nothing was written under the evidence root (`docs/hilt-run.md`).
 - A malformed declared composition is refused before any hardware is touched (#190).

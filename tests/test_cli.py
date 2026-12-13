@@ -764,6 +764,53 @@ class TestFaultReport:
         assert pointer.endswith(") ^^")
         assert summary.startswith("    -> The suite failed to load, so the unit was not tested: ")
 
+    def test_a_write_cut_short_leaves_no_partial_log(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = tmp_path / "evidence"
+
+        def disk_full(fd: int) -> None:
+            raise OSError(28, "No space left on device")
+
+        # The record is already in the file when this fails: the failure comes after
+        # creation, as a file-size limit or a full disk does (Ikora on !246).
+        monkeypatch.setattr("hilt.cli.os.fsync", disk_full)
+        status, _, err = _run("run", "absent.py", "--artifact-root", str(root))
+        printed, pointer, summary = err.removesuffix("\n").rsplit("\n", 2)
+
+        assert status == EXIT_USAGE
+        assert json.loads(printed)["stage"] == "load"
+        assert pointer.startswith("^^ Detailed log file could not be written (")
+        assert pointer.endswith("No space left on device) ^^")
+        assert summary.startswith("    -> The suite failed to load, so the unit was not tested: ")
+        # No file under the final name that reads as the record of this fault, and no
+        # temporary left behind for the next technician to wonder about.
+        assert list(root.iterdir()) == []
+
+    def test_a_home_relative_root_is_one_root_for_runs_faults_and_the_inspector(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home, station = tmp_path / "home", tmp_path / "station"
+        station.mkdir()
+        suite = _write(station, "passing.py", _PASSING)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("HILT_ARTIFACT_ROOT", "~/station-evidence")
+        monkeypatch.chdir(station)
+        evidence = home / "station-evidence"
+
+        # Before any run, the Inspector looks where the runs will be written.
+        inspect_status, _, inspect_err = _run("inspect")
+        run_status, _, _ = _run("run", str(suite))
+        fault_status, _, fault_err = _run("run", "absent.py")
+        _, log, _ = _fault_report(fault_err)
+
+        assert (inspect_status, run_status, fault_status) == (EXIT_USAGE, EXIT_PASS, EXIT_USAGE)
+        assert f"no saved run under {evidence}" in inspect_err
+        assert list(evidence.rglob("result.json"))
+        assert log.parent == evidence
+        # One setting, one place: nothing under a literal `~` beside the suite.
+        assert not (station / "~").exists()
+
     def test_the_summary_is_white_on_red_at_a_terminal_and_plain_when_captured(
         self, tmp_path: Path
     ) -> None:

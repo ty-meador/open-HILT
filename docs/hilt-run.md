@@ -41,7 +41,7 @@ hardware, and `4` as a run that claimed nothing about the unit.
 ### When the suite cannot be brought to a run
 
 Once `hilt run` has been given a `TARGET`, a suite it cannot load, select, construct,
-or compose is reported in three parts on `stderr`, with no traceback:
+or compose is reported in three parts on `stderr`:
 
 ```text
 {
@@ -64,8 +64,10 @@ the developer it is handed to. At a terminal the summary is white on red; when
 
 The line above the summary gives the absolute path of the **fault log**, and what is
 printed above that is the file itself. The log is written under the evidence root
-(`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`), beside the run
-directories and named with the same timestamp. It holds this fault and nothing else:
+(`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`, with a leading `~`
+read as the home directory exactly as a run reads it), beside the run directories and
+named with the same timestamp. It appears under that name only once it is complete: a
+write cut short leaves no partial log. It holds this fault and nothing else:
 
 | Field | Meaning |
 |---|---|

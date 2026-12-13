@@ -50,6 +50,7 @@ import logging
 import os
 import sys
 import traceback
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -604,30 +605,49 @@ class HiltCommand:
     def _write_fault_log(root: Path, at: datetime, text: str) -> Path:
         """Write ``text`` as a new file under ``root`` and return where it is.
 
-        The file is created, never opened over: two stations sharing a root, or two
+        A log under its final name is a whole log. The record is written to a hidden
+        temporary file first and only then linked to ``usage-error-*.json``, so a write
+        cut short (a full disk, a file-size limit) leaves no truncated file that reads
+        as the record of this fault. The evidence store publishes artifacts the same way.
+
+        The link is exclusive, never a replace: two stations sharing a root, or two
         faults in the same microsecond, each keep their own log, by the rule the run
         directories beside it are named with.
         """
         root.mkdir(parents=True, exist_ok=True)
-        stamp = at.strftime(_FAULT_STAMP)
-        collision = 0
-        while True:
-            suffix = "" if collision == 0 else f".{collision}"
-            path = root / f"{_FAULT_RECORD_TYPE}-{stamp}{suffix}.json"
-            try:
-                with path.open("x", encoding="utf-8") as log:
-                    log.write(f"{text}\n")
-            except FileExistsError:
-                collision += 1
-                continue
-            return path
+        temporary = root / f".{uuid.uuid4().hex}.{_FAULT_RECORD_TYPE}.tmp"
+        try:
+            with temporary.open("x", encoding="utf-8", newline="\n") as log:
+                log.write(f"{text}\n")
+                log.flush()
+                os.fsync(log.fileno())
+            stamp = at.strftime(_FAULT_STAMP)
+            collision = 0
+            while True:
+                suffix = "" if collision == 0 else f".{collision}"
+                path = root / f"{_FAULT_RECORD_TYPE}-{stamp}{suffix}.json"
+                try:
+                    os.link(temporary, path)
+                except FileExistsError:
+                    collision += 1
+                    continue
+                return path
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _artifact_root(explicit: str | None) -> Path:
-        """The evidence root as given: the flag, then the variable, then the default."""
-        if explicit is not None:
-            return Path(explicit)
-        return Path(os.environ.get(_ARTIFACT_ROOT_VARIABLE, _DEFAULT_ARTIFACT_ROOT))
+        """The evidence root: the flag, then the variable, then the default.
+
+        A leading ``~`` is expanded here because the run's evidence store expands it.
+        Without that, one ``HILT_ARTIFACT_ROOT=~/evidence`` would put a run's records
+        under the home directory and a fault log, or the Inspector's search, under a
+        literal ``./~/evidence``.
+        """
+        configured = explicit
+        if configured is None:
+            configured = os.environ.get(_ARTIFACT_ROOT_VARIABLE, _DEFAULT_ARTIFACT_ROOT)
+        return Path(configured).expanduser()
 
     def _new(self, args: argparse.Namespace) -> int:
         """Write a gated-PASS suite and its self-test into ``args.directory``."""
