@@ -39,7 +39,7 @@ deletion then raise `AttributeError`. Framework-owned lifecycle and evidence tra
 use `object.__setattr__` directly; suite code receives no framework escape-hatch method.
 The static no-self-mutation rule remains defense in depth.
 
-**Scope note:** ctx is strictly instance-local. A parent's ctx never flows into composed children — composition is the only coupling mechanism, and ctx inheritance would smuggle hidden state across it. One leaf never reads another's reading either: what a sibling observed is on that sibling's record, not in ctx.
+**Scope note:** ctx is strictly instance-local. The `self.test` leaves a component composes share its ctx; a `TestComponent` it composes receives its own, and never sees what this component's `configure()` returned. Composition is the only coupling between components, and ctx inheritance would smuggle hidden state across it. One leaf never reads another's reading either: what a sibling observed is on that sibling's record, not in ctx.
 
 ## Evidence Travels With the Verdict
 A test method is a function from `utils.ctx` to a verdict. Its readings leave with the

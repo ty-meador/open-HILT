@@ -197,12 +197,13 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
-- `docs/contracts.md`, the configure-returns-context note in `docs/idioms.md`, and
-  `docs/overview.md` no longer say a parent's `configure()` return becomes `utils.ctx`
-  for every descendant (#196). It becomes `utils.ctx` for that component's test
-  methods, hooks, `cleanup()`, and the `self.test` leaves it composes. An authored
-  child receives its own ctx. The scope note in `docs/idioms.md` and
-  `docs/lifecycle.md` already said so, and the code already did.
+- `docs/contracts.md`, the configure-returns-context note and the scope note in
+  `docs/idioms.md`, and `docs/overview.md` no longer say a parent's `configure()`
+  return becomes `utils.ctx` for every descendant, or that a parent's ctx never
+  flows into composed children (#196). It becomes `utils.ctx` for that component's
+  test methods, hooks, `cleanup()`, and the `self.test` leaves it composes. A
+  `TestComponent` it composes receives its own ctx. `docs/lifecycle.md` already
+  said so, and the code already did.
 - `hilt run` exits `3`, not `1` with a traceback, when the suite's declared
   composition is refused or its constructor raises (#184). A station script read the
   `1` as a unit that Failed, for a unit no step had touched. A `build_suite` that
