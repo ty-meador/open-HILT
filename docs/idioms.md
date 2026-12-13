@@ -39,7 +39,7 @@ deletion then raise `AttributeError`. Framework-owned lifecycle and evidence tra
 use `object.__setattr__` directly; suite code receives no framework escape-hatch method.
 The static no-self-mutation rule remains defense in depth.
 
-**Scope note:** ctx is strictly instance-local. A parent's ctx never flows into composed children — composition is the only coupling mechanism, and ctx inheritance would smuggle hidden state across it. One leaf never reads another's reading either: what a sibling observed is on that sibling's record, not in ctx.
+**Scope note:** ctx is strictly instance-local. The `self.test` leaves a component composes share its ctx; a `TestComponent` it composes receives its own, and never sees what this component's `configure()` returned. Composition is the only coupling between components, and ctx inheritance would smuggle hidden state across it. One leaf never reads another's reading either: what a sibling observed is on that sibling's record, not in ctx.
 
 ## Evidence Travels With the Verdict
 A test method is a function from `utils.ctx` to a verdict. Its readings leave with the
@@ -791,7 +791,7 @@ Register once at the root — the framework fires them around every executed tes
 The exception-path behavior is: throw from either hook → run halts → every enclosing node transitions to `Aborted` → every in-flight SSH session and subprocess is killed immediately. A 30-minute firmware flash mid-abort must NOT continue to mutate the hardware.
 
 ## Configure-Returns-Context Pattern
-`configure()` returns a plain dict; the framework merges it into `utils.ctx` for test methods, survey hooks, `cleanup()`, and all descendant leaves, then closes it. No instance fields are needed for configure-phase data.
+`configure()` returns a plain dict; the framework merges it into `utils.ctx` for test methods, survey hooks, `cleanup()`, and the `self.test` leaves it composes, then closes it. An authored child receives its own ctx. No instance fields are needed for configure-phase data.
 
 The return value is the contract with the test methods: it names every key they read with `[]`, and it is all they will ever find there. Seed no placeholders — a reading belongs on the verdict, not in ctx — and nothing writes ctx after configure returns. `hilt-check` enforces both statically as `hilt/ctx-provenance`; at run time a `[]` read of a missing key, or any later write, is a `ContractViolation` naming the test and the key, while `.get()` and `in` read an optional key (issues #112, #118).
 
