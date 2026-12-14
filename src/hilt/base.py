@@ -1288,7 +1288,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             )
 
         def _interrupted_children(self) -> tuple[SummaryTreeNode, ...]:
-            """Only a child settled at this position may supply its evidence."""
+            """Only a child settled at this position may supply its evidence.
+
+            The entry walk kept every pending child's composition (#190). Reading
+            it during finalization cannot raise a new composition error over the halt.
+            """
             if self.summary_children:
                 return self.summary_children
             composed = (self.suite,) if self.suite is not None else self.children
@@ -1388,7 +1392,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     ),
                 )
                 async with _active_time_budgets(clocks, lineage):
-                    # A measurement belongs to this test method only while its slot is active.
+                    # Bind hilt.measure to the leaf for this slot. Cleanup and audit
+                    # tasks run outside the binding, so their measurements are refused.
                     measuring = current_utils.set(self.utils)
                     try:
                         return await self.boundary.run(Slot.TEST_METHOD, fn(self.utils))
@@ -1511,7 +1516,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                                 self.boundary, self.utils, Phase.POST_CLEANUP
                             )
                         finally:
-                            # Post-cleanup can still survey through the node's own shells.
+                            # The post-cleanup survey still needs these shells. Close them
+                            # here, while the parent's hop they may tunnel through is live.
+                            # The parent closes its hop at this same point (#115).
                             await self.runtime.disconnect_opened()
 
         async def settle_integration_abort(self) -> RunResult:
@@ -1527,8 +1534,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             try:
                 await asyncio.shield(settled)
             except asyncio.CancelledError:
-                # A parallel parent's halt may arrive repeatedly. This started
-                # node still owes the integration its finished row.
+                # The boundary already fired the run abort. A parallel parent can
+                # deliver that same halt again while this node owes its finished row.
+                # Keep waiting through those cancellations so the pair closes (Section 4.2).
                 while not settled.done():
                     with contextlib.suppress(asyncio.CancelledError):
                         await asyncio.shield(settled)
@@ -1547,9 +1555,9 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             elif _consume_deadline_cancellation(error):
                 if self.result_before_hook is not None:
                     return await self.node._finish_result(self.result_before_hook, self.utils)
-                result = await self._result_at_deadline()
+                result = await self._result_at_deadline(error)
             else:
-                raise
+                raise error
             if self.result_before_hook is not None:
                 return await self.node._finish_result(result, self.utils)
             return await self.complete(result)
@@ -1572,12 +1580,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             )
             return await self.node._finish_result(await completion, self.utils)
 
-        async def _result_at_deadline(self) -> RunResult:
+        async def _result_at_deadline(self, error: asyncio.CancelledError) -> RunResult:
             outcome = self.outcome_before_cleanup
             if outcome is None:
                 fired = [clock for clock in self.clocks if clock.fired]
                 if not fired:
-                    raise
+                    raise error
                 clock = min(fired, key=lambda candidate: candidate.fired_at or float("inf"))
                 await self.runtime.cancel_opened()
                 timeout = clock.evidence()
