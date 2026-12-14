@@ -222,8 +222,9 @@ unreadable. `format_version` stays 2.
 **How it shows.** A consumer that parsed a number, a boolean, or `null` now
 receives the string `<REDACTED>` when the registered secret's text appears in
 that value. An array or object equal to the data that secret parses to is that
-same string, so indexing it or iterating it fails. A suite that registered no
-such secret sees no difference from this entry.
+same string. A reader that indexes it or loops over it gets an error, or the
+marker's own letters in place of the data. A suite that registered no such
+secret sees no difference from this entry.
 
 **What to do.** Where a registered secret can appear in evidence, `run_data`, an
 artifact, a failure field the suite wrote, or a scoped-log `extra`, accept the
