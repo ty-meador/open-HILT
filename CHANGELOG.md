@@ -10,6 +10,10 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+A station on 1.1.0 reads
+[Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) before this release.
+Every **BREAKING** entry below has an entry on that page.
+
 ### Added
 
 - `SKIPPED`, and with it a fourth terminal state, `Skipped` (#186). A step that some
