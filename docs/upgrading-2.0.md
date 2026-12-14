@@ -28,11 +28,14 @@ version 2 only. A run saved by 1.x is refused as `unsupported-version`, with
 read on a best effort. The run directory itself is left as it was.
 
 **What to do.** Accept `format_version` 2 and refuse any other number. Validate
-against [`result-v2.schema.json`](schema/result-v2.schema.json). Handle `Skipped`
-wherever the reader handles a state, and read `skip_reason` beside it. `Skipped` is
-not a pass and not a failure: do not count it as either. Keep a 1.x reader for a 1.x
-`result.json`. The contract for that reader is
-[Inspector JSON](inspector-json.md), under Result version 2.
+against [`result-v2.schema.json`](schema/result-v2.schema.json). The contract for
+that reader is [Inspector JSON](inspector-json.md), under Result version 2. Handle
+`Skipped` wherever the reader handles a state, and read `skip_reason` beside it.
+`Skipped` is not a pass and not a failure: do not count it as either. A harness
+that reads `RunResult.state` in Python meets the same fourth member,
+`State.SKIPPED`. `hilt inspect` from 2.0.0 will not open a run saved before the
+upgrade, so keep a 1.1.0 install to open those. An archived record still follows
+[`result-v1.schema.json`](schema/result-v1.schema.json).
 
 ## JUnit XML is gone
 
@@ -93,24 +96,45 @@ is Fail, with `bug: true`. The idiom is
 refused when the class is defined. So is a `build_suite` with no parameter a
 positional `self` can fill, such as `def build_suite():` or `def build_suite(*, ctx):`.
 The composition is declared before `configure()` runs, so there is nothing to hand
-it. `build_suite` is called once for an instance, and what it returned is kept. It
-may be called before that instance's `configure()`. The lifecycle order is
-`build_suite`, then `configure`, then `cleanup`. `hilt-check` flags a read of
-`self.run_data` or `self.log_path` inside `build_suite`.
+it. A successful `build_suite` is called once for an instance, and what it returned
+is kept. If it raises, it has given no answer, and a later request on the same
+instance calls it again. It may be called before that instance's `configure()`.
+The lifecycle order is `build_suite`, then `configure`, then `cleanup`. `hilt-check`
+flags a read of `self.run_data` or `self.log_path` inside `build_suite`.
 
 **How it shows.** The extra parameter used to surface as a bare `TypeError` out of
 `run()`, after `configure()` had touched the bench. It is now a `TypeError` at class
 definition. The message names the parameters and says where the choice belongs:
 `SKIPPED("why")` from the test method. A `build_suite` that read a value `configure()`
-had stored now runs before that value exists. A second call no longer builds a second
-tree: a preview, a `run(subtree=...)` check, and the run all see the tree from the
-one call.
+had stored now runs before that value exists. A second call after a successful one
+no longer builds a second tree: a preview, a `run(subtree=...)` check, and the run
+all see the tree from that call. A call that raised is asked again, so a later
+preview on the same instance can succeed.
 
 **What to do.** Write `def build_suite(self)`. Do not take a context argument, and do
 not decide from `configure()` or from `self.run_data` inside `build_suite`. A claim
 that exists for one unit and not another is declared on every unit and returns
 `SKIPPED("why")` from its test method. Do not rely on how often `build_suite` is
 called.
+
+## `hilt-check` flags suites that were clean
+
+**What changed.** A suite that was clean under 1.1.0 can be flagged under 2.0.0.
+`hilt/no-verdict-in-hook` is new. It flags `return PASS` and `return SKIPPED(...)`
+in a survey, an audit, or a `before_each`/`after_each` hook. A new rule is MINOR
+by the policy in [API stability](api-stability.md), so this is not a break. A
+station that gates on `hilt-check` must still act. `hilt/pure-build-suite` now
+also flags a read of `self.run_data` or `self.log_path` inside `build_suite`. The
+`build_suite` entry above already names that read.
+
+**How it shows.** `hilt-check` exits non-zero on a suite it used to pass. The
+finding names the rule and the line.
+
+**What to do.** Return a verdict only from a test method. A survey returns the
+observation to publish, or `None`. An audit returns `None` while the unit is
+healthy and raises `TestFailure` when it is not. What a `before_each` or
+`after_each` hook returns is not read. Do not read `self.run_data` or
+`self.log_path` in `build_suite`. The rules are in [hilt-check](hilt-check.md).
 
 ## A refused composition never reaches the bench
 
@@ -122,22 +146,36 @@ hook runs, and no `cleanup()` runs. Before, each component composed after its ow
 `configure()` and after every `configure()` above it, so the same error arrived only
 after the bench had been used.
 
-`hilt run` exits `3`, not `1` with a traceback, when the suite cannot be loaded,
-selected, constructed, or composed, and when its constructor raises. The report on
-`stderr` is three parts: the fault as JSON, the absolute path of the log, and a
-one-line summary last. The summary says the unit was not tested. At a terminal it is
-white on red. The log is `usage-error-<timestamp>.json` under the evidence root
-(`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`), and it appears
-under that name only once the write is complete. Exit `3` no longer means nothing
-was written there. No run directory was. A mistyped command line, with no suite
-named, is still one `hilt: error:` line and writes nothing. `run()` called from
-Python still raises the refusal. The log has no schema and no `format_version`. The
-fields are listed in
+Two changes share exit `3`. The changelog keeps them apart, under Changed and
+under Fixed.
+
+Status `1` becomes `3` when the declared composition is refused, and when the
+constructor raises something other than `TypeError` or `HiltError`. On 1.1.0 those
+exited `1` with a traceback, and a station script read the `1` as a unit that
+Failed. `run()` called from Python still raises the refusal.
+
+Status stays `3` when the suite cannot be loaded, selected, or constructed. A
+`TypeError` or `HiltError` out of the constructor is one of those. What changed is
+the report: the single `hilt run: error:` line is gone. A station script that
+matched that line no longer finds it.
+
+The report on `stderr` is three parts: the fault as JSON, the absolute path of the
+log, and a one-line summary last. The summary says the unit was not tested. At a
+terminal it is white on red. The log is `usage-error-<timestamp>.json` under the
+evidence root (`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`),
+and it appears under that name only once the write is complete. Exit `3` no longer
+means nothing was written there. No run directory was. A command line `hilt` cannot
+parse, `--junit` included, is one `hilt: error:` line and no file, whether or not
+the line names a suite. The log has no schema and no `format_version`. The fields
+are listed in
 [hilt run](hilt-run.md#when-the-suite-cannot-be-brought-to-a-run).
 
-**How it shows.** A station script that read exit `1` as Fail now sees `3` for a
-unit no step touched. A script that treated exit `3` as "no files appeared" now
-finds a `usage-error-*.json` beside the run directories. The summary is the last
+**How it shows.** A station script that read exit `1` as Fail now sees `3` when
+the composition is refused or the constructor raises something other than
+`TypeError` or `HiltError`, for a unit no step touched. A script that matched
+`hilt run: error:` on a load, select, or construct fault no longer finds that
+line. A script that treated exit `3` as "no files appeared" now finds a
+`usage-error-*.json` beside the run directories. The summary is the last
 line, so it is still on the screen when the log has scrolled. It names the suite,
 and for a refused composition the `file:line` of the `build_suite` to open.
 
@@ -145,6 +183,25 @@ and for a refused composition the `file:line` of the `build_suite` to open.
 not tested: do not reject it and do not ship it. Branch on the exit status. Do not
 branch on the fault log, and do not read that file as a `result.json`. Hand the
 summary to the person who maintains the suite.
+
+## A credential that contains `<REDACTED>` is no longer masked
+
+**What changed.** In 1.1.0 a string containing the literal `<REDACTED>` could be
+registered through `redact_ctx` and masked in an authored log. In 2.0.0 the
+registry skips that entire string. `<REDACTED>` is the framework's marker, and a
+value that contains it is not hidden. The key still reads `<REDACTED>` in
+`run_data`. Anywhere else, an authored log included, the value is written as it
+stands, and the run logs a warning that names the key when `configure()` settles.
+The warning sits beside `redact_ctx` in
+[run_data](idioms.md#run_data-automatic-structured-evidence).
+
+**How it shows.** An authored log that 1.1.0 wrote as `<REDACTED>` can now carry
+the credential. The key still reads `<REDACTED>` in `run_data`, so that view
+alone still looks masked.
+
+**What to do.** Before the upgrade, check every value supplied under a redacted
+key. Replace any credential that contains the literal `<REDACTED>`, alone or
+inside a longer value, before relying on log masking.
 
 ## A secret can seal a number
 
@@ -155,17 +212,22 @@ in place; if what remains spells the secret once it is written as JSON, the whol
 string is `<REDACTED>`. A list or mapping equal to the data that secret parses to is
 `<REDACTED>` whole. This covers evidence, `run_data`, an artifact's `data`, the
 fields of a failure the suite wrote, and the `extra` of a scoped-log record.
-Measurements and the timeout record are not redacted and stay typed. A field the
-framework wrote (`format_version`, a state, a timestamp, `bug`, a class or artifact
-name) stays as written, matched by that value and not by the field's name, so a
-secret `1` or `true` does not make the record unreadable. `format_version` stays 2.
+Measurements and the timeout record are not redacted and stay typed. A
+measurement's `value` stays a number, or `null` when the device supplied no
+reading. A field the framework wrote (`format_version`, a state, a timestamp,
+`bug`, a class or artifact name) stays as written, matched by that value and not
+by the field's name, so a secret `1` or `true` does not make the record
+unreadable. `format_version` stays 2.
 
-**How it shows.** A consumer that parsed one of those fields as a number, a boolean,
-or `null` now receives the string `<REDACTED>` when the registered secret's text
-appears in that value. A suite that registered no such secret sees no difference
-from this entry.
+**How it shows.** A consumer that parsed a number, a boolean, or `null` now
+receives the string `<REDACTED>` when the registered secret's text appears in
+that value. An array or object equal to the data that secret parses to is that
+same string, so indexing it or iterating it fails. A suite that registered no
+such secret sees no difference from this entry.
 
 **What to do.** Where a registered secret can appear in evidence, `run_data`, an
 artifact, a failure field the suite wrote, or a scoped-log `extra`, accept the
-string `<REDACTED>` in place of the number, boolean, or `null`. Do not treat that
-string as a measured value. Measurements stay numbers.
+string `<REDACTED>` in place of the number, boolean, `null`, array, or object.
+Check for the marker before indexing an object or iterating an array. Do not
+treat that string as a measured value. Redaction leaves a measurement's type
+alone, a number or `null` for a missing reading.

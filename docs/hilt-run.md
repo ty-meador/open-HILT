@@ -87,10 +87,11 @@ script should branch on the exit status, not on its fields. If the evidence root
 cannot be written, the report is the same and the line that would name the file says
 why it could not be written.
 
-A mistyped command line is different: no suite was named, so there is nothing to keep.
-It is one line, `hilt: error: ...`, and no file is written. A fault inside HILT itself
-while composing keeps its traceback, because it is for the maintainers and not for
-the suite's author.
+A command line `hilt` cannot parse is different, `--junit` included. It is one
+line, `hilt: error: ...`, and no file is written, whether or not the line names a
+suite. `hilt run suite.py --junit report.xml` is one of these. A fault inside HILT
+itself while composing keeps its traceback, because it is for the maintainers and
+not for the suite's author.
 
 Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
 script that ships on `0` does not ship the unit; nothing failed, so a script that
