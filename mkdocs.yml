@@ -94,6 +94,7 @@ nav:
   - hilt new: hilt-new.md
   - hilt-check: hilt-check.md
   - API stability: api-stability.md
+  - Upgrading to 2.0.0: upgrading-2.0.md
   - API reference: api.md
   - HIL interfaces:
       - Overview: hil/index.md

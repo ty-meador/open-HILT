@@ -112,7 +112,9 @@ Two consequences the developer can rely on:
   suite depended on the wrong behaviour.
 - **A `format_version` bump is a MAJOR.** The Inspector and the harness that read a
   station's records are part of the station. A new record version that an installed
-  consumer refuses is a break, whatever the Python surface did.
+  consumer refuses is a break, whatever the Python surface did. What a station on
+  1.1.0 changes for the bump to 2 is
+  [Upgrading from 1.1.0 to 2.0.0](upgrading-2.0.md).
 
 Dependencies are private. `asyncssh` and anything else the framework imports may change
 major version in a MINOR or PATCH release as long as nothing a suite can observe

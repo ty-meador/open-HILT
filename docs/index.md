@@ -15,6 +15,8 @@ writes the suite that makes that possible.
   [contracts](contracts.md).
 - **Public surface:** [API stability](api-stability.md) is the policy;
   the [API reference](api.md) is generated from the public names' docstrings.
+  A station on 1.1.0 reads [upgrading to 2.0.0](upgrading-2.0.md) before the
+  upgrade.
 - **Inspector contributors:** the [target specification](inspector.md) carries the
   terminal workflow that `hilt inspect` opens.
 
