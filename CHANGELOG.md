@@ -10,6 +10,14 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+Nothing yet.
+
+## [2.0.0] - 2026-12-14
+
+A Floor Technician can now tell a step the unit did not need from a step the run
+never reached. Stations reading the result must handle the fourth state and its
+reason in version 2 of the record. Keep a 1.1.0 reader for archived runs.
+
 A station on 1.1.0 reads
 [Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) before this release.
 Every **BREAKING** entry below has an entry on that page.
@@ -152,8 +160,8 @@ Every **BREAKING** entry below has an entry on that page.
   it, and Python's own `TypeError` came out of `run()` after `configure()` had run.
 - A `build_suite()` that returns something other than a composition, such as the
   `None` of a branch with no `return`, raises a `ContractViolation` that names the
-  node and the fix. It was an `AttributeError` about a framework attribute. When and
-  where it raises is unchanged.
+  node and the fix. It was an `AttributeError` about a framework attribute. The
+  run-entry check now reports it before the first `configure()` (#190).
 - `docs/schema/result-v2.schema.json` holds `state` and `skip_reason` together, on the
   result and on every `summary_tree` node (#186). `Skipped` carries a reason with at
   least one character that is not whitespace, and every other state, a pending node
@@ -208,8 +216,9 @@ Every **BREAKING** entry below has an entry on that page.
   test methods, hooks, `cleanup()`, and the `self.test` leaves it composes. A
   `TestComponent` it composes receives its own ctx. `docs/lifecycle.md` already
   said so, and the code already did.
-- `hilt run` exits `3`, not `1` with a traceback, when the suite's declared
-  composition is refused or its constructor raises (#184). A station script read the
+- `hilt run` now exits `3` when the suite's declared composition is refused or its
+  constructor raises an exception other than `TypeError` or `HiltError` (#184).
+  These cases used to exit `1` with a traceback. A station script read the
   `1` as a unit that Failed, for a unit no step had touched. A `build_suite` that
   returns something other than a composition now names where it is defined, since no
   line of the author's is left on the stack to point at. A framework fault while
@@ -271,6 +280,12 @@ Every **BREAKING** entry below has an entry on that page.
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).
+
+### Security
+
+- The development lock now selects `filelock` 4.3.3 for the dependency auditor's
+  cache, clearing the advisories against 4.2.4. The published package does not
+  depend on `filelock`.
 
 ## [1.1.0] - 2026-11-22
 
