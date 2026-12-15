@@ -1,0 +1,1604 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python HIL testing with a pit of success: composable tests, guardrails that make a bad test hard to write, and an engine that won't let an unhandled failure pass silently.">
+      
+      
+      
+        <link rel="canonical" href="https://gitlab.com/Tyler-Meador/HILT/-/tree/main/docs/hil/gpio.html">
+      
+      
+        <link rel="prev" href="index.html">
+      
+      
+        <link rel="next" href="pwm.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>GPIO (design note) - HILT</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+        <script src="../assets/javascripts/iframe-worker-shim.js"></script>
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/hilt.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#design-note-gpio-interface-contract" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../index.html" title="HILT" class="md-header__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HILT
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              GPIO (design note)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Following the system setting. Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Following the system setting. Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode. Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode. Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode. Switch to the system setting"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Dark mode. Switch to the system setting" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../index.html" title="HILT" class="md-nav__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    HILT
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../floor-technician.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Floor Technician
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../overview.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lifecycle.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idioms.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Idioms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../utilities.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Utilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contracts.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inspector-json.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector JSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inspector.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector (target specification)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hilt-run.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hilt-new.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hilt-check.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt-check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-stability.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API stability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading-2.0.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 2.0.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_18" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HIL interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    HIL interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO (design note)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="gpio.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#why-not-an-exec-subclass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why not an exec subclass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-gpio-interface-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GPIO Interface Contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-and-hook-ownership-unchanged" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle and hook ownership: unchanged
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-vocabulary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure vocabulary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mock-and-real-backends-one-contract-two-implementations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mock and real backends: one contract, two implementations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-floor-technician-sees" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the Floor Technician sees
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="pwm.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PWM (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="can.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CAN bus (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="i2c-spi.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C/SPI (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="device-api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device API (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="serial.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial/UART (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#why-not-an-exec-subclass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why not an exec subclass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-gpio-interface-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GPIO Interface Contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-and-hook-ownership-unchanged" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle and hook ownership: unchanged
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-vocabulary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure vocabulary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mock-and-real-backends-one-contract-two-implementations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mock and real backends: one contract, two implementations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-floor-technician-sees" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the Floor Technician sees
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="design-note-gpio-interface-contract">Design note: GPIO interface contract<a class="headerlink" href="#design-note-gpio-interface-contract" title="Permanent link">&para;</a></h1>
+<p>Status: SIGNED — Ty ruled the open questions on #93 on 2026-09-07</p>
+<p>This note states the developer-framework contract for digital I/O pins —
+direction, level, debounce, safe-state on abort, the error taxonomy for a pin
+that will not settle, and timing guarantees. It is written to the diligence of
+<code>docs/contracts.md</code> and governed by the three rulings in <code>docs/hil/index.md</code>.
+All names below (<code>GpioInterface</code>, <code>GpioPin</code>, <code>PinDirection</code>, <code>PinLevel</code>,
+<code>PinSettleFailure</code>) are provisional: they name the shape Ty signed off, not
+a promised spelling.</p>
+<h2 id="why-not-an-exec-subclass">Why not an <code>exec</code> subclass<a class="headerlink" href="#why-not-an-exec-subclass" title="Permanent link">&para;</a></h2>
+<p>A GPIO pin does not run commands. "Set this pin high" and "read this pin's
+level" are typed operations on a fixed set of physical lines, not strings
+handed to a shell. Forcing pin control through <code>exec</code> would mean either
+shelling out to <code>sysfs</code>/<code>libgpiod</code> command-line tools per call (slow, racy,
+and impossible to debounce cleanly) or smuggling a pin controller inside a
+<code>RemoteInterface</code> subclass that answers <code>_exec</code> with a fake shell dialect —
+exactly the parallel-lifecycle-in-disguise ruling 1 forbids. <code>GpioInterface</code> is
+its own ABC, structurally parallel to <code>RemoteInterface</code>
+(<code>src/hilt/remote.py</code>) but not a subclass of it: it owns <code>connect</code>/
+<code>disconnect</code>/<code>cancel_in_flight</code> in the same shape, and adds pin-shaped
+operations in place of <code>exec</code>.</p>
+<h2 id="the-gpio-interface-contract">The GPIO Interface Contract<a class="headerlink" href="#the-gpio-interface-contract" title="Permanent link">&para;</a></h2>
+<p><strong>Framework obligation:</strong> <code>GpioInterface</code> presents a fixed set of named pins,
+each with a declared direction and idle level, and guarantees the following
+regardless of backend:</p>
+<ul>
+<li><strong>Direction and level.</strong> Every pin is declared <code>PinDirection.OUT</code> or
+  <code>PinDirection.IN</code> before first use; direction is fixed for the pin's
+  lifetime — a suite that needs the other direction opens a different
+  declared pin, it does not flip one live. <code>set_level(pin, PinLevel.HIGH |
+  PinLevel.LOW)</code> and <code>read_level(pin) -&gt; PinLevel</code> are the only level
+  operations. <code>PinLevel</code> carries three members, not two: <code>HIGH</code>, <code>LOW</code>, and
+  <code>UNAVAILABLE</code> — the last meaning the controller could not be reached for
+  this read. A two-valued return would have to answer that case with a level
+  nobody measured, and there is no honest choice between them.
+  Setting an input pin or reading an output-only pin (on hardware
+  that cannot read back its own output) is a <code>TypeError</code> at the call site, not
+  a silent no-op — the same posture <code>RemoteInterface.exec</code> takes toward a
+  disconnected transport, caught before it can be mistaken for a hardware
+  reading.</li>
+<li><strong>Debounce.</strong> A read on an input pin names two quantities, never one: a
+  <strong>stability window</strong> — how long the level must hold unchanged for the
+  reading to count — and an <strong>acquisition deadline</strong> — how long the framework
+  keeps looking for such a stretch. Both are seconds, both validated positive
+  and finite, and the deadline must exceed the window. One number cannot carry
+  both jobs: a transition halfway through a window leaves no complete stable
+  stretch before that same instant, so a single <code>settle</code> can demand an outcome
+  it has also made unreachable. Given the two, the framework samples at an
+  interval no coarser than a tenth of the window and returns the first level
+  that holds for a full window. A pin still chattering when the deadline
+  passes does not return a guessed value — it raises (see the failure
+  vocabulary below). Both defaults are per-backend but always explicit in the
+  resolved call. Debounce is symmetric: it is not a filter for "the level I
+  expected," it is a filter for "the level that stopped moving."</li>
+<li><strong>Safe-state on abort.</strong> Every declared output pin carries a required idle
+  level, given at declaration time, not inferred from its first <code>set_level</code>
+  call. Two different events drive pins to idle, and this note keeps them
+  apart because the contracts do:<ul>
+<li><em>The run-level halt</em> — an integration hook throw, or an operator
+  SIGINT/SIGTERM — drives every output pin that every open
+  <code>GpioInterface</code> holds to its declared idle level before any interface
+  reports <code>cancel_in_flight</code> complete. The whole bench is coming down.</li>
+<li><em>A node's time budget expiring is not that halt.</em> Deadline Aborted is
+  node-local: it never fires the shared run halt and never cascades past
+  the bounded subtree (<code>docs/contracts.md</code>, Time Budget Contract). It
+  drives only the pins the cut subtree itself opened; an inherited
+  controller or an inherited hop is never in that owned set, and a
+  sibling outside the subtree is untouched under the Group Isolation
+  Contract. On a rack of thirty units, one node overrunning its clock must
+  not idle the other twenty-nine.
+  The sweep is owed under both budget names. <code>fail_after</code> renders Fail and
+  <code>abort_after</code> renders node-local Aborted; the verdict differs, the safe
+  state does not. This is the GPIO-specific instance of the In-Flight
+  Termination Contract's "cancel the resource, not just the coroutine": for a
+  relay driving mains power or a reset line holding a DUT in a known state,
+  leaving the last-written level in place across an abort is the failure mode
+  this contract exists to prevent. Input pins have no safe-state action; they
+  carry no risk from being read after abort, and <code>cancel_in_flight</code> stops
+  accepting reads immediately.</li>
+</ul>
+</li>
+<li><strong>Timing guarantees.</strong> <code>set_level</code> and <code>read_level</code> (after debounce settles)
+  complete within a bounded, backend-declared latency ceiling — the interface
+  states its worst-case pin-toggle latency so a suite author can reason about
+  whether a protocol timing requirement (a reset pulse width, a chip-select
+  setup time) is achievable at all through this backend before writing the
+  test. A call that cannot complete within that ceiling is a
+  backend-operation timeout — the controller gave up — and it is reported as
+  the operational failure below. It is not the node's clock expiring, and the
+  record must never conflate the two: a suite that declared a generous
+  <code>fail_after</code> has not thereby reclassified a controller that timed out in
+  milliseconds, and a node deadline firing during a pin call has not made the
+  controller at fault.</li>
+</ul>
+<p><strong>Developer obligation:</strong></p>
+<ul>
+<li>Declare every pin's direction and, for outputs, its idle level at
+  configuration time — in <code>configure()</code>, the same place <code>use_shell</code> is called.
+  A pin whose idle level is not knowable ("depends on what the last test left
+  it at") is a design defect in the test, not something the framework can
+  paper over.</li>
+<li>State both debounce quantities deliberately. The defaults are not "right for
+  every signal" — a mechanical relay and a solid-state one settle on different
+  timescales, and a noisy line often needs a strict window with a generous
+  deadline. The author who knows the hardware states both numbers.</li>
+<li>Catch <code>PinSettleFailure</code> and decide what it means. It is a <code>HiltError</code>,
+  not a <code>TestFailure</code>, and that ancestry is the whole point: a pin that will
+  not stop moving does not by itself say whether the DUT is faulty, the
+  harness is noisy, or the probe is loose. The author models it into a verdict
+  or the child boundary classifies the escape as the bug it is — a mode the
+  suite never handled.</li>
+<li>Handle <code>PinLevel.UNAVAILABLE</code> at every read. It is a real state of the
+  bench, not defensive padding: the controller was unreachable and no
+  measurement exists. Compare against the member you mean
+  (<code>if level is PinLevel.LOW:</code>), never against its negation —
+  <code>if level != PinLevel.HIGH:</code> quietly reads an unreachable controller as a
+  low line, and a technician acting on that verdict believes a wire is dead
+  when nothing confirmed it.</li>
+</ul>
+<p><strong>Consequence:</strong> A relay left energized, a reset line left asserted, or a
+power-enable pin left high across an aborted run is a safety and equipment-
+damage risk, not merely a test artifact. Declaring idle levels up front and
+enforcing them on every abort path — not just a clean <code>cleanup()</code> — is what
+makes GPIO safe to use on live hardware under this framework.</p>
+<h2 id="lifecycle-and-hook-ownership-unchanged">Lifecycle and hook ownership: unchanged<a class="headerlink" href="#lifecycle-and-hook-ownership-unchanged" title="Permanent link">&para;</a></h2>
+<p><code>GpioInterface</code> does not run its own event loop, does not register its own
+<code>before_each</code>/<code>after_each</code>, and does not own a competing halt signal.
+Concretely:</p>
+<ul>
+<li>Bring-up happens the same way <code>use_shell</code> brings up SSH: a <code>configure()</code>
+  call obtains a <code>GpioInterface</code> handle (provisionally <code>utils.get_gpio(...)</code>,
+  mirroring <code>get_shell</code>), and the framework's existing <code>ExecRouting</code>-style
+  bookkeeping tracks what this node opened versus what it inherited.</li>
+<li>Teardown order is the framework's, not the interface's: <code>cancel_in_flight</code>
+  on every opened <code>GpioInterface</code> fires as part of the same In-Flight
+  Termination Contract sweep that already closes <code>RemoteInterface</code> transports
+  when <code>RunAbort</code> fires, not on a separate GPIO-specific abort path.</li>
+<li><code>use_survey</code>/<code>use_audit</code> are the only hooks a suite registers to observe pin
+  state; a periodic audit that reads a watchdog pin and raises <code>TestFailure</code>
+  on an unexpected level is exactly the audit contract's existing shape
+  (thermal-runaway-style monitoring), not a new hook kind.</li>
+<li><code>before_each</code>/<code>after_each</code> remain the integrator's narrow context
+  (<code>BeforeEachContext</code>/<code>AfterEachContext</code>) and still cannot touch hardware —
+  a GPIO pin is exactly the kind of thing those hooks are barred from reaching,
+  same as <code>exec</code> and <code>get_shell</code> today.</li>
+</ul>
+<p>Hardware that needs a GPIO controller to run its own concurrent polling loop
+outside the audit/survey pattern, or that cannot honor a hard
+<code>cancel_in_flight</code>, is a finding for Ty — not a reason to give GPIO its own
+lifecycle.</p>
+<h2 id="failure-vocabulary">Failure vocabulary<a class="headerlink" href="#failure-vocabulary" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Raised as</th>
+<th>Terminal state</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A pin never settles within its acquisition deadline</td>
+<td><code>PinSettleFailure</code> (provisional; a <code>HiltError</code>, deliberately <strong>not</strong> a <code>TestFailure</code> — the exact posture <code>ArpResolutionFailure</code> holds, <code>src/hilt/errors.py</code>)</td>
+<td>Fail when the author catches it and states the verdict; a <code>ContractViolation</code>-wrapped Fail (<code>bug: true</code>) when it escapes, because the suite never modeled the mode</td>
+</tr>
+<tr>
+<td>A pin call exceeds the backend's declared latency ceiling</td>
+<td><code>PinSettleFailure</code>, naming the backend operation</td>
+<td>As above. Never recorded as a node time-budget expiry</td>
+</tr>
+<tr>
+<td>Direction/level operation misused (write to an input, read an output-only pin)</td>
+<td><code>TypeError</code> at the call site</td>
+<td><code>ContractViolation</code> (Fail, <code>bug: true</code>) — same posture as <code>ExecRouting</code>'s connection-pair <code>TypeError</code>s</td>
+</tr>
+<tr>
+<td>Backend cannot reach the controller during a read</td>
+<td>No exception: <code>read_level</code> returns <code>PinLevel.UNAVAILABLE</code></td>
+<td>Whatever verdict the author writes for that state. An unhandled third member is not a framework error — it is a reading the suite declined to judge</td>
+</tr>
+<tr>
+<td>Backend cannot reach the controller at bring-up</td>
+<td><code>ConnectionError</code> from the interface's own <code>connect</code></td>
+<td>Absorbed the way <code>RemoteInterface</code>'s connect failures are absorbed today — not a bug, a hardware-unreachable condition for the test method to judge</td>
+</tr>
+<tr>
+<td>An idle drive cannot be confirmed during the safe-state sweep</td>
+<td>No exception; the run is already ending</td>
+<td>The node's terminal state is unchanged, and the timeline records the failure to confirm, naming the pin. A sweep that could not verify idle never leaves a success line behind</td>
+</tr>
+<tr>
+<td>Integration hook throws while pins are held mid-toggle</td>
+<td>Framework raises <code>ExternalIntegrationFailure</code></td>
+<td>Aborted; the run-level halt drives every open <code>GpioInterface</code> to idle, per the In-Flight Termination Contract</td>
+</tr>
+<tr>
+<td>Operator SIGINT/SIGTERM mid-run</td>
+<td>Framework raises <code>OperatorInterrupt</code></td>
+<td>Aborted; same run-level sweep</td>
+</tr>
+<tr>
+<td>A node's time budget expires while it holds pins</td>
+<td>Framework settles the node per its declared budget</td>
+<td><code>fail_after</code> → Fail, <code>abort_after</code> → node-local Aborted; either way only the pins that subtree opened are driven to idle</td>
+</tr>
+</tbody>
+</table>
+<p>No new terminal state is introduced, and no new exception root.
+<code>PinSettleFailure</code> is an operational condition rather than a verdict, which is
+why it takes <code>HiltError</code> and not <code>TestFailure</code>: "this pin will not stop
+moving" does not tell anyone whether the DUT is faulty, the harness is noisy,
+or the probe is loose, and the framework must not choose among those on the
+author's behalf. That is the epistemic position <code>ArpResolutionFailure</code> already
+occupies. <code>PinLevel.UNAVAILABLE</code> is likewise data and never control flow — a
+reading the author judges, exactly as a non-zero exit code from <code>exec</code> is.</p>
+<h2 id="mock-and-real-backends-one-contract-two-implementations">Mock and real backends: one contract, two implementations<a class="headerlink" href="#mock-and-real-backends-one-contract-two-implementations" title="Permanent link">&para;</a></h2>
+<p>The pattern is the one <code>RemoteInterface</code>/<code>MockTransport</code>/<code>SshInterface</code>
+already proves for <code>exec</code>: <code>GpioInterface</code> is the ABC; a real backend
+(provisionally targeting <code>libgpiod</code> or a vendor SDK) and a <code>MockGpio</code> test
+double both implement the same <code>connect</code>/<code>_set_level</code>/<code>_read_level</code>/
+<code>_cancel_in_flight</code> methods, and self-tests exercise both against a shared
+contract-suite of assertions (declare pin, set level, read level, abort mid-
+toggle, verify idle drive) so a bug in either backend is caught by the same
+tests. <code>MockGpio</code> schedules <code>park</code>-style holds analogous to
+<code>MockTransport.park</code>, so lifecycle tests can assert that an abort arriving
+mid-debounce still drives idle levels without a real controller on the bench.
+A suite author never constructs either backend directly, mirroring
+<code>use_shell</code>/<code>get_shell</code>: a provisional <code>utils.get_gpio(...)</code> call resolves to
+whichever backend the run was configured with.</p>
+<h2 id="evidence">Evidence<a class="headerlink" href="#evidence" title="Permanent link">&para;</a></h2>
+<p>A pin read that matters to the verdict travels with it exactly as the Evidence
+Contract already requires: <code>PASS({"reset_pin_level": level})</code> or
+<code>TestFailure(..., evidence={"reset_pin_level": level})</code>, declared up front with
+<code>@evidence(...)</code> when the method promises to carry it. A GPIO level itself is
+not a parametric measurement (there is no unit, limit, or continuous scale to
+it — it is boolean-shaped evidence), so it is recorded as a plain evidence
+entry, not through the <code>#85</code> measurements protocol. Where a GPIO-adjacent
+reading <em>is</em> parametric — a pulse-width or duty-cycle-like timing measured off
+a pin transition — that measurement follows whatever protocol issue #85
+settles on, referenced there rather than re-specified here.</p>
+<p>Every pin declaration, direction, and idle-level assignment is logged through
+<code>utils.logger</code> at configuration time, the same way <code>ExecRouting</code> logs a
+connection's provenance lines — so the Floor Technician can see what idle
+state was promised without opening the suite source.</p>
+<h2 id="what-the-floor-technician-sees">What the Floor Technician sees<a class="headerlink" href="#what-the-floor-technician-sees" title="Permanent link">&para;</a></h2>
+<p>When a pin is driven to its idle level, the node's <code>timeline.jsonl</code> (and its
+human-readable <code>timeline.log</code> twin) carries a log entry at the scope of the
+node that owned the pin, naming which pin was driven and to what level,
+immediately before that node's terminal entry — the same temporal-backbone
+placement the In-Flight Termination Contract already gives a hard-closed SSH
+transport. The terminal entry is not always Aborted: a run-level halt and an
+<code>abort_after</code> expiry both settle the node Aborted, a <code>fail_after</code> expiry
+settles it Fail, and the idle sweep is owed under every one of them.
+<code>result.json</code>'s <code>summary_tree</code> shows whichever state applies; there is no
+separate GPIO-specific field, because a safe-state action is evidence of what
+the framework did to protect the hardware, not a verdict of its own. A
+technician reading the timeline sees why the run ended (from <code>failure</code>, naming
+the operator, the integration hook that threw, or the clock that fired) and —
+from the log line — that the reset/enable/relay pin the suite declared was left
+in its documented idle state, not in whatever level the test last happened to
+set.</p>
+<p>Where the sweep could not confirm a pin reached its idle level, the timeline
+says exactly that, naming the pin. This is the most load-bearing line in the
+note. A technician reaching into a rack trusts a record that says a relay was
+de-energized, and a success line written for a drive nobody confirmed is how
+someone puts a hand on a line believing it dead. An unconfirmed idle is
+recorded as unconfirmed.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="index.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: Overview">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Overview
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="pwm.html" class="md-footer__link md-footer__link--next" aria-label="Next: PWM (design note)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                PWM (design note)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright 2026 Tyler Meador
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
