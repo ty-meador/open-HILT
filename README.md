@@ -47,6 +47,10 @@ pip install open-hilt        # or: uv add open-hilt
 Release 1.0.0 was published as `hilt-core`. Both names install the same `hilt` package,
 so coming from it, run `pip uninstall hilt-core` first.
 
+Coming from 1.1.0, read [Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) before
+you install. 2.0.0 changes the result record and the exit statuses and removes
+`--junit`, so a station script written against 1.1.0 fails or misreads a run.
+
 To work from a clone instead, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
@@ -199,6 +203,8 @@ The same record is available as versioned JSON (`--json`, with
 - [Inspector](docs/inspector.md) and [Floor Technician guide](docs/floor-technician.md):
   the station side
 - [API stability](docs/api-stability.md): the public surface and versioning policy
+- [Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md): each breaking change, how it
+  shows itself, and what to do
 
 GitLab renders every page under
 https://gitlab.com/Tyler-Meador/HILT/-/tree/main/docs. Each release branch
@@ -210,7 +216,9 @@ is the URL that belongs on a station label.
 ## Status
 
 The public API has been a promise since 1.0.0: suites written for 1.0 keep running on
-every 1.x. [API stability](docs/api-stability.md) states what the promise covers
+every 1.x. 2.0.0 is the first release that breaks it, and
+[Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) covers every break.
+[API stability](docs/api-stability.md) states what the promise covers
 and how much warning a change carries, and `CHANGELOG.md` records every change.
 Issues and merge requests are welcome.
 
