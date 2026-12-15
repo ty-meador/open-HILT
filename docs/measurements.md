@@ -23,6 +23,7 @@ meant, and the framework forges nothing.
 service object every lifecycle method already receives, so a measurement is scoped to
 its node the way a log line is.
 
+<!-- hilt-check: fragment measurement API signature -->
 ```python
 def measure(
     self,
@@ -78,6 +79,10 @@ With `limits=None` the measurement is recorded for trend and `in_limits` is `nul
 on it in plain sight:
 
 ```python
+async def configure(self, utils: TestUtils) -> dict[str, Any]:
+    return {"ip": utils.env.require("DUT_ADDRESS")}
+
+
 @evidence("output_voltage_v")
 async def _check_rail(self, utils: TestUtils) -> Verdict:
     v = await self._read_rail(utils, utils.ctx["ip"])
@@ -205,6 +210,8 @@ bool | null, timestamp}`. It appears on the node's `run_data` and on the node's
 ### Where it appears in `result.json`
 
 Two places, additive within result `format_version` 1 — the number does not bump.
+Result version 2 (`docs/inspector-json.md`) carries both places and the measurement
+object unchanged.
 
 1. **`run_data["measurements"]`** on the node's own `RunResult`, the slot reserved
    since Phase 2, now filled. The existing guards stay: an authored ctx entry named

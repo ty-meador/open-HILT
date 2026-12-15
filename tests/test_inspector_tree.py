@@ -19,6 +19,7 @@ def _node(name: str, **changes: JsonValue) -> JsonObject:
         "name": name,
         "type": "test",
         "state": "Pass",
+        "skip_reason": None,
         "failure": None,
         "timeout": None,
         "log_path": None,
@@ -35,8 +36,9 @@ def _save(root: Path, node: JsonObject) -> Path:
     path.write_text(
         json.dumps(
             {
-                "format_version": 1,
+                "format_version": 2,
                 "state": "Aborted",
+                "skip_reason": None,
                 "failure": None,
                 "timeout": None,
                 "test_case": node["name"],
@@ -280,7 +282,7 @@ class TestInspectorTree:
         [
             ("{}", "unsupported-version"),
             ("[]", "invalid-record"),
-            ('{"format_version":1}', "invalid-record"),
+            ('{"format_version":2}', "invalid-record"),
         ],
     )
     async def test_invalid_result_is_a_diagnostic_without_a_fabricated_tree(

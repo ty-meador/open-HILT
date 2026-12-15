@@ -31,6 +31,7 @@ opens one as an auxiliary endpoint, both hand back a `Shell`, and the framework
 owns the close (see "Routing" below). The transport itself is constructed only by
 the router and the self-tests.
 
+<!-- hilt-check: configure -->
 ```python
 await utils.use_serial(device="/dev/ttyUSB0", baud=115200)
 ```
@@ -292,8 +293,8 @@ lands as an optional extra: `pip install open-hilt[serial]`. Core `hilt` gains n
 new dependency and `import hilt` never imports `hilt.serial`: the default
 connector imports it on the first `use_serial` / `get_serial`, and a local open
 without the extra raises `ModuleNotFoundError` naming the install. `SerialInterface`
-stays off `hilt.__all__`, same policy as `RemoteInterface`, `SshInterface`, and
-`JunitXml` today ("stay private by test-pinned ruling") — the promised way to a
+stays off `hilt.__all__`, same policy as `RemoteInterface` and `SshInterface`
+today ("stay private by test-pinned ruling") — the promised way to a
 console is `use_serial` / `get_serial`; self-tests and the transport-contract suite
 import the module directly.
 

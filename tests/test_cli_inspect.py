@@ -285,13 +285,13 @@ class TestRefusals:
         self, tmp_path: Path, opened: _Opened
     ) -> None:
         result = tmp_path / "result.json"
-        result.write_text('{"format_version": 2}', encoding="utf-8")
+        result.write_text('{"format_version": 1}', encoding="utf-8")
 
         status, _, err = _run("inspect", str(tmp_path))
 
         assert (status, opened.runs) == (EXIT_USAGE, [])
-        assert "format_version 2" in err
-        assert "reader accepts integer 1" in err
+        assert "format_version 1" in err
+        assert "reader accepts integer 2" in err
 
     def test_a_file_that_is_not_a_record_is_refused(self, tmp_path: Path, opened: _Opened) -> None:
         result = tmp_path / "result.json"

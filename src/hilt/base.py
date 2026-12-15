@@ -52,7 +52,7 @@ from hilt.redaction import compile_redact_ctx
 from hilt.results import NodeType, RunResult, SummaryTreeNode
 from hilt.run_data import MEASUREMENTS_KEY, JsonObject, snapshot_run_data
 from hilt.utils import NodeRuntime, RunContext, TestUtils, node_runtime
-from hilt.verdict import Verdict
+from hilt.verdict import Verdict, is_skip
 
 type _TestFunction = Callable[..., Awaitable[Verdict]]
 type _TimedCall = Callable[[tuple[TimeBudgetClock, ...], object], Awaitable[object]]
@@ -310,6 +310,77 @@ def _child_subtree(
     return True, subtree[1:]
 
 
+def _settled_without_failure(outcomes: Sequence[RunResult]) -> tuple[State, str | None]:
+    """Roll up the children that ran when none of them Failed or Aborted (issue #186).
+
+    One child that passed is a claim the unit met, so the composition passed. It
+    reads Skipped only when every child that ran was skipped; a parent that read Pass
+    there would report claims met that nobody made. The first skipped child tells
+    why, as the first failure does for a composition that failed. A composition with
+    no child that ran keeps the vacuous Pass it has always had.
+    """
+    if outcomes and all(outcome.state is State.SKIPPED for outcome in outcomes):
+        return State.SKIPPED, outcomes[0].skip_reason
+    return State.PASS, None
+
+
+def _returned_kind(value: object) -> str:
+    """Name what ``configure()`` or a hook wrongly returned, by kind and never by value.
+
+    The value may be bench text or a credential the run has not registered, and the
+    author does not need it: the kind is what tells them which mistake they made. A
+    pass and a skip are named by the word the author typed.
+    """
+    if value is None:
+        return "None"
+    if is_skip(value):
+        return "SKIPPED, a test method's verdict"
+    if isinstance(value, Verdict):
+        return "PASS, a test method's verdict"
+    return f"a {type(value).__name__}"
+
+
+def _configure_refusal(returned: object) -> str:
+    """Say why ``configure()`` may not return ``returned``, and where it belongs.
+
+    A skip gets its own sentence. An author who reaches for `SKIPPED` in `configure()`
+    wants the whole suite skipped, and being told only that a mapping was expected
+    would leave them looking for a way to do it. There is none: the claim skips.
+    """
+    refusal = (
+        f"configure returned {_returned_kind(returned)}; configure() returns the context "
+        "its tests read (a mapping), nothing else"
+    )
+    if is_skip(returned):
+        return (
+            f'{refusal}. A suite is not skipped from configure(): return SKIPPED("why") '
+            "from the test method whose claim this unit does not need"
+        )
+    return refusal
+
+
+def _hook_refusal(description: str, returned: object, *, audit: bool) -> str:
+    """Say why a survey or an audit may not return a verdict, and what it returns.
+
+    Whatever such a hook returns besides ``None`` is an observation the framework
+    publishes. A verdict cannot be written, and the author who returned one meant
+    something by it, so the message names the hook's own shape: a survey observes,
+    and an audit says "healthy" by returning and "not healthy" by raising. Left to the
+    serializer this read as "Object of type Verdict is not JSON serializable", which
+    names neither the mistake nor the fix.
+    """
+    refusal = f"{description} returned {_returned_kind(returned)}; "
+    if audit:
+        return (
+            f"{refusal}an audit returns None while the unit is healthy, or an observation "
+            "to publish, and raises TestFailure to fail the run. It never returns a verdict"
+        )
+    return (
+        f"{refusal}a survey returns the observation to publish, or None, and never a "
+        "verdict. Only a test method returns one, and a survey cannot change the run's"
+    )
+
+
 def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     """The tree ``suite`` declares, every node pending, without running anything.
 
@@ -318,6 +389,55 @@ def declared_tree(suite: TestComponent[Any]) -> SummaryTreeNode:
     evidence is refused instead of running the wrong node under a familiar name.
     """
     return suite._pending_summary_tree()  # pyright: ignore[reportPrivateUsage]
+
+
+def _compose(component: TestComponent[Any]) -> TestComponent[Any]:
+    """The composition ``component`` declares: ``build_suite`` called once and its answer kept.
+
+    Every composition goes through here, the walk at entry and the lifecycle alike. A
+    branch that falls off the end of ``build_suite`` returns ``None``, and the first
+    use of that value raised an ``AttributeError`` about a framework attribute the
+    author has never seen. The check names the node and the fix instead.
+
+    The answer is kept because ``build_suite`` constructs the components it composes,
+    and a constructor may read what the station holds at that moment, the part file
+    for one (the idiom of issue #185). Asked a second time, it built new children,
+    and they could declare another tree. A caller that looked at the tree first and
+    ran it afterwards, ``run(subtree=...)`` and the Inspector's Re-Run, then ran a
+    claim it had not looked at (Ikora's fourth review of !241). One instance now
+    holds one composition for as long as it lives, at every depth, so the tree that
+    was previewed or checked is the tree that runs (Ty's ruling of 2026-12-08). A
+    ``build_suite`` that raised has given no answer, and is asked again.
+
+    This is a function and not a method so that no suite can replace it: a method of
+    the same name on an authored class would have taken over the check it is.
+    """
+    kept = component._composed  # pyright: ignore[reportPrivateUsage]
+    if kept is not None:
+        return kept
+    # The annotation is the author's promise, and this is the check of it, so the
+    # value is taken as untyped before it is tested.
+    composed = cast(object, component.build_suite())
+    if not isinstance(composed, TestComponent):
+        # build_suite has returned, so no line the author wrote is on the stack and no
+        # traceback can say which file to open. The definition is the nearest line
+        # that can be, and the node's name alone does not find it once the same class
+        # is composed under several names (issue #184).
+        code = getattr(type(component).build_suite, "__code__", None)
+        defined = (
+            ""
+            if code is None
+            else f" (build_suite is defined at {code.co_filename}:{code.co_firstlineno})"
+        )
+        raise ContractViolation(
+            component.name,
+            f"build_suite() returned {_returned_kind(composed)}, not a composition; "
+            "return self.test(...), self.sequence(...), or self.parallel(...) "
+            f"on every path through it{defined}",
+        )
+    kept = cast("TestComponent[Any]", composed)
+    object.__setattr__(component, "_composed", kept)
+    return kept
 
 
 def _function(member: object) -> object:
@@ -382,6 +502,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     __slots__ = (
         "_audits",
         "_children",
+        "_composed",
         "_ctx",
         "_discrete_log_file",
         "_evidence_declared",
@@ -409,6 +530,11 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     ``RunResult.to_json()``, and every file in the run directory. This is the same
     standard the framework holds an SSH credential to (``docs/contracts.md``,
     Evidence Contract). An invalid declaration is a ``TypeError`` at class definition.
+
+    ``<REDACTED>`` is the framework's marker and cannot be redacted. Do not use that
+    text as a redacted value or inside one: wherever it stands in a line it is read as
+    a redaction already made, left as it is, and not searched. A value that contains
+    it is not hidden, and the run logs a warning that names the key.
     """
 
     _redact_ctx_patterns: ClassVar[tuple[re.Pattern[str], ...]] = ()
@@ -449,6 +575,8 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         self._fn: _TestFunction | None = None
         self._evidence_declared: tuple[str, ...] | None = None
         self._children: tuple[TestComponent[Any], ...] | None = None
+        # What build_suite() returned, once it has been asked. See ``_compose``.
+        self._composed: TestComponent[Any] | None = None
         self._ctx: Mapping[str, Any] = {}
         self._summary_tree: SummaryTreeNode | None = None
 
@@ -512,6 +640,43 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "build_suite is a pure table of contents and must not await"
             )
             raise TypeError(msg)
+        signature = inspect.signature(build_suite_function)
+        parameters = list(signature.parameters.values())
+        # The framework calls build_suite() on the instance, so the receiver must be a
+        # parameter a positional argument can fill. A keyword-only first parameter is
+        # not one, and dropping "the first parameter" unread let `(*, ctx)` and `()`
+        # through to Python's own TypeError from inside run(), after configure() had
+        # already touched the bench.
+        has_receiver = bool(parameters) and parameters[0].kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+        if not has_receiver:
+            # Shown without annotations: the shape is the mistake, and an annotation
+            # renders differently under `from __future__ import annotations`.
+            declared = signature.replace(
+                parameters=[
+                    parameter.replace(annotation=inspect.Parameter.empty)
+                    for parameter in parameters
+                ],
+                return_annotation=inspect.Signature.empty,
+            )
+            msg = (
+                f"{cls.__name__}.build_suite must take self as its one parameter, and it "
+                f"is declared build_suite{declared}; "
+                "write def build_suite(self) -> TestComponent"
+            )
+            raise TypeError(msg)
+        extra = [parameter.name for parameter in parameters[1:]]
+        if extra:
+            # The composition is declared before configure() runs, so there is nothing
+            # to hand build_suite.
+            msg = (
+                f"{cls.__name__}.build_suite takes self and nothing else, and it declares "
+                f"{', '.join(extra)}; a step only some units need is declared on every unit "
+                'and returns SKIPPED("why") from its test method'
+            )
+            raise TypeError(msg)
 
     def __setattr__(self, name: str, value: object) -> None:
         """Permit author state only while the most-derived constructor is running."""
@@ -550,11 +715,17 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         not JSON. A leaf's ``RunResult.run_data`` is this view plus the evidence its
         verdict carried; the merge happens when the leaf settles, so an override here
         sees only the context (issue #118). A key the suite's ``redact_ctx`` claims
-        appears as ``<REDACTED>`` (issue #154).
+        appears as ``<REDACTED>`` (issue #154), and the secret under it is redacted
+        from every other entry as well (issue #180).
         """
         ctx = self._ctx
-        redacted = ctx.redacted if isinstance(ctx, RunContext) else None
-        return snapshot_run_data(ctx, redacted=redacted)
+        if not isinstance(ctx, RunContext):
+            return snapshot_run_data(ctx)
+        return snapshot_run_data(
+            ctx,
+            redacted=ctx.redacted,
+            redactions=ctx._redactions,  # pyright: ignore[reportPrivateUsage]
+        )
 
     def test(
         self,
@@ -793,6 +964,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
     async def configure(self, utils: TestUtils[CtxT]) -> CtxT:
         """Prepare the test and return context for its suite and cleanup.
 
+        The context mapping is the only return. ``PASS`` and ``SKIPPED("why")`` are
+        verdicts and belong to a test method: a unit that does not need a step is
+        answered by that step's own claim, never by a ``configure`` that skips the
+        suite. Either one returned here, or anything else that is not a mapping, is
+        the author's bug and is reported as one (issue #186).
+
         The default returns an empty mapping typed as ``CtxT`` for the unparameterized
         case; the cast is the framework's, not a suite author's — see issue #75.
         """
@@ -836,6 +1013,10 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         are given. ``output_budget`` is the combined stdout+stderr ceiling for every
         ``exec`` this run issues, local or SSH.
 
+        The declared tree is composed once before the run starts. A malformed
+        composition therefore raises from this call what its ``build_suite`` raised,
+        before any ``configure`` and before the run directory exists (issue #190).
+
         ``subtree`` confines execution to one declared node: child positions from the
         root, so ``(0, 1)`` is the second child of the root's suite. Every node on the
         path to it still runs its own configure and cleanup, because that is their
@@ -861,7 +1042,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                 "a root time budget is already declared; declare exactly one "
                 "fail_after or abort_after across construction and run",
             )
-        selected = None if subtree is None else self._declared_subtree(subtree)
+        selected = self._declared_subtree(subtree)
         hooks = IntegrationHooks(
             before_each=before_each,
             after_each=after_each,
@@ -879,14 +1060,32 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
 
     @final
     async def main(self, utils: TestUtils | None = None) -> RunResult:
-        """Execute the sealed lifecycle with an optional framework test seed."""
+        """Execute the sealed lifecycle with an optional framework test seed.
+
+        A malformed declared composition raises before the lifecycle starts, as it
+        does from ``run``.
+        """
         seed = TestUtils() if utils is None else utils
+        # There is no selection to check. The call is made for its walk, which is what
+        # refuses a malformed declaration before any configure.
+        self._declared_subtree(None)
         return await self._execute_run(seed, None, None)
 
     @final
-    def _declared_subtree(self, subtree: Sequence[int]) -> tuple[int, ...]:
-        """Check ``subtree`` against the declared tree before the run directory exists."""
+    def _declared_subtree(self, subtree: Sequence[int] | None) -> tuple[int, ...] | None:
+        """Compose the declared tree before the run directory exists; check ``subtree`` in it.
+
+        Every run composes here, with a selection or without one, because composing is
+        the check: a malformed declaration raises out of its ``build_suite``, and at
+        this point no ``configure`` has run and no evidence has been written. Left to
+        the lifecycle, the same error surfaced only after every ``configure`` above the
+        malformed node had touched the bench (issue #190). ``_compose`` keeps what each
+        node composed, so the lifecycle runs the tree walked here and calls no
+        ``build_suite`` a second time.
+        """
         node = self._pending_summary_tree()
+        if subtree is None:
+            return None
         for depth, position in enumerate(subtree):
             if not 0 <= position < len(node.children):
                 raise ContractViolation(
@@ -981,447 +1180,418 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         beneath it, a tuple names the one child path that executes while its siblings
         stay pending (see ``run``).
         """
-        if self._run_position is not None:
-            raise ContractViolation(
-                self.name,
-                "a TestComponent instance may run only once; construct a new instance for each run",
-            )
-        object.__setattr__(self, "_run_position", object() if position is None else position)
-
-        children = self._children
-        fn = self._fn
-        authored_instance = children is None and fn is None
-        node_audit_signal = AuditSignal(audit_signal) if self._audits else audit_signal
-        runtime = node_runtime(utils).for_node(
-            self.name,
+        frame = TestComponent._NodeLifecycle(
+            self,
+            utils,
             run_abort,
-            discrete_log_file=self.discrete_log_file,
-            isolate_context=isolate_context and authored_instance,
-            audit_signal=node_audit_signal,
+            position,
+            isolate_context,
+            audit_signal,
+            time_budget_clocks,
+            extra_time_budgets,
+            subtree,
         )
-        utils = runtime.utils
-        object.__setattr__(self, "_ctx", utils.ctx)
-        runtime.own_context(self.name, type(self)._redact_ctx_patterns)
-        object.__setattr__(self, "_log_path", runtime.owned_log_path())
+        hooks = frame.runtime.integration_hooks
+        if len(frame.utils.logger.scope) == 1:
+            hooks.warn_if_unpaired(frame.utils.logger)
+        try:
+            await frame.before_each()
+            if frame.children is not None or frame.fn is not None:
+                # Only an authored node can declare a route during configure.
+                frame.runtime.log_exec_routing()
 
-        integration_hooks = runtime.integration_hooks
-        boundary = ChildBoundary(
-            self.name,
-            run_abort,
-            utils.logger,
-            node_audit_signal,
-            time_budget_clocks=time_budget_clocks,
-            redactions=runtime.redactions,
-        )
-        after_each_started = False
-        summary_children: tuple[SummaryTreeNode, ...] = ()
-        suite: TestComponent[Any] | None = None
+            if frame.children is not None:
+                result = await frame.run_composite(frame.children)
+            elif frame.fn is not None:
+                result = await frame.run_case(frame.fn)
+            else:
+                result = await frame.run_authored()
 
-        def log_declaration_error(node: str, error: Exception) -> None:
-            utils.logger.error(
-                "Could not declare pending children of %s: %s: %s",
-                node,
-                type(error).__name__,
-                error,
+            frame.result_before_hook = result
+            return await frame.complete(result)
+        except ExternalIntegrationFailure:
+            return await frame.settle_integration_abort()
+        except asyncio.CancelledError as error:
+            return await frame.settle_cancellation(error)
+        except BaseException:
+            frame.runtime.close_timeline()
+            raise
+
+    @final
+    class _NodeLifecycle:
+        """One invocation's progress, shared by its timed work and its finalizers.
+
+        A halt can arrive during setup, teardown, or either integration hook. The
+        boundary and the evidence already settled at that instant belong to this
+        invocation. Keeping them here also keeps these steps off the suite's
+        overridable method surface.
+        """
+
+        def __init__(
+            self,
+            node: TestComponent[Any],
+            utils: TestUtils,
+            run_abort: RunAbort,
+            position: tuple[object, int] | None,
+            isolate_context: bool,
+            audit_signal: AuditSignal | None,
+            time_budget_clocks: tuple[TimeBudgetClock, ...],
+            extra_time_budgets: tuple[TimeBudget, ...],
+            subtree: tuple[int, ...] | None,
+        ) -> None:
+            if node._run_position is not None:
+                raise ContractViolation(
+                    node.name,
+                    "a TestComponent instance may run only once; "
+                    "construct a new instance for each run",
+                )
+            object.__setattr__(node, "_run_position", object() if position is None else position)
+            self.node = node
+            self.children = node._children
+            self.fn = node._fn
+            self.run_abort = run_abort
+            self.audit_signal = AuditSignal(audit_signal) if node._audits else audit_signal
+            self.clocks = time_budget_clocks
+            self.extra_budgets = extra_time_budgets
+            self.subtree = subtree
+            self.runtime = node_runtime(utils).for_node(
+                node.name,
+                run_abort,
+                discrete_log_file=node.discrete_log_file,
+                isolate_context=isolate_context and self.children is None and self.fn is None,
+                audit_signal=self.audit_signal,
             )
-            if not isinstance(error, TestFailure):
-                boundary.log_traceback(error)
+            self.utils = self.runtime.utils
+            object.__setattr__(node, "_ctx", self.utils.ctx)
+            self.runtime.own_context(node.name, type(node)._redact_ctx_patterns)
+            object.__setattr__(node, "_log_path", self.runtime.owned_log_path())
+            self.boundary = self._boundary(time_budget_clocks)
+            self.suite: TestComponent[Any] | None = None
+            self.summary_children: tuple[SummaryTreeNode, ...] = ()
+            self.ran_test = False
+            self.outcome_before_cleanup: Outcome | None = None
+            self.result_before_hook: RunResult | None = None
 
-        def interrupted_children() -> tuple[SummaryTreeNode, ...]:
-            if summary_children:
-                return summary_children
-            composed = (suite,) if suite is not None else children
+        def _boundary(
+            self,
+            clocks: tuple[TimeBudgetClock, ...],
+            evidence: EvidenceContract | None = None,
+        ) -> ChildBoundary:
+            return ChildBoundary(
+                self.node.name,
+                self.run_abort,
+                self.utils.logger,
+                self.audit_signal,
+                time_budget_clocks=clocks,
+                redactions=self.runtime.redactions,
+                evidence_contract=evidence,
+            )
+
+        def _interrupted_children(self) -> tuple[SummaryTreeNode, ...]:
+            """Only a child settled at this position may supply its evidence.
+
+            The entry walk kept every pending child's composition (#190). Reading
+            it during finalization cannot raise a new composition error over the halt.
+            """
+            if self.summary_children:
+                return self.summary_children
+            composed = (self.suite,) if self.suite is not None else self.children
             if composed is None:
-                return self._pending_summary_tree(log_declaration_error).children
-            # Only the execution at this exact position can supply its sealed result.
+                return self.node._pending_summary_tree().children
             return tuple(
                 child._summary_tree
-                if child._run_position == (self._run_position, index)
+                if child._run_position == (self.node._run_position, index)
                 and child._summary_tree is not None
-                else child._pending_summary_tree(log_declaration_error)
+                else child._pending_summary_tree()
                 for index, child in enumerate(composed)
             )
 
-        settled_outcome: Outcome | None = None
-        settled_result: RunResult | None = None
-        if len(utils.logger.scope) == 1:
-            integration_hooks.warn_if_unpaired(utils.logger)
-        try:
-            if integration_hooks.before_each is not None:
-                await boundary.run(
+        async def before_each(self) -> None:
+            hook = self.runtime.integration_hooks.before_each
+            if hook is not None:
+                await self.boundary.run(
                     Slot.BEFORE_EACH,
                     invoke_integration_hook(
                         "before_each",
-                        integration_hooks.before_each,
+                        hook,
                         BeforeEachContext(
-                            name=self.name,
-                            ancestor_names=utils.logger.scope,
-                            bread_crumbs=utils.logger.bread_crumbs,
-                            logger=utils.logger,
-                            env=utils.env,
+                            name=self.node.name,
+                            ancestor_names=self.utils.logger.scope,
+                            bread_crumbs=self.utils.logger.bread_crumbs,
+                            logger=self.utils.logger,
+                            env=self.utils.env,
                         ),
                     ),
                 )
 
-            if not authored_instance:
-                # A composite or leaf node declares no route of its own, so its topology
-                # is final the moment its utils exist.
-                runtime.log_exec_routing()
+        async def complete(self, result: RunResult) -> RunResult:
+            result = await self.node._run_after_each(
+                self.boundary, self.utils, self.run_abort, result
+            )
+            return await self.node._finish_result(result, self.utils)
 
-            if children is not None:
+        def _timed_window(
+            self, call: _TimedCall
+        ) -> Awaitable[tuple[object | None, TimeoutEvidence | None]]:
+            return self.node._run_timed_window(
+                self.utils,
+                self.run_abort,
+                self.clocks,
+                self.extra_budgets,
+                call,
+            )
 
-                async def run_composite(
-                    active_clocks: tuple[TimeBudgetClock, ...],
-                    _lineage: object,
-                ) -> RunResult:
-                    nonlocal boundary
-                    boundary = ChildBoundary(
-                        self.name,
-                        run_abort,
-                        utils.logger,
-                        node_audit_signal,
-                        time_budget_clocks=active_clocks,
-                        redactions=runtime.redactions,
-                    )
-                    if isinstance(self, _Sequence):
-                        return await self._run_sequence(
-                            utils,
-                            run_abort,
-                            children,
-                            audit_signal=node_audit_signal,
-                            time_budget_clocks=active_clocks,
-                            subtree=subtree,
-                            on_declaration_error=log_declaration_error,
-                        )
-                    return await self._run_parallel(
-                        utils,
-                        run_abort,
-                        children,
-                        audit_signal=node_audit_signal,
-                        time_budget_clocks=active_clocks,
-                        subtree=subtree,
-                    )
+        def _deadline_outcome(self, timeout: TimeoutEvidence) -> Outcome:
+            last = self.boundary.outcome
+            slot = last.slot if last is not None and last.timeout == timeout else Slot.TEST_METHOD
+            return self.node._deadline_outcome(timeout, slot=slot, children=self.summary_children)
 
-                value, timeout = await self._run_timed_window(
-                    utils,
-                    run_abort,
-                    time_budget_clocks,
-                    extra_time_budgets,
-                    run_composite,
+        async def run_composite(self, children: tuple[TestComponent[Any], ...]) -> RunResult:
+            async def run_children(
+                clocks: tuple[TimeBudgetClock, ...], _lineage: object
+            ) -> RunResult:
+                self.boundary = self._boundary(clocks)
+                run = (
+                    self.node._run_sequence
+                    if isinstance(self.node, _Sequence)
+                    else self.node._run_parallel
                 )
-                if timeout is not None:
-                    summary_children = interrupted_children()
-                    result = self._to_result(
-                        self._deadline_outcome(
-                            timeout,
-                            children=summary_children,
-                        ),
-                        utils,
-                        children=summary_children,
-                    )
-                elif not isinstance(value, RunResult):
-                    raise FrameworkContractViolation(
-                        self.name,
-                        detail="a composite time window settled without a RunResult",
-                    )
-                else:
-                    result = value
-                summary_children = result.summary_tree.children
-                settled_result = result
-                after_each_started = True
-                result = await self._run_after_each(boundary, utils, run_abort, result)
-                return await self._finish_result(result, utils)
-
-            if fn is not None:
-
-                async def run_case(
-                    active_clocks: tuple[TimeBudgetClock, ...],
-                    lineage: object,
-                ) -> Outcome:
-                    nonlocal boundary
-                    boundary = ChildBoundary(
-                        self.name,
-                        run_abort,
-                        utils.logger,
-                        node_audit_signal,
-                        time_budget_clocks=active_clocks,
-                        redactions=runtime.redactions,
-                        evidence_contract=EvidenceContract(
-                            declared=self._evidence_declared,
-                            reserved=frozenset(utils.ctx),
-                        ),
-                    )
-                    async with _active_time_budgets(active_clocks, lineage):
-                        # The test method is one of the two slots that may measure.
-                        # Binding the node here, and only here, is what makes
-                        # `hilt.measure` find this node and what refuses a call from
-                        # cleanup or an audit task, which run outside the binding.
-                        measuring = current_utils.set(utils)
-                        try:
-                            return await boundary.run(Slot.TEST_METHOD, fn(utils))
-                        finally:
-                            current_utils.reset(measuring)
-
-                value, timeout = await self._run_timed_window(
-                    utils,
-                    run_abort,
-                    time_budget_clocks,
-                    extra_time_budgets,
-                    run_case,
+                return await run(
+                    self.utils,
+                    self.run_abort,
+                    children,
+                    audit_signal=self.audit_signal,
+                    time_budget_clocks=clocks,
+                    subtree=self.subtree,
                 )
-                if timeout is not None:
-                    slot = (
-                        boundary.outcome.slot
-                        if boundary.outcome is not None and boundary.outcome.timeout == timeout
-                        else Slot.TEST_METHOD
-                    )
-                    outcome = self._deadline_outcome(timeout, slot=slot)
-                elif not isinstance(value, Outcome):
-                    raise FrameworkContractViolation(
-                        self.name,
-                        detail="a test time window settled without an Outcome",
-                    )
-                else:
-                    outcome = value
-                result = self._to_result(outcome, utils)
-                settled_result = result
-                after_each_started = True
-                result = await self._run_after_each(boundary, utils, run_abort, result)
-                return await self._finish_result(result, utils)
 
-            ran_test = False
+            value, timeout = await self._timed_window(run_children)
+            if timeout is not None:
+                self.summary_children = self._interrupted_children()
+                result = self.node._to_result(
+                    self.node._deadline_outcome(timeout, children=self.summary_children),
+                    self.utils,
+                    children=self.summary_children,
+                )
+            elif not isinstance(value, RunResult):
+                raise FrameworkContractViolation(
+                    self.node.name,
+                    detail="a composite time window settled without a RunResult",
+                )
+            else:
+                result = value
+            self.summary_children = result.summary_tree.children
+            return result
+
+        async def run_case(self, fn: _TestFunction) -> RunResult:
+            async def measure_case(clocks: tuple[TimeBudgetClock, ...], lineage: object) -> Outcome:
+                self.boundary = self._boundary(
+                    clocks,
+                    EvidenceContract(
+                        declared=self.node._evidence_declared, reserved=frozenset(self.utils.ctx)
+                    ),
+                )
+                async with _active_time_budgets(clocks, lineage):
+                    # Bind hilt.measure to the leaf for this slot. Cleanup and audit
+                    # tasks run outside the binding, so their measurements are refused.
+                    measuring = current_utils.set(self.utils)
+                    try:
+                        return await self.boundary.run(Slot.TEST_METHOD, fn(self.utils))
+                    finally:
+                        current_utils.reset(measuring)
+
+            value, timeout = await self._timed_window(measure_case)
+            if timeout is not None:
+                outcome = self._deadline_outcome(timeout)
+            elif not isinstance(value, Outcome):
+                raise FrameworkContractViolation(
+                    self.node.name,
+                    detail="a test time window settled without an Outcome",
+                )
+            else:
+                outcome = value
+            return self.node._to_result(outcome, self.utils)
+
+        async def run_authored(self) -> RunResult:
             try:
-                # The test budget begins at configure, after the pre-configure
-                # survey has read the bench.
-                await self._run_surveys(boundary, utils, Phase.PRE_CONFIGURE)
-
-                async def run_authored(
-                    active_clocks: tuple[TimeBudgetClock, ...],
-                    lineage: object,
-                ) -> Outcome:
-                    nonlocal boundary, ran_test, suite, summary_children
-                    boundary = ChildBoundary(
-                        self.name,
-                        run_abort,
-                        utils.logger,
-                        node_audit_signal,
-                        time_budget_clocks=active_clocks,
-                        redactions=runtime.redactions,
-                    )
-                    async with _active_time_budgets(active_clocks, lineage):
-                        configured = await boundary.run(
-                            Slot.CONFIGURE, self._configure_and_merge_context(utils)
-                        )
-                        if configured.state is not None:
-                            return configured
-                        runtime.log_exec_routing()
-                        await self._run_surveys(boundary, utils, Phase.POST_CONFIGURE)
-                        suite = self.build_suite()
-                        await self._run_surveys(boundary, utils, Phase.PRE_TEST)
-                    # The authored suite is this node's only child, position 0; the
-                    # selection was checked against the declared tree in ``run``.
-                    _, suite_subtree = _child_subtree(subtree, 0)
-                    if self._audits:
-                        if node_audit_signal is None:
-                            raise FrameworkContractViolation(
-                                self.name,
-                                detail="registered audits have no cancellation signal",
-                            )
-                        suite_result, audit_outcome = await self._run_suite_with_audits(
-                            suite,
-                            utils,
-                            run_abort,
-                            node_audit_signal,
-                            time_budget_clocks=active_clocks,
-                            subtree=suite_subtree,
-                        )
-                    else:
-                        suite_result = await suite._run_lifecycle(
-                            utils,
-                            run_abort,
-                            position=(self._run_position, 0),
-                            audit_signal=node_audit_signal,
-                            time_budget_clocks=active_clocks,
-                            subtree=suite_subtree,
-                        )
-                        audit_outcome = None
-                    ran_test = True
-                    if audit_outcome is not None:
-                        summary_children = interrupted_children()
-                        return audit_outcome
-                    if suite_result is None:
-                        raise FrameworkContractViolation(
-                            self.name,
-                            detail="suite settled without a result or audit verdict",
-                        )
-                    summary_children = (suite_result.summary_tree,)
-                    return Outcome(
-                        Slot.TEST_METHOD,
-                        self.name,
-                        suite_result.state,
-                        failure=suite_result.failure,
-                        value=suite_result.value,
-                        timeout=suite_result.timeout,
-                    )
-
-                value, timeout = await self._run_timed_window(
-                    utils,
-                    run_abort,
-                    time_budget_clocks,
-                    extra_time_budgets,
-                    run_authored,
-                )
+                # The test budget starts after the pre-configure survey.
+                await self.node._run_surveys(self.boundary, self.utils, Phase.PRE_CONFIGURE)
+                value, timeout = await self._timed_window(self._configure_and_test)
                 if timeout is not None:
-                    if suite is not None:
-                        summary_children = interrupted_children()
-                    slot = (
-                        boundary.outcome.slot
-                        if boundary.outcome is not None and boundary.outcome.timeout == timeout
-                        else Slot.TEST_METHOD
-                    )
-                    outcome = self._deadline_outcome(
-                        timeout,
-                        slot=slot,
-                        children=summary_children,
-                    )
+                    if self.suite is not None:
+                        self.summary_children = self._interrupted_children()
+                    outcome = self._deadline_outcome(timeout)
                 elif not isinstance(value, Outcome):
                     raise FrameworkContractViolation(
-                        self.name,
+                        self.node.name,
                         detail="an authored time window settled without an Outcome",
                     )
                 else:
                     outcome = value
-                settled_outcome = outcome
+                self.outcome_before_cleanup = outcome
+            finally:
+                await self._teardown()
+            if self.suite is None:
+                # Read a failed or timed-out setup's declaration only after teardown.
+                self.summary_children = self._interrupted_children()
+            return self.node._to_result(outcome, self.utils, children=self.summary_children)
+
+        async def _configure_and_test(
+            self,
+            clocks: tuple[TimeBudgetClock, ...],
+            lineage: object,
+        ) -> Outcome:
+            self.boundary = self._boundary(clocks)
+            async with _active_time_budgets(clocks, lineage):
+                configured = await self.boundary.run(
+                    Slot.CONFIGURE,
+                    self.node._configure_and_merge_context(self.utils),
+                )
+                if configured.state is not None:
+                    return configured
+                self.runtime.log_exec_routing()
+                await self.node._run_surveys(self.boundary, self.utils, Phase.POST_CONFIGURE)
+                self.suite = _compose(self.node)
+                await self.node._run_surveys(self.boundary, self.utils, Phase.PRE_TEST)
+            # An authored suite occupies child position zero in the declared tree.
+            _, subtree = _child_subtree(self.subtree, 0)
+            if self.node._audits:
+                if self.audit_signal is None:
+                    raise FrameworkContractViolation(
+                        self.node.name,
+                        detail="registered audits have no cancellation signal",
+                    )
+                result, audit_outcome = await self.node._run_suite_with_audits(
+                    self.suite,
+                    self.utils,
+                    self.run_abort,
+                    self.audit_signal,
+                    time_budget_clocks=clocks,
+                    subtree=subtree,
+                )
+            else:
+                result = await self.suite._run_lifecycle(
+                    self.utils,
+                    self.run_abort,
+                    position=(self.node._run_position, 0),
+                    audit_signal=self.audit_signal,
+                    time_budget_clocks=clocks,
+                    subtree=subtree,
+                )
+                audit_outcome = None
+            self.ran_test = True
+            if audit_outcome is not None:
+                self.summary_children = self._interrupted_children()
+                return audit_outcome
+            if result is None:
+                raise FrameworkContractViolation(
+                    self.node.name,
+                    detail="suite settled without a result or audit verdict",
+                )
+            self.summary_children = (result.summary_tree,)
+            return Outcome(
+                Slot.TEST_METHOD,
+                self.node.name,
+                result.state,
+                failure=result.failure,
+                value=result.value,
+                timeout=result.timeout,
+                skip_reason=result.skip_reason,
+            )
+
+        async def _teardown(self) -> None:
+            """Every cleanup phase is owed even if an earlier phase unwinds."""
+            try:
+                if self.ran_test:
+                    await self.node._run_surveys(self.boundary, self.utils, Phase.POST_TEST)
             finally:
                 try:
-                    if ran_test:
-                        await self._run_surveys(boundary, utils, Phase.POST_TEST)
+                    await self.node._run_surveys(self.boundary, self.utils, Phase.PRE_CLEANUP)
                 finally:
                     try:
-                        await self._run_surveys(boundary, utils, Phase.PRE_CLEANUP)
+                        await self.node._run_cleanup(self.boundary, self.utils)
                     finally:
                         try:
-                            await self._run_cleanup(boundary, utils)
+                            await self.node._run_surveys(
+                                self.boundary, self.utils, Phase.POST_CLEANUP
+                            )
                         finally:
-                            try:
-                                await self._run_surveys(boundary, utils, Phase.POST_CLEANUP)
-                            finally:
-                                # Owned shells outlive the post-cleanup survey and close
-                                # before the parent's hop they may tunnel through, which
-                                # the parent closes at this same point of its own
-                                # lifecycle (#115).
-                                await runtime.disconnect_opened()
-            if suite is None:
-                # Read a failed or timed-out setup's declaration only after teardown.
-                summary_children = interrupted_children()
-            result = self._to_result(outcome, utils, children=summary_children)
-            settled_result = result
-            after_each_started = True
-            result = await self._run_after_each(boundary, utils, run_abort, result)
-            return await self._finish_result(result, utils)
-        except ExternalIntegrationFailure:
+                            # The post-cleanup survey still needs these shells. Close them
+                            # here, while the parent's hop they may tunnel through is live.
+                            # The parent closes its hop at this same point (#115).
+                            await self.runtime.disconnect_opened()
+
+        async def settle_integration_abort(self) -> RunResult:
             settled = asyncio.create_task(
-                self._settle_integration_abort(
-                    boundary,
-                    utils,
-                    run_abort,
-                    children=interrupted_children,
-                    after_each_started=after_each_started,
+                self.node._settle_integration_abort(
+                    self.boundary,
+                    self.utils,
+                    self.run_abort,
+                    children=self._interrupted_children,
+                    after_each_started=self.result_before_hook is not None,
                 )
             )
             try:
                 await asyncio.shield(settled)
             except asyncio.CancelledError:
-                # The boundary fired the run abort before raising, so this cancellation
-                # is that same halt arriving from a parallel parent, not a caller's.
-                # Section 4.2: repeated cancellations must not abandon the wait — the
-                # started row this node opened is owed its finished row.
+                # The boundary already fired the run abort. A parallel parent can
+                # deliver that same halt again while this node owes its finished row.
+                # Keep waiting through those cancellations so the pair closes (Section 4.2).
                 while not settled.done():
                     with contextlib.suppress(asyncio.CancelledError):
                         await asyncio.shield(settled)
             return settled.result()
-        except asyncio.CancelledError as error:
-            if run_abort.fired:
-                result = self._aborted_result(
-                    boundary,
-                    utils,
-                    run_abort,
-                    children=interrupted_children(),
+
+        async def settle_cancellation(self, error: asyncio.CancelledError) -> RunResult:
+            if self.run_abort.fired:
+                result = self.node._aborted_result(
+                    self.boundary,
+                    self.utils,
+                    self.run_abort,
+                    children=self._interrupted_children(),
                 )
-            elif node_audit_signal is not None and node_audit_signal.reason is not None:
-                # An audit cancels only its subtree, but each started node still owes
-                # the integrator its completion and the Inspector its failure evidence.
-                await runtime.cancel_opened()
-                if after_each_started:
-                    if settled_result is None:
-                        raise FrameworkContractViolation(
-                            self.name,
-                            detail="after_each began without a settled node result",
-                        ) from error
-                    return await self._finish_result(settled_result, utils)
-                slot = Slot.TEST_METHOD if boundary.outcome is None else boundary.outcome.slot
-                result = self._to_result(
-                    Outcome(slot, self.name, State.FAIL, failure=node_audit_signal.reason),
-                    utils,
-                    children=interrupted_children(),
-                )
-                # This is a new lifecycle call, not suite code suppressing the
-                # delivered cancellation. Give its boundary a fresh task so a real
-                # integration error cannot be mistaken for that stale cancellation.
-                completion = asyncio.create_task(
-                    self._run_after_each(boundary, utils, run_abort, result)
-                )
-                return await self._finish_result(await completion, utils)
+            elif self.audit_signal is not None and self.audit_signal.reason is not None:
+                return await self._settle_audit(self.audit_signal.reason)
             elif _consume_deadline_cancellation(error):
-                if after_each_started:
-                    if settled_result is None:
-                        raise FrameworkContractViolation(
-                            self.name,
-                            detail="after_each began without a settled node result",
-                        ) from error
-                    return await self._finish_result(settled_result, utils)
-                if settled_outcome is not None:
-                    result = self._to_result(
-                        settled_outcome,
-                        utils,
-                        children=summary_children,
-                    )
-                else:
-                    fired = [clock for clock in time_budget_clocks if clock.fired]
-                    if not fired:
-                        raise
-                    clock = min(
-                        fired,
-                        key=lambda candidate: candidate.fired_at or float("inf"),
-                    )
-                    await runtime.cancel_opened()
-                    timeout = clock.evidence()
-                    slot = (
-                        boundary.outcome.slot
-                        if boundary.outcome is not None and boundary.outcome.timeout == timeout
-                        else Slot.TEST_METHOD
-                    )
-                    summary_children = interrupted_children()
-                    result = self._to_result(
-                        self._deadline_outcome(
-                            timeout,
-                            slot=slot,
-                            children=summary_children,
-                        ),
-                        utils,
-                        children=summary_children,
-                    )
+                if self.result_before_hook is not None:
+                    return await self.node._finish_result(self.result_before_hook, self.utils)
+                result = await self._result_at_deadline(error)
             else:
-                raise
-            if after_each_started:
-                return await self._finish_result(result, utils)
-            return await self._finish_result(
-                await self._run_after_each(boundary, utils, run_abort, result),
-                utils,
+                raise error
+            if self.result_before_hook is not None:
+                return await self.node._finish_result(result, self.utils)
+            return await self.complete(result)
+
+        async def _settle_audit(self, reason: TestFailure) -> RunResult:
+            await self.runtime.cancel_opened()
+            if self.result_before_hook is not None:
+                return await self.node._finish_result(self.result_before_hook, self.utils)
+            last = self.boundary.outcome
+            slot = Slot.TEST_METHOD if last is None else last.slot
+            result = self.node._to_result(
+                Outcome(slot, self.node.name, State.FAIL, failure=reason),
+                self.utils,
+                children=self._interrupted_children(),
             )
-        except BaseException:
-            runtime.close_timeline()
-            raise
+            # A fresh task lets the boundary distinguish a new integration error
+            # from the audit cancellation already delivered to this task.
+            completion = asyncio.create_task(
+                self.node._run_after_each(self.boundary, self.utils, self.run_abort, result)
+            )
+            return await self.node._finish_result(await completion, self.utils)
+
+        async def _result_at_deadline(self, error: asyncio.CancelledError) -> RunResult:
+            outcome = self.outcome_before_cleanup
+            if outcome is None:
+                fired = [clock for clock in self.clocks if clock.fired]
+                if not fired:
+                    raise error
+                clock = min(fired, key=lambda candidate: candidate.fired_at or float("inf"))
+                await self.runtime.cancel_opened()
+                timeout = clock.evidence()
+                self.summary_children = self._interrupted_children()
+                outcome = self._deadline_outcome(timeout)
+            return self.node._to_result(outcome, self.utils, children=self.summary_children)
 
     @final
     async def _run_timed_window(
@@ -1748,21 +1918,20 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             else child._pending_summary_tree()
             for position, child in enumerate(children)
         )
-        if all(outcome.state is State.PASS for outcome in outcomes):
-            aggregate = Outcome(Slot.TEST_METHOD, self.name, State.PASS, value=outcomes)
-            return self._to_result(aggregate, utils, children=trees)
-
         # Aborted outranks Fail, and the first child in that state tells the parallel node's story.
-        if any(outcome.state is State.ABORTED for outcome in outcomes):
-            state = State.ABORTED
-            reported = next(outcome for outcome in outcomes if outcome.state is State.ABORTED)
-        else:
-            state = State.FAIL
-            reported = next(outcome for outcome in outcomes if outcome.state is not State.PASS)
+        reported = next((outcome for outcome in outcomes if outcome.state is State.ABORTED), None)
+        if reported is None:
+            reported = next((outcome for outcome in outcomes if outcome.state is State.FAIL), None)
+        if reported is None:
+            state, skip_reason = _settled_without_failure(outcomes)
+            aggregate = Outcome(
+                Slot.TEST_METHOD, self.name, state, value=outcomes, skip_reason=skip_reason
+            )
+            return self._to_result(aggregate, utils, children=trees)
         aggregate = Outcome(
             Slot.TEST_METHOD,
             self.name,
-            state,
+            reported.state,
             failure=reported.failure,
             value=outcomes,
             timeout=reported.timeout,
@@ -1779,21 +1948,23 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         audit_signal: AuditSignal | None = None,
         time_budget_clocks: tuple[TimeBudgetClock, ...] = (),
         subtree: tuple[int, ...] | None = None,
-        on_declaration_error: Callable[[str, Exception], None] | None = None,
     ) -> RunResult:
-        """Run dependent children in order and stop at the first non-pass verdict.
+        """Run dependent children in order and stop at the first Fail or Aborted.
 
-        A child outside ``subtree`` is recorded pending and skipped without breaking
-        the order; fail-fast still applies among the children that run.
+        A Skipped child does not stop the order: its author said the step does not
+        apply to this unit, so the steps after it are still owed (issue #186).
+
+        A child outside ``subtree`` is recorded pending and passed over without
+        breaking the order; fail-fast still applies among the children that run.
         """
         outcomes: list[RunResult] = []
         trees: list[SummaryTreeNode] = []
-        skipped = 0
+        unselected = 0
         for index, child in enumerate(children):
             runs, child_subtree = _child_subtree(subtree, index)
             if not runs:
                 trees.append(child._pending_summary_tree())
-                skipped += 1
+                unselected += 1
                 continue
             outcome = await child._run_lifecycle(
                 utils,
@@ -1813,28 +1984,26 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
                     value=tuple(outcomes),
                     timeout=outcome.timeout,
                 )
-                pending = tuple(
-                    child._pending_summary_tree(on_declaration_error=on_declaration_error)
-                    for child in children[index + 1 :]
-                )
+                pending = tuple(child._pending_summary_tree() for child in children[index + 1 :])
                 return self._to_result(
                     aggregate, utils, children=(*trees, outcome.summary_tree, *pending)
                 )
-            if outcome.state is not State.PASS:
+            if outcome.state not in (State.PASS, State.SKIPPED):
                 raise FrameworkContractViolation(
                     self.name,
                     detail="a sequence child settled without a terminal state",
                 )
             trees.append(outcome.summary_tree)
 
-        all_ran = len(outcomes) + skipped == len(children)
-        all_passed = all(outcome.state is State.PASS for outcome in outcomes)
-        if not (all_ran and all_passed):
+        if len(outcomes) + unselected != len(children):
             raise FrameworkContractViolation(
                 self.name,
                 detail="a sequence reached no explicit terminal verdict",
             )
-        aggregate = Outcome(Slot.TEST_METHOD, self.name, State.PASS, value=tuple(outcomes))
+        state, skip_reason = _settled_without_failure(outcomes)
+        aggregate = Outcome(
+            Slot.TEST_METHOD, self.name, state, value=tuple(outcomes), skip_reason=skip_reason
+        )
         return self._to_result(aggregate, utils, children=tuple(trees))
 
     @final
@@ -1849,29 +2018,20 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         return NodeType.SUITE
 
     @final
-    def _pending_summary_tree(
-        self, on_declaration_error: Callable[[str, Exception], None] | None = None
-    ) -> SummaryTreeNode:
+    def _pending_summary_tree(self) -> SummaryTreeNode:
         """Describe shape only, even when the author supplies an already-run component.
 
-        A malformed declaration is fatal to a preview. During settlement the caller
-        logs which node could not name its children, preserving the verdict and siblings.
+        A malformed declaration raises out of here. Every run calls this first, before
+        any configure, so that is where a run is refused (issue #190). The compositions
+        it makes are kept, so a later call during settlement reads them and cannot raise.
         """
         children = self._children
         if children is not None:
-            child_trees = tuple(
-                child._pending_summary_tree(on_declaration_error) for child in children
-            )
+            child_trees = tuple(child._pending_summary_tree() for child in children)
         elif self._fn is not None:
             child_trees = ()
         else:
-            try:
-                child_trees = (self.build_suite()._pending_summary_tree(on_declaration_error),)
-            except Exception as error:
-                if on_declaration_error is None:
-                    raise
-                on_declaration_error(self.name, error)
-                child_trees = ()
+            child_trees = (_compose(self)._pending_summary_tree(),)
         return SummaryTreeNode(
             name=self.name,
             type=self._node_type(),
@@ -1918,6 +2078,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             evidence=outcome.evidence,
             evidence_declared=self._evidence_declared,
             measurements=measurements,
+            skip_reason=outcome.skip_reason,
         )
         object.__setattr__(self, "_summary_tree", summary_tree)
         return RunResult(
@@ -1935,6 +2096,7 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             env=utils.env,
             run_data=run_data,
             suite_target=node_runtime(utils).suite_target,
+            skip_reason=outcome.skip_reason,
         )
 
     @final
@@ -1971,6 +2133,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         The context closes and the route-declaration window shuts when configure
         settles, whether it returned or raised: cleanup after a failed configure reads
         the context and the route and may not write either.
+
+        Anything that is not a mapping is refused by name here, a verdict included.
+        Left to the merge it surfaced as an `AttributeError` about `.items`, which
+        tells the author nothing about what `configure()` is for. The refusal is the
+        developer's bug, so the node is Fail and nothing is merged: cleanup reads the
+        context as it stood when the node began.
         """
         runtime = node_runtime(utils)
         runtime.enter_configure()
@@ -1982,7 +2150,12 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
             # The framework calls every node's configure() through the same erased
             # TestUtils; CtxT only exists for the suite author's own annotations, so
             # the framework narrows here rather than asking user code to cast (#75).
-            configured = await self.configure(cast("TestUtils[CtxT]", utils))
+            # The annotation is the author's promise, and this is the check of it, so
+            # the value is taken as untyped before it is tested.
+            returned = cast(object, await self.configure(cast("TestUtils[CtxT]", utils)))
+            if not isinstance(returned, Mapping):
+                raise ContractViolation(self.name, _configure_refusal(returned))
+            configured = cast("Mapping[str, Any]", returned)
             runtime.merge_context(configured)
         finally:
             current_utils.reset(measuring)
@@ -2030,6 +2203,14 @@ class TestComponent[CtxT: Mapping[str, Any] = Mapping[str, Any]](metaclass=_Test
         if value is None:
             utils.logger.info("%s returned no value; skipping artifact capture", description)
             return value
+        if isinstance(value, Verdict) or is_skip(value):
+            # Refused by name before the publication can fail on it (Ty, !241). What
+            # the refusal costs is the slot's own rule and is unchanged: a survey's is
+            # logged and the verdict stands, an audit's fails the run with bug: true.
+            raise ContractViolation(
+                self.name,
+                _hook_refusal(description, cast(object, value), audit=isinstance(hook, AuditHook)),
+            )
         await self._capture_hook_artifact(
             utils,
             Artifact(name=artifact_name, type="survey", data=value),

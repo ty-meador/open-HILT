@@ -15,9 +15,9 @@ and the ignore comments are the assertions, and ``make check`` is what runs them
 """
 
 from collections.abc import Mapping
-from typing import Any, TypedDict, assert_type
+from typing import Any, Never, TypedDict, assert_type
 
-from hilt import PASS, State, TestComponent, TestUtils, Verdict
+from hilt import PASS, SKIPPED, State, TestComponent, TestUtils, Verdict
 from hilt.utils import RunContext
 
 
@@ -130,3 +130,41 @@ class TestAMisspelledKeyIsRejectedStatically:
                 return {"rail": "3v3"}  # pyright: ignore[reportReturnType]
 
         assert issubclass(WrongConfigure, TestComponent)
+
+
+class TestOnlyATestMethodReturnsAVerdict:
+    """`configure()` is annotated for its context, so a verdict there is a type error (#186).
+
+    A skip is a verdict on one claim. The annotation says so before the bench does:
+    `SKIPPED("why")` satisfies a test method's `-> Verdict` and fails a `configure()`
+    that promised its context. As above, each ignore marks a real pyright error.
+    """
+
+    def test_a_skip_satisfies_a_test_method_s_verdict(self) -> None:
+        class SkipsAClaim(TypedPowerSuite):
+            async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
+                return SKIPPED("this unit has no 3v3 rail")
+
+        assert issubclass(SkipsAClaim, TestComponent)
+        assert_type(SKIPPED("this unit has no 3v3 rail"), Verdict[Never])
+
+    def test_the_bare_word_from_a_test_method_is_a_type_error(self) -> None:
+        class BareSkip(TypedPowerSuite):
+            async def _rail_is_up(self, utils: TestUtils[PowerCtx]) -> Verdict:
+                return SKIPPED  # pyright: ignore[reportReturnType]
+
+        assert issubclass(BareSkip, TestComponent)
+
+    def test_a_skip_from_configure_is_a_type_error(self) -> None:
+        class SkipsInConfigure(TypedPowerSuite):
+            async def configure(self, utils: TestUtils[PowerCtx]) -> PowerCtx:
+                return SKIPPED("this unit has no 3v3 rail")  # pyright: ignore[reportReturnType]
+
+        assert issubclass(SkipsInConfigure, TestComponent)
+
+    def test_a_pass_from_configure_is_a_type_error(self) -> None:
+        class PassesInConfigure(TypedPowerSuite):
+            async def configure(self, utils: TestUtils[PowerCtx]) -> PowerCtx:
+                return PASS  # pyright: ignore[reportReturnType]
+
+        assert issubclass(PassesInConfigure, TestComponent)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -14,6 +16,7 @@ from tests.inspector_rack import (
     DEVICE_COUNT,
     MIXED_ROWS,
     PARK,
+    Station,
     bay_suite,
     device_row,
     mixed_suite,
@@ -27,6 +30,7 @@ from tests.inspector_rack import (
 from textual._xterm_parser import XTermParser
 from textual.binding import Binding
 from textual.events import Key
+from textual.pilot import Pilot
 from textual.widgets import Footer
 from textual.widgets._footer import FooterKey
 
@@ -80,13 +84,21 @@ def _row_name(line: str) -> str:
     return line[2:].lstrip(" │├└─").split("  ")[0]
 
 
+def _cursor(app: InspectorApp) -> TreeRow:
+    """The highlighted row of the tab on screen; each tab keeps its own tree and cursor."""
+    if app.tab == "rerun":
+        return app.session.tree.selected
+    return app.selection.view.selected
+
+
 def _selected(app: InspectorApp) -> str:
-    return app.selection.view.selected.ancestor_names[-1]
+    return _cursor(app).ancestor_names[-1]
 
 
 def _path(app: InspectorApp) -> str:
     """The highlighted row's drawn path, which tells two rows of one name apart."""
-    return "/".join(app.saved_tree.line(app.selection.view.selected.index).path)
+    tree = app.session.tree if app.tab == "rerun" else app.saved_tree
+    return "/".join(tree.line(_cursor(app).index).path)
 
 
 def _pinned_rule(app: InspectorApp) -> int | None:
@@ -112,6 +124,13 @@ def _parents(depths: list[int]) -> list[int | None]:
         above = [other for other in range(position) if depths[other] < depth]
         parents.append(above[-1] if above else None)
     return parents
+
+
+async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
+    """Let the screen run until ``reached``; a state that never comes fails the test."""
+    async with asyncio.timeout(30):
+        while not reached():
+            await pilot.pause(0.01)
 
 
 def _text_of(file: str) -> str:
@@ -348,6 +367,362 @@ class TestInspectorApp:
             assert sum(line.startswith("> ") for line in app.tree_lines) == 1
 
 
+class TestTheBranchThatDiffers:
+    """Ty, 2026-12-07 (!241): a branch the suite declares differently is drawn and marked."""
+
+    async def test_it_is_drawn_on_re_run_with_the_words_on_every_row(self, tmp_path: Path) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "down", "down", "down")
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert not any("differs" in line for line in app.tree_lines)
+
+            station.part = "B"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            # "probe" was still there, so it ran. The claim beside it is another one
+            # now, and the whole branch under the group says so.
+            assert station.calls == ["probe"]
+            assert [_row_name(line) for line in app.tree_lines] == [
+                "unit",
+                "ports",
+                "read right",
+                "probe",
+            ]
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+            assert app.tree_lines[3].endswith("probe  Pass  differs from production run")
+            assert not any("differs" in line for line in app.tree_lines[:2])
+            assert _selected(app) == "probe"
+
+            # Inspect is the archive: the production rows, and no mark.
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.tab == "inspect"
+            assert [_row_name(line) for line in app.tree_lines] == [
+                "unit",
+                "ports",
+                "read left",
+                "probe",
+            ]
+            assert not any("differs" in line for line in app.tree_lines)
+            assert _selected(app) == "probe"
+
+    async def test_a_refused_re_run_rests_the_cursor_on_what_stands_there_now(
+        self, tmp_path: Path
+    ) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "down", "down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+
+            station.part = "B"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert app.log_lines[0].startswith(
+                "log: You selected unit/ports/read left. ports has changed since this run "
+                "was saved and no longer has read left in the same place, so nothing was run."
+            )
+            assert _selected(app) == "read right"
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+
+            # Back on Inspect the cursor is on the node in that place of the archive.
+            await pilot.press("tab")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+
+    async def test_a_refused_group_reads_partly_re_run_and_the_log_says_why(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's fourth review of !241. The suite is re-run whole, then the part
+        # changes and Enter is pressed on the group. Nothing runs. The group's Pass
+        # was earned by steps it no longer holds, and the sentence must be on screen
+        # though an older log exists for the row.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+            assert app.tree_lines[1].endswith("ports  Pass")
+            station.calls.clear()
+
+            station.part = "B"
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert _selected(app) == "ports"
+            assert app.tree_lines[0].endswith("unit  partly re-run")
+            assert app.tree_lines[1].endswith("ports  partly re-run")
+            assert app.tree_lines[2].endswith("read right  not re-run  differs from production run")
+            assert app.tree_lines[3].endswith("probe  Pass  differs from production run")
+            refusal = (
+                "log: You selected unit/ports. ports has changed since this run was saved "
+                "and no longer holds the same steps, so nothing was run."
+            )
+            assert app.log_lines[0].startswith(refusal)
+
+            # Leaving the row and coming back does not swap the sentence for the log
+            # of the earlier re-run.
+            await pilot.press("down", "up")
+            await pilot.pause()
+            assert _selected(app) == "ports"
+            assert app.log_lines[0].startswith(refusal)
+
+    @pytest.mark.parametrize("earlier", ["unit", "ports"])
+    async def test_a_refusal_is_on_screen_when_the_picked_row_is_gone(
+        self, tmp_path: Path, earlier: str
+    ) -> None:
+        # Ikora's fifth review of !241. An earlier re-run, of the suite or of the
+        # group, leaves a log on every step. The suite then stops declaring the
+        # group's last step and Enter is pressed on it. The row goes, the cursor is
+        # carried to the step beside it, and that step has an older log. The header
+        # must hold the refusal there, straight after Enter and again on coming back.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+        to_earlier = ("down",) if earlier == "ports" else ()
+        to_probe = ("down",) * (3 - len(to_earlier))
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", *to_earlier, "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.press(*to_probe)
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert station.calls == ["left", "probe"]
+            assert any("Reading probe" in line for line in app.log_lines)
+            station.calls.clear()
+            archive = saved_bytes(saved.run_root)
+
+            station.part = "left only"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert saved_bytes(saved.run_root) == archive
+            assert [_row_name(line) for line in app.tree_lines] == ["unit", "ports", "read left"]
+            assert _selected(app) == "read left"
+            assert app.tree_lines[0].endswith("unit  partly re-run")
+            assert app.tree_lines[1].endswith("ports  partly re-run")
+            # The step that was picked is named by the path it had, on the row the
+            # cursor was carried to, and nothing of the older log is under it.
+            refusal = (
+                "log: You selected unit/ports/probe. ports has changed since this run was "
+                "saved and no longer has probe in the same place, so nothing was run."
+            )
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
+            # The group above still opens the chronology of the earlier re-run.
+            await pilot.press("up")
+            await pilot.pause()
+            assert _selected(app) == "ports"
+            owner = "unit" if earlier == "unit" else "unit/ports"
+            assert app.log_lines[0].startswith(f"log: {owner}")
+            assert any("Reading probe" in line for line in app.log_lines)
+
+            # Coming back does not swap the sentence for the older log.
+            await pilot.press("down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
+    async def test_a_refusal_is_on_screen_when_the_picked_group_folds_into_its_component(
+        self, tmp_path: Path
+    ) -> None:
+        # Ikora's sixth review of !241. The unit names its group for itself, so the
+        # screen draws the two as one line, and a re-run of the whole unit leaves a log
+        # on it. The station file renames the group, a refused Enter draws it as a row
+        # of its own, and Enter is pressed on that row once the file names it for the
+        # unit again. The row folds back into the unit's line with the cursor on it.
+        # The header must hold the refusal there, not the log of the first re-run.
+        station = Station()
+        station.group = "unit"
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+            assert [_row_name(line) for line in app.tree_lines] == ["unit", "read left", "probe"]
+            assert any("Reading probe" in line for line in app.log_lines)
+            station.calls.clear()
+            archive = saved_bytes(saved.run_root)
+
+            station.group = "ports"
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.press("up")
+            await pilot.pause()
+            assert [_row_name(line) for line in app.tree_lines] == [
+                "unit",
+                "ports",
+                "read left",
+                "probe",
+            ]
+            assert _path(app) == "unit/ports"
+
+            station.group = "unit"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert saved_bytes(saved.run_root) == archive
+            assert [_row_name(line) for line in app.tree_lines] == ["unit", "read left", "probe"]
+            assert _path(app) == "unit"
+            # The unit was re-run whole on these very steps, and that state stands.
+            assert app.tree_lines[0] == "> unit  Pass"
+            refusal = (
+                "log: You selected unit/ports. unit has changed since this run was saved "
+                "and no longer has ports in the same place, so nothing was run."
+            )
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
+            # A step below still opens the log of the first re-run.
+            await pilot.press("down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+            assert any("Reading left" in line for line in app.log_lines)
+
+            # Coming back does not swap the sentence for that log.
+            await pilot.press("up")
+            await pilot.pause()
+            assert _path(app) == "unit"
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+
+    async def test_a_refusal_follows_a_cursor_moved_while_the_suite_was_loading(
+        self, tmp_path: Path
+    ) -> None:
+        # Enter is pressed on a step, and before the suite has loaded the cursor is
+        # moved up to the unit, which holds a log from an earlier re-run. The suite
+        # arrives without the step. The technician is looking at the unit's line, so
+        # the refusal is shown there and not that earlier log.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.press("down", "down")
+            await pilot.pause()
+            assert _selected(app) == "read left"
+            station.calls.clear()
+
+            station.part = "B"
+            station.door = threading.Event()
+            await pilot.press("enter")
+            await _until(pilot, station.waiting.is_set)
+            await pilot.press("up", "up")
+            await pilot.pause()
+            assert _selected(app) == "unit"
+            station.door.set()
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+
+            assert station.calls == []
+            assert _selected(app) == "unit"
+            refusal = "log: You selected unit/ports/read left. ports has changed since"
+            assert app.log_lines[0].startswith(refusal)
+            assert not any("Reading" in line for line in app.log_lines)
+            # The row in the pressed place answers as well, and the rest read as before.
+            await pilot.press("down", "down")
+            await pilot.pause()
+            assert _selected(app) == "read right"
+            assert app.log_lines[0].startswith(refusal)
+            await pilot.press("down")
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert any("Reading probe" in line for line in app.log_lines)
+
+    async def test_the_screen_redraws_through_a_re_run_that_takes_the_cursor_s_row(
+        self, tmp_path: Path
+    ) -> None:
+        # While the suite loads, the cursor is moved to a step that holds an earlier
+        # log. The suite arrives without that step: the tree loses the row, and the
+        # cursor is carried to the step that is running. The screen redraws on a timer
+        # all through the re-run. It must draw the bench as it is, and not go looking
+        # for the row the loaded log belonged to.
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.press("down", "down")
+            await pilot.pause()
+            station.calls.clear()
+
+            station.part = "left only"
+            station.door = threading.Event()
+            station.hold = asyncio.Event()
+            await pilot.press("enter")
+            await _until(pilot, station.waiting.is_set)
+            await pilot.press("down")
+            await pilot.pause()
+            assert _selected(app) == "probe"
+            assert any("Reading probe" in line for line in app.log_lines)
+            station.door.set()
+            await _until(pilot, station.on_bench.is_set)
+
+            app.redraw()
+            assert [_row_name(line) for line in app.tree_lines] == ["unit", "ports", "read left"]
+            assert _selected(app) == "read left"
+            assert app.log_lines[0] == "log: running unit/ports/read left"
+
+            station.hold.set()
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            await pilot.pause()
+            assert app.tree_lines[2].endswith("read left  Pass  differs from production run")
+            assert any("Reading left" in line for line in app.log_lines)
+
+    def test_the_mark_is_its_own_colour_and_never_a_state_colour(self) -> None:
+        display = RowDisplay(
+            name="read right",
+            prefix="",
+            label="not re-run",
+            style="dim",
+            not_taken=(),
+            selected=False,
+            owner=False,
+            changed=True,
+        )
+
+        text = _row_text(display)
+
+        assert text.plain.endswith("read right  not re-run  differs from production run")
+        # Blue on the name and on the words. The state keeps its own style, so the
+        # mark is never read as a verdict and a verdict is never read as the mark.
+        styled = {text.plain[span.start : span.end].strip(): str(span.style) for span in text.spans}
+        assert styled["read right"] == "bright_blue"
+        assert styled["differs from production run"] == "bright_blue"
+        assert styled["not re-run"] == "dim"
+
+
 class TestRerunTab:
     async def test_enter_re_runs_the_highlighted_node_and_shows_its_fresh_log(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -410,6 +785,42 @@ class TestRerunTab:
         # The archive is untouched, and the bench's evidence went with the screen.
         assert saved_bytes(saved.run_root) == before
         assert session.scratch_root is None
+
+    async def test_replacing_a_failed_probe_reading_never_restores_an_older_pass(
+        self, tmp_path: Path
+    ) -> None:
+        station = Station()
+        saved, session = await station.opened(tmp_path)
+        archive = saved_bytes(saved.run_root)
+        app = InspectorApp(saved, session)
+
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert app.tree_lines[-1].endswith("probe  Pass")
+
+            station.dead = {"probe"}
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert app.tree_lines[-1].endswith("probe  Fail")
+
+            station.dead = {"left"}
+            station.calls.clear()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert station.calls == ["left"]
+            await pilot.press("down", "down")
+            assert _selected(app) == "probe"
+            assert app.tree_lines[-1].endswith("probe  not re-run")
+            assert app.log_lines == ("log: not re-run yet: press Enter on a node to execute it", "")
+
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()  # pyright: ignore[reportUnknownMemberType]
+            assert station.calls == ["left", "probe"]
+            assert app.tree_lines[-1].endswith("probe  Pass")
+            assert any("Reading probe" in line for line in app.log_lines)
+
+        assert saved_bytes(saved.run_root) == archive
 
     async def test_without_a_suite_the_tab_says_why_and_enter_is_inert(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -849,12 +1260,12 @@ class TestSiblingJump:
             await pilot.press("tab", "alt+down")
             await pilot.pause()
             assert app.tab == "rerun"
-            assert app.selection.view.selected.index == device(3)
+            assert _cursor(app).index == device(3)
 
             for _ in range(DEVICE_COUNT):
                 await pilot.press("alt+down")
             await pilot.pause()
-            assert app.selection.view.selected.index == device(DEVICE_COUNT - 1)
+            assert _cursor(app).index == device(DEVICE_COUNT - 1)
 
     async def test_on_a_folded_tree_claims_keep_to_their_component_and_components_step(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

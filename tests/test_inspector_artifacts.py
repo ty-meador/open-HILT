@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from hilt import PASS, Artifact, TestComponent, TestUtils, Verdict
+from hilt import PASS, SKIPPED, Artifact, TestComponent, TestUtils, Verdict
 from hilt.inspector_artifacts import ArtifactContent, ArtifactDiagnostic, ArtifactReader
 from hilt.inspector_timeline import TimelineReader, TimelineRecord
 from hilt.run_data import JsonObject, JsonValue
@@ -26,9 +26,9 @@ def _capture(**changes: JsonValue) -> JsonObject:
 
 
 class TestArtifactReader:
-    @pytest.mark.parametrize("name", ["artifact", "result"])
+    @pytest.mark.parametrize("name", ["artifact-v1", "result-v1", "result-v2"])
     def test_installed_schema_is_the_published_contract(self, name: str) -> None:
-        relative = f"{name}-v1.schema.json"
+        relative = f"{name}.schema.json"
         published = Path(__file__).resolve().parents[1] / "docs/schema" / relative
         installed = distribution("open-hilt").locate_file(f"hilt_data/{relative}")
         assert installed.read_bytes() == published.read_bytes()
@@ -179,6 +179,42 @@ class TestArtifactReader:
         path.write_text(json.dumps(_capture()))
         assert isinstance(await reader.read(str(path)), ArtifactContent)
 
+    @pytest.mark.parametrize("level", ["root", "row"])
+    @pytest.mark.parametrize(
+        ("state", "reason"),
+        [("Skipped", None), ("Skipped", " \t"), ("Pass", "rev 2 needs no bridge image")],
+        ids=["skipped-without-a-reason", "skipped-with-a-blank-reason", "pass-with-a-skip-reason"],
+    )
+    async def test_a_result_whose_state_and_skip_reason_disagree_is_refused(
+        self, tmp_path: Path, level: str, state: str, reason: str | None
+    ) -> None:
+        # A real version-2 record, then the edit Ikora made to it in her review of
+        # !241. The Inspector draws the reason beside the state, so a record where the
+        # two disagree would put a skip explanation next to a green Pass.
+        class Suite(TestComponent):
+            def build_suite(self) -> TestComponent:
+                return self.test("bridge", self._bridge)
+
+            async def _bridge(self, utils: TestUtils) -> Verdict:
+                return SKIPPED("rev 2 needs no bridge image")
+
+        suite = Suite(name="unit")
+        await suite.run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+        assert suite.log_path is not None
+        run_root = suite.log_path.parent.parent
+        path = run_root / "result.json"
+        reader = ArtifactReader(run_root)
+        assert isinstance(await reader.read(str(path), kind="result"), ArtifactContent)
+
+        record = json.loads(path.read_text())
+        target = record if level == "root" else record["summary_tree"]
+        target["state"], target["skip_reason"] = state, reason
+        path.write_text(json.dumps(record))
+
+        refused = await reader.read(str(path), kind="result")
+        assert isinstance(refused, ArtifactDiagnostic)
+        assert refused.kind == "invalid-record"
+
     async def test_missing_version_is_explicit(self, tmp_path: Path) -> None:
         path = tmp_path / "capture.json"
         path.write_text("{}")
@@ -248,4 +284,4 @@ class TestArtifactReader:
         assert results == [result.to_json()]
         wrong_decoder = await reader.read(str(original_root / "result.json"))
         assert isinstance(wrong_decoder, ArtifactDiagnostic)
-        assert wrong_decoder.kind == "invalid-record"
+        assert wrong_decoder.kind == "unsupported-version"

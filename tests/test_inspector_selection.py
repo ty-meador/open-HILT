@@ -427,3 +427,66 @@ class TestFoldedSelection:
 
         assert selection.view.merged == ()
         assert _messages(selection) == ["configure"]
+
+
+class TestADrawnTreeWithOtherRows:
+    """The Re-Run tab draws the saved tree over a re-run whose rows may sit elsewhere."""
+
+    def _trees(self) -> tuple[InspectorTree, InspectorTree]:
+        """The saved component, and a re-run that declares a claim ahead of the saved one."""
+        saved = InspectorTree({"summary_tree": _component("root.jsonl")})
+        root = _node(
+            "rack",
+            type="sequence",
+            log_path="root.jsonl",
+            children=[_node("other", state=None), _node("claim")],
+        )
+        rerun = InspectorTree(
+            {"summary_tree": _node("rack", type="suite", log_path="rack.jsonl", children=[root])}
+        )
+        return saved, rerun
+
+    async def test_a_drawn_row_is_read_from_the_row_that_holds_its_record(
+        self, tmp_path: Path
+    ) -> None:
+        # "claim" is row 2 as drawn and row 3 in the re-run. By index alone the drawn
+        # claim would be given the pending "other" and read as never run.
+        saved, rerun = self._trees()
+        (tmp_path / "rack.jsonl").write_text(_stamped("configure", 1))
+        (tmp_path / "root.jsonl").write_text(_stamped("claim ran", 5))
+        selection = InspectorSelection(
+            rerun, tmp_path, layout=saved, layout_indices={0: 0, 1: 1, 2: 3}
+        )
+
+        await selection.select(2)
+
+        view = selection.view
+        assert view.status == "ready"
+        assert view.selected.index == 2
+        assert view.selected.record is rerun.rows[3].record
+        assert view.owner is not None
+        assert view.owner.index == 1
+        assert _messages(selection) == ["claim ran"]
+
+    async def test_a_drawn_row_with_no_record_here_was_not_run(self, tmp_path: Path) -> None:
+        saved, rerun = self._trees()
+        selection = InspectorSelection(rerun, tmp_path, layout=saved, layout_indices={0: 0, 1: 1})
+
+        await selection.select(2)
+
+        assert selection.view.status == "not-run"
+        assert selection.view.selected is saved.rows[2]
+        assert selection.view.owner is None
+
+    async def test_a_folded_node_with_no_record_here_contributes_no_log(
+        self, tmp_path: Path
+    ) -> None:
+        saved, rerun = self._trees()
+        (tmp_path / "rack.jsonl").write_text(_stamped("configure", 1))
+        (tmp_path / "root.jsonl").write_text(_stamped("never matched", 5))
+        selection = InspectorSelection(rerun, tmp_path, layout=saved, layout_indices={0: 0})
+
+        await selection.select(0)
+
+        assert selection.view.merged == ()
+        assert _messages(selection) == ["configure"]

@@ -5,6 +5,7 @@ the module a name is defined in is an implementation detail. The policy is
 [API stability](api-stability.md).
 
 ::: hilt.PASS
+::: hilt.SKIPPED
 ::: hilt.AfterEachContext
 ::: hilt.AfterEachHook
 ::: hilt.ArpResolutionFailure

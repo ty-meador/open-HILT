@@ -36,7 +36,7 @@ from textual.timer import Timer
 from textual.widgets import Footer, Static
 
 from hilt.inspector_artifact_view import ArtifactModal, DiffRow, diff_rows, single_rows
-from hilt.inspector_rerun import RerunSession
+from hilt.inspector_rerun import RerunSession, nearest_row, row_positions
 from hilt.inspector_run import SavedRun
 from hilt.inspector_selection import InspectorSelection, SelectionView
 from hilt.inspector_timeline import TimelineDiagnostic
@@ -46,12 +46,15 @@ from hilt.inspector_tree import InspectorTree, TreeLine, TreeRow, readings_not_t
 type Tab = Literal["inspect", "rerun"]
 
 # One style per recorded state. Aborted is neither red nor green because it is a
-# distinct recovery path on the floor; a pending row is dim because null is not a
-# fourth terminal state, only a node the run never reached (docs/inspector.md).
+# distinct recovery path on the floor. Skipped is not green because nothing was
+# proven, and not dim because the node ran and its author answered for it. A pending
+# row is dim because null is not a terminal state, only a node the run never reached
+# (docs/inspector.md).
 _STATE_STYLES: dict[str | None, tuple[str, str]] = {
     "Pass": ("Pass", "green"),
     "Fail": ("Fail", "bold red"),
     "Aborted": ("Aborted", "bold magenta"),
+    "Skipped": ("Skipped", "cyan"),
     None: ("Pending", "dim"),
 }
 _NOT_RERUN = ("not re-run", "dim")
@@ -61,6 +64,16 @@ _PARTLY_RERUN = ("partly re-run", "dim")
 Its recorded state covers only the branch the bench was pointed at, so it is not a
 verdict on the node and is never drawn as one. The archive on the Inspect tab keeps
 the verdict the production run reached (issue #141).
+"""
+_CHANGED = ("differs from production run", "bright_blue")
+"""A row of a branch the suite declares now and the production run did not have.
+
+Ty's ruling of 2026-12-05 (issue #177), brought to this line on his word of 2026-12-07
+(!241): a branch that differs from the production run of the same node is drawn in its
+own colour and labelled as a change. Blue because no state, no running row and no
+warning uses it, so the colour cannot be read as a verdict; Skipped is cyan, and the
+two are told apart by the words as well. The words are on every such row because
+colour alone does not reach every technician or every terminal.
 """
 _RUNNING_STYLE = "bold cyan"
 _RUNNING_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -127,15 +140,24 @@ class RowDisplay:
     not_taken: tuple[str, ...]
     selected: bool
     owner: bool
+    skip_reason: str | None = None
+    changed: bool = False
 
 
 def _row_text(display: RowDisplay) -> Text:
     """Render one tree row: cursor, tree glyphs, name, state, readings not taken, owner."""
     text = Text("> " if display.selected else "  ")
     text.append(display.prefix, style="dim")
-    text.append(display.name, style="bold" if display.selected else "")
+    name_style = _CHANGED[1] if display.changed else ""
+    text.append(display.name, style=f"bold {name_style}" if display.selected else name_style)
     text.append("  ")
     text.append(display.label, style=display.style)
+    if display.skip_reason is not None:
+        # The reason is what a skip says for itself. It sits on the row so the
+        # technician reads why beside the word, without opening the log.
+        text.append(f": {display.skip_reason}", style=display.style)
+    if display.changed:
+        text.append("  " + _CHANGED[0], style=_CHANGED[1])
     if display.not_taken:
         # A declared reading absent from the evidence was never taken; the guide asks
         # for it by name so the technician does not read the gap as a zero.
@@ -438,10 +460,18 @@ class InspectorApp(App[None]):
         """Tab toggles Inspect and Re-Run; the first entry to Re-Run loads the suite."""
         if self.session.running is not None:
             return
-        self.tab = "rerun" if self.tab == "inspect" else "inspect"
-        if self.tab == "rerun":
+        # Each tab draws its own tree, and the bench's may hold a branch the archive
+        # does not. The cursor crosses by place, so the technician stays on the same
+        # node, or on the nearest one where the other tree has no such row.
+        if self.tab == "inspect":
+            place = row_positions(self.saved_tree.rows)[self.selection.view.selected.index]
+            self.tab = "rerun"
             await self.session.prepare()
-            await self._sync_rerun_log()
+            await self.session.select(nearest_row(self.session.tree, place))
+        else:
+            place = row_positions(self.session.tree.rows)[self.session.tree.selected.index]
+            self.tab = "inspect"
+            await self.selection.select(nearest_row(self.saved_tree, place))
         self.redraw()
 
     async def action_toggle_passes(self) -> None:
@@ -464,11 +494,10 @@ class InspectorApp(App[None]):
         visible = self._visible_rows()
         if not visible:
             return
-        selected = self.selection.view.selected.index
+        selected = self._cursor()
         position = next((i for i, row in enumerate(visible) if row.index == selected), 0)
         target = min(max(0, position + offset), len(visible) - 1)
-        await self.selection.select(visible[target].index)
-        await self._sync_rerun_log()
+        await self._select(visible[target].index)
         self.redraw()
 
     async def action_sibling(self, direction: int) -> None:
@@ -481,7 +510,7 @@ class InspectorApp(App[None]):
         are stepped over.
         """
         visible = self._visible_rows()
-        selected = self.selection.view.selected.index
+        selected = self._cursor()
         position = next((i for i, row in enumerate(visible) if row.index == selected), None)
         if position is None:
             return
@@ -492,24 +521,32 @@ class InspectorApp(App[None]):
         target = next((row for row in candidates if row.parent_index == parent), None)
         if target is None:
             return
-        await self.selection.select(target.index)
-        await self._sync_rerun_log()
+        await self._select(target.index)
         self.redraw()
 
     async def action_failure(self, direction: int) -> None:
         """Jump between failed nodes, so the next problem is reached without walking the tree."""
-        if direction > 0:
-            await self.selection.next_failure()
+        if self.tab == "inspect":
+            if direction > 0:
+                await self.selection.next_failure()
+            else:
+                await self.selection.previous_failure()
         else:
-            await self.selection.previous_failure()
-        await self._sync_rerun_log()
+            # The bench rows carry the production run's states, so the jump lands on
+            # what failed in production: the nodes a technician comes here to re-run.
+            tree = self.session.tree
+            if direction > 0:
+                tree.next_failure()
+            else:
+                tree.previous_failure()
+            await self.session.select(tree.selected.index)
         self.redraw()
 
     def action_rerun(self) -> None:
         """Enter on the Re-Run tab executes the highlighted node; nothing else ever does."""
         if self.tab != "rerun" or self.session.running is not None or not self.session.available:
             return
-        index = self.selection.view.selected.index
+        index = self._cursor()
         self._ticker = self.set_interval(0.2, self._tick)
         self.run_worker(self._execute(index), group="rerun", exclusive=True, exit_on_error=False)
         self.redraw()
@@ -517,7 +554,8 @@ class InspectorApp(App[None]):
     async def _execute(self, index: int) -> None:
         try:
             await self.session.run(index, on_start=self.redraw)
-            await self._sync_rerun_log()
+            # The run may have redrawn the bench tree and moved the cursor with it.
+            await self.session.select(self.session.tree.selected.index)
         finally:
             if self._ticker is not None:
                 self._ticker.stop()
@@ -594,13 +632,13 @@ class InspectorApp(App[None]):
 
     def _log_header(self, view: SelectionView | None) -> tuple[Text, Text]:
         if view is not None:
-            return _log_header(view, self.timeline_view, self.saved_tree)
+            return _log_header(view, self.timeline_view, self._drawn_tree())
         # Re-Run with nothing to show for the highlighted node: say what the bench is
         # doing, or what it is waiting for, rather than an empty pane.
         owner = Text("log: ")
         running = self.session.running
         if running is not None:
-            name = "/".join(self.saved_tree.line(running).path)
+            name = "/".join(self.session.tree.line(running).path)
             owner.append(f"running {name}", _RUNNING_STYLE)
         elif self.session.diagnostic is not None:
             owner.append(self.session.diagnostic, "yellow")
@@ -612,7 +650,7 @@ class InspectorApp(App[None]):
 
     def _visible_rows(self) -> tuple[TreeLine, ...]:
         """The drawn lines the tab shows: a same-named root is already inside its component."""
-        rows = self.saved_tree.lines
+        rows = self._drawn_tree().lines
         if self.tab == "inspect" and self.hide_passes:
             return tuple(row for row in rows if row.state != "Pass")
         return rows
@@ -621,16 +659,17 @@ class InspectorApp(App[None]):
         rows = self._visible_rows()
         if not rows:
             return [Text("every node passed; h shows them again", style="dim")]
-        selected = self.selection.view.selected.index
+        tree = self._drawn_tree()
+        selected = self._cursor()
         position = next((i for i, row in enumerate(rows) if row.index == selected), 0)
-        pinned, scrolling = _pinned_window(_shown_parents(rows, self.saved_tree), position, height)
+        pinned, scrolling = _pinned_window(_shown_parents(rows, tree), position, height)
         prefixes = _tree_prefixes([row.depth for row in rows])
         owner: int | None = None
         if view is not None and view.owner is not None:
             # The owner may be a root folded into its component; the mark goes on the
             # line that draws it, and nowhere when that is the highlighted line itself.
-            owner = self.saved_tree.line(view.owner.index).index
-            if owner == self.saved_tree.line(view.selected.index).index:
+            owner = tree.line(view.owner.index).index
+            if owner == tree.line(view.selected.index).index:
                 owner = None
         running = self.session.running_indices() if self.tab == "rerun" else range(0)
         lines: list[Text] = []
@@ -642,12 +681,13 @@ class InspectorApp(App[None]):
             nodes: Sequence[TreeRow] = row.nodes
             partial = False
             if self.tab == "rerun":
-                # The line keeps the archive's shape. Its state is the component's from
-                # the bench, and its readings are those of every node it draws there.
+                # The line keeps the bench tree's shape. Its state is the component's
+                # from the bench, and its readings are those of every node it draws there.
                 records = [self.session.record(node.index) for node in row.nodes]
                 evidence = None if records[0] is None else records[0].row
                 nodes = [record.row for record in records if record is not None]
                 partial = records[0] is not None and records[0].partial
+            skip_reason: str | None = None
             if row.index in running:
                 frame = _RUNNING_FRAMES[self._spin % len(_RUNNING_FRAMES)]
                 label, style = f"{frame} Running", _RUNNING_STYLE
@@ -657,6 +697,7 @@ class InspectorApp(App[None]):
                 label, style = _PARTLY_RERUN
             else:
                 label, style = _STATE_STYLES[evidence.state]
+                skip_reason = evidence.skip_reason
             lines.append(
                 _row_text(
                     RowDisplay(
@@ -667,6 +708,8 @@ class InspectorApp(App[None]):
                         not_taken=() if evidence is None else readings_not_taken(nodes),
                         selected=row.index == selected,
                         owner=row.index == owner,
+                        skip_reason=skip_reason,
+                        changed=self.tab == "rerun" and row.index in self.session.changed,
                     )
                 )
             )
@@ -675,10 +718,22 @@ class InspectorApp(App[None]):
             lines.insert(len(pinned), Text(_PINNED_RULE * width, style="dim"))
         return lines
 
-    async def _sync_rerun_log(self) -> None:
-        """Keep the Re-Run log on the highlighted node; Inspect keeps its own selection."""
-        if self.tab == "rerun":
-            await self.session.select(self.selection.view.selected.index)
+    def _drawn_tree(self) -> InspectorTree:
+        """The tree the current tab draws: the archive on Inspect, the bench on Re-Run."""
+        return self.saved_tree if self.tab == "inspect" else self.session.tree
+
+    def _cursor(self) -> int:
+        """The highlighted row of the current tab's tree; each tab keeps its own."""
+        if self.tab == "inspect":
+            return self.selection.view.selected.index
+        return self.session.tree.selected.index
+
+    async def _select(self, index: int) -> None:
+        """Move the current tab's cursor and load what that tab shows for the row."""
+        if self.tab == "inspect":
+            await self.selection.select(index)
+        else:
+            await self.session.select(index)
 
     def _sync_timeline_view(self, view: SelectionView | None, page_size: int) -> None:
         """A fresh presentation model per loaded chronology; a resize keeps the current one."""

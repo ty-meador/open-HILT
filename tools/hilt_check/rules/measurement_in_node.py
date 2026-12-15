@@ -49,7 +49,7 @@ class MeasurementInNodeRule(Rule):
 
     def check(self, module: SuiteModule) -> Iterable[Violation]:
         """Report every measure() call whose slot is not a running node, naming the slot."""
-        hooks = _run_hooks(module)
+        hooks = run_hooks(module)
         for node in ast.walk(module.tree):
             if isinstance(node, ast.Call) and is_measure(node):
                 slot = self._slot(module, node, hooks)
@@ -71,7 +71,7 @@ class MeasurementInNodeRule(Rule):
         ]
         if not functions:
             return "outside any function"
-        if any(function in hooks or _is_named_hook(function) for function in functions):
+        if any(function in hooks or is_named_hook(function) for function in functions):
             return "in a before_each/after_each hook"
         method = module.enclosing_method(call)
         klass = module.enclosing_class(call)
@@ -84,13 +84,14 @@ class MeasurementInNodeRule(Rule):
         return None
 
 
-def _is_named_hook(function: FunctionNode) -> bool:
+def is_named_hook(function: FunctionNode) -> bool:
+    """Whether ``function`` is a ``def`` named ``before_each`` or ``after_each``."""
     return isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) and (
         function.name in _RUN_HOOKS
     )
 
 
-def _run_hooks(module: SuiteModule) -> frozenset[FunctionNode]:
+def run_hooks(module: SuiteModule) -> frozenset[FunctionNode]:
     """Functions handed to a call under ``before_each=`` / ``after_each=``, by name or inline."""
     named: set[str] = set()
     inline: set[FunctionNode] = set()

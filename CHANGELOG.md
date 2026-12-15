@@ -10,16 +10,282 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+Nothing yet.
+
+## [2.0.0] - 2026-12-14
+
+A Floor Technician can now tell a step the unit did not need from a step the run
+never reached. Stations reading the result must handle the fourth state and its
+reason in version 2 of the record. Keep a 1.1.0 reader for archived runs.
+
+A station on 1.1.0 reads
+[Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) before this release.
+Every **BREAKING** entry below has an entry on that page.
+
+### Added
+
+- `SKIPPED`, and with it a fourth terminal state, `Skipped` (#186). A step that some
+  units need and others do not, such as a bridge firmware image flashed before the
+  target image, is declared and run on every unit, and its test method returns
+  `SKIPPED("why")` on a unit that does not need it, the same way it returns `PASS`.
+  The Floor Technician reads the same tree on every unit, and a skipped row carries the
+  developer's reason. Only the author's sentinel produces the state: the framework
+  never infers it, and a declared node that never ran is still pending, not Skipped.
+  `from hilt import SKIPPED`; `State.SKIPPED`, `Verdict.skipped`, and
+  `Verdict.skip_reason` are public with it. `SKIPPED("why")` is a `Verdict`, so a test
+  method's `-> Verdict` already covers it.
+- Only a test method returns `SKIPPED` (#186). A skip is a verdict on one claim, and a
+  suite is not skipped from `configure()`: a step some units need is one test method
+  that skips itself. `configure()` returns its context and nothing else. A
+  `configure()` that returns `SKIPPED("why")`, `PASS`, `None`, or anything else that is
+  not a mapping is Fail under the `CONTRACT VIOLATION` banner with `bug: true`; the
+  message names what was returned by kind and, for a skip, the test method as the
+  place for it. A value that is not a mapping was a Fail before, reported as an
+  `AttributeError` about `.items`. Pyright refuses a verdict there first, because
+  `configure()` is annotated for its context.
+- The reason is required (#186). The bare word `SKIPPED`, `SKIPPED("")`, a blank
+  reason, or a reason that is not a string, returned from a test method, is the
+  author's bug: the node is Fail under the `CONTRACT VIOLATION` banner with
+  `bug: true`, and the message carries the correction, `return SKIPPED("why")`. The
+  bare word is not a `Verdict`, so pyright refuses it under `-> Verdict` first.
+- A skipped claim is not held to its `@evidence` declaration, and may carry evidence
+  of its own by keyword: `SKIPPED("why", evidence={...})`, as `TestFailure` spells it
+  (#186). The payload is validated like any other and recorded as the node's
+  `evidence`; a value that is not JSON, or a key that shadows a ctx entry, is a
+  `ContractViolation` Fail. `SKIPPED("why")({...})` is a `TypeError`. The reason is
+  still required. It is masked by the run's redaction like any other published line,
+  and the node's timeline carries `Skipped: <reason>` at `info`.
+- `hilt run` exits `4` when the root settles Skipped, and the verdict line prints the
+  reason: `hilt run: <node>: Skipped (<reason>)` (#186). Nothing passed and nothing
+  failed, so the status is neither `0` nor `1`, and a station script cannot take a run
+  that claimed nothing for a good unit. Skipping the root is not expected and is not
+  outlawed; the code makes it obvious.
+- `skip_reason` on the result record and on every `summary_tree` node, and
+  `RunResult.skip_reason` and `SummaryTreeNode.skip_reason` beside them (#186): the
+  author's sentence on a Skipped node, `null` in every other state.
+- Inspector: the Re-Run tab draws a branch that differs from the production run, and
+  marks it. Every re-run builds the suite afresh; when that suite declares a group
+  differently from the saved run, the tab shows the group as declared now, in place
+  of the saved rows, and every row under it is blue and reads
+  `differs from production run`. Its rows can be highlighted and re-run. The production
+  rows return when a later re-run declares them again. Each tab keeps its own cursor,
+  carried across by the node's place, and the Inspect tab is never redrawn. Brought
+  over from the earlier 2.0.0 line (#177). A group whose steps have changed since it
+  was re-run reads `partly re-run`, and so does every row above it: the state it held
+  was earned by steps the row no longer shows. A re-run that is refused, or does not
+  settle, is answered in the log pane until the next Enter, also where an earlier
+  re-run left a log: on the line the cursor rests on when the Enter ends, and on the
+  line in the pressed place. The cursor's line answers wherever it is, so the answer
+  is on screen when the pressed row is gone from the suite, when a group folds back
+  into its component's line, and when the cursor was moved while the suite loaded.
+  An Enter that ran nothing leaves every earlier re-run's states and logs as they
+  were, the pressed node's included. A log is shown only under the row it was loaded
+  for: one loaded while a re-run redraws the tree is not drawn under another row.
+- Inspector: a Skipped row is drawn `Skipped: <reason>` in cyan, so the technician
+  reads why beside the word without opening the log (#186). `h` still hides Pass rows
+  only, so Skipped rows stay on screen, and the failure arrows still stop on Fail and
+  Aborted only.
+
+### Changed
+
+- A suite `hilt run` cannot load, select, construct, or compose is now reported in
+  three parts on `stderr` (#184): a JSON fault log, the absolute path it was written
+  to, and a one-line summary last, so the summary is still on the screen when the log
+  has scrolled. The summary says the unit was not tested and what to fix, and is white
+  on red at a terminal. The log is written under the evidence root as
+  `usage-error-<timestamp>.json` and holds only that fault, the traceback included.
+  It takes that name only once it is written in full, so a write cut short leaves no
+  partial log. A leading `~` in the evidence root is now expanded for the fault log
+  and for `hilt inspect`'s search, as a run already expanded it, so one setting names
+  one directory. The earlier single `hilt run: error:` line for these faults is gone; a mistyped
+  command line is still one `hilt: error:` line and writes nothing. Exit `3` no longer
+  means nothing was written under the evidence root (`docs/hilt-run.md`).
+- A malformed declared composition is refused before any hardware is touched (#190).
+  `run()` and `main()`, with or without `subtree=`, compose the declared tree once
+  before the run starts, so an error raised out of any `build_suite` in it leaves the
+  call before the first `configure()`: no run directory is written, no integration
+  hook runs, and no `cleanup()` runs. Before, each component first composed after its
+  own `configure()` and every one above it, so the same error arrived only after the
+  bench had been used. `docs/idioms.md` already promised the earlier refusal. What the
+  walk composed is kept and run, so `build_suite` is still called once per instance,
+  now ahead of that instance's `configure()`. The documented lifecycle order is
+  therefore `build_suite`, `configure`, `cleanup`, and `docs/lifecycle.md`,
+  `docs/contracts.md`, and `docs/overview.md` teach it that way.
+- **BREAKING:** `result.json` and the `hilt run --json` record are `format_version` 2
+  (#186). The `state` set gains `Skipped`, and `skip_reason` is a required field of the
+  result and of every `summary_tree` node. A reader written for three states would
+  misread a fourth, so the number moved. A consumer accepts `format_version` 2,
+  validates against the new `docs/schema/result-v2.schema.json`, handles `Skipped`
+  wherever it handles a state, and reads `skip_reason` beside it.
+  `docs/schema/result-v1.schema.json` stays published, unchanged. `hilt inspect` and
+  the Inspector read result version 2 only: a run saved by 1.x is refused as
+  `unsupported-version` with `result format_version 1; reader accepts integer 2`, and
+  is neither migrated nor read on a best effort. `timeline.jsonl` and the artifact
+  envelope stay at `format_version` 1.
+- A `sequence` continues past a Skipped child (#186). It still stops at the first Fail
+  or Aborted. Fail and Aborted dominate a `sequence` or `parallel` exactly as before;
+  otherwise the composition is Pass when any child it ran passed, and Skipped only when
+  every child it ran was skipped, carrying the first skipped child's reason. A suite
+  that never returns `SKIPPED` settles as it did.
+- `hilt/pure-build-suite` lets `build_suite` name locals, call helpers, and branch with
+  `if`, with a `return` of a composition on every path (#185, #186). The test of the
+  `if` reads only attributes of `self` and literals, which is what `__init__` stored,
+  so one instance declares one tree for the preview, a `run(subtree=...)` check, and
+  the Inspector's Re-Run compare. A claim that exists for one part number and not
+  another is chosen there. Still flagged: a loop, a write to `self`, a filtered
+  comprehension, a conditional expression, a lambda, `await`, a walrus, a path that
+  returns nothing, and a statement after the return. A choice that depends on the unit
+  is not made in `build_suite`: that claim is declared on every unit and returns
+  `SKIPPED`. A `build_suite` that is one `return` of a composition is still clean.
+- `build_suite` is called once for an instance and what it returned is kept (#186). It
+  used to be called again each time the tree was read: by a preview, by the
+  `run(subtree=...)` check, and by the lifecycle after `configure()`. `build_suite`
+  constructs the components it composes, and a constructor that reads the station's
+  part file (#185) could build another tree the second time, so a `run(subtree=...)`
+  or an Inspector re-run could execute a claim other than the one that was checked. The
+  tree that is previewed or checked is now the tree that runs, at every depth. A
+  `build_suite` that raises is asked again. Do not rely on how often or when it is
+  called; it may be called before `configure()`.
+- A class whose `build_suite` takes anything besides `self` is refused at class
+  definition (#186). The composition is declared before `configure()` runs, so there is
+  nothing to hand it; the refusal names where the choice belongs, `SKIPPED("why")` from
+  the test method. The extra parameter used to surface as a bare
+  `TypeError` out of `run()`.
+- `hilt/pure-build-suite` flags a read of `self.run_data` or `self.log_path` anywhere
+  in `build_suite`, and of the framework slots behind them (#186). They are attributes
+  of `self` and are not what `__init__` stored: the run fills them in after the tree
+  has been previewed. `if "board" in self.run_data:` used to pass as a read of `self`.
+- A `build_suite` with no parameter a positional `self` can fill is refused at class
+  definition (#186): `def build_suite():` and `def build_suite(*, ctx):` used to pass
+  it, and Python's own `TypeError` came out of `run()` after `configure()` had run.
+- A `build_suite()` that returns something other than a composition, such as the
+  `None` of a branch with no `return`, raises a `ContractViolation` that names the
+  node and the fix. It was an `AttributeError` about a framework attribute. The
+  run-entry check now reports it before the first `configure()` (#190).
+- `docs/schema/result-v2.schema.json` holds `state` and `skip_reason` together, on the
+  result and on every `summary_tree` node (#186). `Skipped` carries a reason with at
+  least one character that is not whitespace, and every other state, a pending node
+  included, carries `null`. The Inspector's reader refuses a record where they
+  disagree as `invalid-record`; it used to draw a skip reason beside a Pass.
+- The firmware example in `docs/idioms.md` is one sequence, `fw_version_check`, then
+  `flash_bridge_fw`, then `flash_latest_fw` (#186). `configure()` collects the unit's
+  firmware version and judges nothing; a version that was not read is left out of the
+  context. `fw_version_check` fails on its own row unless the context holds a version
+  the flash steps can act on, so the bridge is skipped only on a version the unit
+  positively reported, and the bridge version is checked before it is published as
+  evidence. As first written, an empty answer from a failed command read as "does not
+  need the bridge" and let the flash proceed. Each flash step also fails on its own
+  row, and writes nothing, when the context holds no version: the Inspector can re-run
+  one step alone, without the check before it. A step re-run alone on a version that
+  was read runs on the technician's authority.
+- `hilt/no-verdict-in-cleanup` also flags `return SKIPPED(...)` in `cleanup` (#186).
+  Only a test method may skip; `cleanup`'s return is discarded and the node already
+  has its state.
+- `hilt/no-verdict-in-hook`, a new `hilt-check` rule, flags `return PASS` and
+  `return SKIPPED(...)` in a survey, an audit, and a `before_each`/`after_each` hook
+  (#186). Each message names what that hook returns instead. At run time, a verdict
+  returned from a survey or an audit is refused by name: the `ContractViolation` says
+  which hook, which word, and the right shape. It used to read
+  `Object of type Verdict is not JSON serializable`. What the refusal costs is
+  unchanged: a survey's is logged and the run's verdict stands, and an audit's fails
+  the run with `bug: true`.
+- The documentation follows: `docs/overview.md` and `docs/contracts.md` state four
+  terminal states, `docs/idioms.md` gains *A Step Some Units Need*, and
+  `docs/inspector-json.md`, `docs/floor-technician.md`, `docs/hilt-run.md`,
+  `docs/inspector.md`, and `docs/hilt-check.md` describe the record, the exit status,
+  the screen, and the rules as they stand.
+
+### Removed
+
+- **BREAKING:** JUnit XML support is gone: the `hilt run --junit PATH` option, the
+  `hilt.junit` module with `JunitXml`, and `docs/junit-xml.md`. `--junit` is now an
+  unknown option, a usage error: `hilt run` exits `3` and runs nothing. The report was a second rendering of
+  `result.json` that could say less than the record does. JUnit has one element,
+  `skipped`, for two things HILT keeps apart, a claim its author skipped and a
+  declared node the run never reached, and it has nothing for a reading or a skip
+  reason beyond a message string. `result.json` is the record, `--json` prints it, and
+  its schema is published. A CI system that wants JUnit XML derives it from that
+  record on its own side.
+
 ### Fixed
 
+- `docs/contracts.md`, the configure-returns-context note and the scope note in
+  `docs/idioms.md`, and `docs/overview.md` no longer say a parent's `configure()`
+  return becomes `utils.ctx` for every descendant, or that a parent's ctx never
+  flows into composed children (#196). It becomes `utils.ctx` for that component's
+  test methods, hooks, `cleanup()`, and the `self.test` leaves it composes. A
+  `TestComponent` it composes receives its own ctx. `docs/lifecycle.md` already
+  said so, and the code already did.
+- `hilt run` now exits `3` when the suite's declared composition is refused or its
+  constructor raises an exception other than `TypeError` or `HiltError` (#184).
+  These cases used to exit `1` with a traceback. A station script read the
+  `1` as a unit that Failed, for a unit no step had touched. A `build_suite` that
+  returns something other than a composition now names where it is defined, since no
+  line of the author's is left on the stack to point at. A framework fault while
+  composing keeps its traceback. `run()` called from Python still raises the refusal
+  as before.
+- The Inspector's Re-Run tab no longer runs another claim in place of the one the
+  technician picked. Every re-run builds the suite afresh, and a suite whose
+  constructor reads the station's part file may declare a different tree than it did
+  when the tab opened. The new suite was run without a second look, and its result was
+  filed under the picked row whenever the two trees had the same number of rows, so a
+  claim that never ran could read Pass. The picked node is now looked for before
+  anything executes: same place, same name and kind at every level, same nodes beneath
+  it. A node that is gone is not run, nothing runs in its place, and the pane says what
+  was picked and what stands there now. A node that is still there runs even when
+  another branch of the tree has changed, and a re-run's states are filed by that
+  identity, never by row number. The saved run was never affected.
 - A failed `configure()` records the declared children as pending. A technician can
   reopen the saved run and retry a named claim after the fixture recovers (#170).
 - A configure timeout or integration halt records unexecuted children as pending.
-  Each verdict and log link belongs to the position that ran. A broken declaration
-  is logged beside the original cause (#172).
+  Each verdict and log link belongs to the position that ran (#172). A broken
+  declaration no longer reaches this point: it is refused at run entry (#190).
+- `run_data` no longer publishes a secret that `configure()` returned under a second
+  key. With `redact_ctx = ("pw",)`, a ctx entry such as `"note": "login pw=hunter2"`
+  was written to `result.json` as it stood, while the log beside it showed
+  `login pw=<REDACTED>`. The ctx view is now redacted by value as well as by key
+  name, as the Evidence Contract already said (#180). The `<REDACTED>` a redacted key
+  shows stays whole, even when a secret its letters spell, such as `RED`, is redacted
+  too.
+- A secret that the marker's own letters spell no longer cuts into a marker another
+  secret has just become. With `hunter2` and `RED` both redacted, the log line
+  `pw=hunter2` was recorded as `pw=<<REDACTED>ACTED>`, and a failure's `str()` read
+  the same way. Both now read `pw=<REDACTED>`. No secret was published either way
+  (#181).
+- `<REDACTED>` is the framework's marker and is no longer searched for a secret. A
+  `<REDACTED>` already in a line is left as it stands, so a line that is masked a
+  second time reads as it did after the first. Before, an `after_each` hook that
+  logged a failure, a skip reason or evidence from the result it was handed wrote
+  `pw=<<REDACTED>ACTED>` when a secret such as `RED` was redacted too. The marker
+  itself cannot be redacted: a value under a redacted key that contains `<REDACTED>`
+  is no longer hidden outside `run_data`, and the run logs a warning that names the
+  key. `docs/idioms.md` says so beside `redact_ctx` (#181).
+- A skip reason in the timeline and a contract violation's record in `result.json`
+  no longer cut a marker. With `hunter2` and `RED` both redacted the timeline read
+  `Skipped: pw=<<REDACTED>ACTED> stays` beside a node that said `pw=<REDACTED> stays`,
+  and a stray exception's `fail_message` in `result.json` was cut the same way. Both
+  now read `pw=<REDACTED>` (#181).
+- A number, `true`, `false`, or `null` whose JSON text holds a registered secret is
+  written as the string `<REDACTED>` (#197). With `"200"` registered, the integer
+  `200` is hidden, and so are `1200` and `200.5`. A string is still masked in place;
+  if what remains spells the secret once it is written as JSON, a control character's
+  escape included, the whole string is `<REDACTED>`. A list or mapping equal to the
+  data that secret parses to is `<REDACTED>` whole. This covers evidence, `run_data`,
+  an artifact's `data`, the fields of a failure the suite wrote, and the `extra` of
+  a scoped-log record. Measurements and the timeout record are not redacted and stay
+  typed. A field the framework wrote
+  (`format_version`, a state, a timestamp, `bug`, a class or artifact name) stays as
+  written, matched by that value and not by the field's name, so a secret `1` or
+  `true` does not make the record unreadable. `format_version` stays 2.
 - A stray byte preserved by `surrogateescape` can now be recorded in setup data,
   an authored log, or a captured artifact. The run keeps its verdict and the saved
   record keeps the escaped reading (#179).
+
+### Security
+
+- The development lock now selects `filelock` 4.3.3 for the dependency auditor's
+  cache, clearing the advisories against 4.2.4. The published package does not
+  depend on `filelock`.
 
 ## [1.1.0] - 2026-11-22
 

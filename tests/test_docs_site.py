@@ -276,4 +276,5 @@ class TestBuiltSite:
 
     def test_published_schemas_are_copied(self, site: Path) -> None:
         assert (site / "schema" / "result-v1.schema.json").is_file()
+        assert (site / "schema" / "result-v2.schema.json").is_file()
         assert (site / "schema" / "timeline-v1.schema.json").is_file()

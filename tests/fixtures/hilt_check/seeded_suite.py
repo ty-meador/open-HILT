@@ -7,7 +7,7 @@ end rather than merely somewhere.
 
 from typing import Any
 
-from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence, measure
+from hilt import PASS, SKIPPED, TestComponent, TestFailure, TestUtils, Verdict, evidence, measure
 
 
 class SeededBlade(TestComponent):
@@ -111,3 +111,22 @@ class SeededReadings(TestComponent):
         if utils.ctx["rail_v"] > 3.0:
             return PASS({"rail_v": utils.ctx["rail_v"]})
         raise TestFailure("rail low", "> 3.0 V", str(utils.ctx["rail_v"]))
+
+
+class SeededWatch(TestComponent):
+    """The one seed that needs a hook registered where hooks belong, in ``__init__``."""
+
+    def __init__(self, *, name: str) -> None:
+        super().__init__(name=name)
+        self.use_survey(self._uptime)
+
+    def build_suite(self) -> TestComponent:
+        return self.test("alive", self._alive)
+
+    async def _alive(self, utils: TestUtils) -> Verdict:
+        if utils.env.get("PHYSICAL_LOCATION"):
+            return PASS
+        raise TestFailure("no station", "a location", "none")
+
+    async def _uptime(self, _utils: TestUtils) -> object:
+        return SKIPPED("nothing to observe")  # seed: hilt/no-verdict-in-hook

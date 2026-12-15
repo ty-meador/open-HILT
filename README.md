@@ -47,6 +47,10 @@ pip install open-hilt        # or: uv add open-hilt
 Release 1.0.0 was published as `hilt-core`. Both names install the same `hilt` package,
 so coming from it, run `pip uninstall hilt-core` first.
 
+Coming from 1.1.0, read [Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) before
+you install. 2.0.0 changes the result record and the exit statuses and removes
+`--junit`, so a station script written against 1.1.0 fails or misreads a run.
+
 To work from a clone instead, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
@@ -80,7 +84,7 @@ The **[Getting started guide](docs/getting-started.md)** continues from here: th
 examples in teaching order, running against real devices over SSH, and deploying to a
 station.
 
-## Three outcomes, never merged
+## Four outcomes, never merged
 
 **No pass by default.** "Reached the end without throwing" proves only that none of
 the failures you thought of happened. A HILT test passes only by returning the
@@ -88,14 +92,20 @@ the failures you thought of happened. A HILT test passes only by returning the
 Declare the readings a pass must carry with `@evidence(...)`, and a pass without them
 doesn't count.
 
-Every node ends in exactly one of three states, and each sends the floor down a
+Every node ends in exactly one of four states, and each sends the floor down a
 different path:
 
 | State | What happened | What the floor does |
 |---|---|---|
 | **Pass** | The test returned `PASS`, with its declared evidence | Ship it |
 | **Fail** | The hardware failed a modeled check (`TestFailure`), **or** the test raised an exception it didn't model. The second case is recorded as Fail with a loud contract-violation banner and `bug: true` | Check the hardware, or hand the flagged bug to the engineer |
-| **Aborted** | No verdict exists: the harness or integration layer broke, the operator stopped the rack, a time budget expired, **or** the test returned without `PASS`. That last case is also flagged `bug: true` | Fix the harness or the test. Don't condemn the unit |
+| **Aborted** | No verdict exists: the harness or integration layer broke, the operator stopped the rack, a time budget expired, **or** the test returned without a verdict. That last case is also flagged `bug: true` | Fix the harness or the test. Don't condemn the unit |
+| **Skipped** | The developer said the step does not apply to this unit: the test returned `SKIPPED("why")`. Only that sentinel produces the state, and the reason is required | Nothing to recover. Read the reason on the row |
+
+A step some units need and others don't, such as a bridge firmware image flashed before
+the target image, is declared and run on every unit and returns `SKIPPED("why")` where
+it isn't needed. The technician sees the same tree on every unit, and a skipped row
+carries the developer's reason instead of going missing.
 
 Two developer mistakes, two different states, on purpose. An unmodeled exception
 carries information about what went wrong, so it is recorded as a Fail and marked as
@@ -180,19 +190,21 @@ record.
   mistaken for zero.
 
 The same record is available as versioned JSON (`--json`, with
-[published schemas](docs/schema/)) and as JUnit XML (`--junit`) for CI and dashboards.
+[published schemas](docs/schema/)) for CI and dashboards.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md): install, first run, examples, deployment
 - [Overview](docs/overview.md): the philosophy and the failure taxonomy
-- [Lifecycle](docs/lifecycle.md): `configure`, `build_suite`, and `cleanup` in
+- [Lifecycle](docs/lifecycle.md): `build_suite`, `configure`, and `cleanup` in
   diagrams, with one small component in code
 - [Contracts](docs/contracts.md): what the framework guarantees and what it asks of you
 - [Idioms](docs/idioms.md): authoring patterns
 - [Inspector](docs/inspector.md) and [Floor Technician guide](docs/floor-technician.md):
   the station side
 - [API stability](docs/api-stability.md): the public surface and versioning policy
+- [Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md): each breaking change, how it
+  shows itself, and what to do
 
 GitLab renders every page under
 https://gitlab.com/Tyler-Meador/HILT/-/tree/main/docs. Each release branch
@@ -204,7 +216,9 @@ is the URL that belongs on a station label.
 ## Status
 
 The public API has been a promise since 1.0.0: suites written for 1.0 keep running on
-every 1.x. [API stability](docs/api-stability.md) states what the promise covers
+every 1.x. 2.0.0 is the first release that breaks it, and
+[Upgrading from 1.1.0 to 2.0.0](docs/upgrading-2.0.md) covers every break.
+[API stability](docs/api-stability.md) states what the promise covers
 and how much warning a change carries, and `CHANGELOG.md` records every change.
 Issues and merge requests are welcome.
 

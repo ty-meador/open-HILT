@@ -795,7 +795,7 @@ class TestEnvSnapshotFilter:
         payload = result.to_json()
         children = cast("tuple[RunResult, ...]", result.value)
 
-        assert payload["format_version"] == 1
+        assert payload["format_version"] == 2
         assert payload["env"] == {
             "PHYSICAL_LOCATION": "bench-7",
             "HOME": "/home/ops",

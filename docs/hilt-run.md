@@ -9,13 +9,12 @@ uv run hilt run examples/hello_world.py
 uv run hilt run examples/test_composition.py::ParallelDevice
 uv run hilt run station.suites.psu --artifact-root /var/lib/hilt/psu-0042
 uv run hilt run suite.py --json > result.json
-uv run hilt run suite.py --junit report.xml
 ```
 
 ## What is public
 
 Two things are promised (`docs/api-stability.md`): the **exit status contract** below,
-and the **`--json` record**, which is the same `format_version` 1 result the framework
+and the **`--json` record**, which is the same `format_version` 2 result the framework
 writes as `result.json`, governed by the policy in `docs/inspector-json.md`. The
 Python module behind the command is private.
 
@@ -31,11 +30,74 @@ being told again (`docs/inspector.md`).
 | `0` | The root settled **Pass**. |
 | `1` | The root settled **Fail**. |
 | `2` | The root settled **Aborted**. |
-| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, or constructed. No run took place, no evidence was written. |
+| `3` | **Usage error.** The invocation was wrong, or the suite could not be loaded, selected, constructed, or composed (a `build_suite` in its tree was refused). No run took place and no run directory was written. A suite that could not be brought to a run leaves one fault log under the evidence root. |
+| `4` | The root settled **Skipped**. The suite said this unit does not need it; the verdict line carries the reason. |
 
-There is no fourth terminal state and no fourth run-related code. A station script
-treats `0` as ship, `1` as reject, `2` as re-run after the operator looks, and `3` as
-a suite-authoring or configuration fault that never reached hardware.
+Each of the four terminal states has its own code, and `3` is the only code that is not
+a state. A station script treats `0` as ship, `1` as reject, `2` as re-run after the
+operator looks, `3` as a suite-authoring or configuration fault that never reached
+hardware, and `4` as a run that claimed nothing about the unit.
+
+### When the suite cannot be brought to a run
+
+Once `hilt run` has been given a `TARGET`, a suite it cannot load, select, construct,
+or compose is reported in three parts on `stderr`:
+
+```text
+{
+  "exception": { ... },
+  "location": "/srv/station/suites/psu.py:42",
+  "message": "Psu: the suite's declared composition was refused at ...",
+  "stage": "compose",
+  "suite": "Psu",
+  ...
+}
+^^ Detailed log file /var/lib/hilt/psu-0042/usage-error-20261212T163000.123456Z.json ^^
+    -> The suite failed to compose, so the unit was not tested: Psu: the suite's declared composition was refused at /srv/station/suites/psu.py:42: ...
+```
+
+The summary is the **last** line so that it is still on the screen when the log above
+it has scrolled. It says first that the unit was not tested, because that is what the
+technician acts on: this run says nothing about the unit. The rest of the line is for
+the developer it is handed to. At a terminal the summary is white on red; when
+`stderr` is captured to a file it carries no colour codes.
+
+The line above the summary gives the absolute path of the **fault log**, and what is
+printed above that is the file itself. The log is written under the evidence root
+(`--artifact-root`, then `HILT_ARTIFACT_ROOT`, then `./artifacts`, with a leading `~`
+read as the home directory exactly as a run reads it), beside the run directories and
+named with the same timestamp. It appears under that name only once it is complete: a
+write cut short leaves no partial log. It holds this fault and nothing else:
+
+| Field | Meaning |
+|---|---|
+| `type` | Always `usage-error`. |
+| `timestamp` | When the fault was reported, UTC. |
+| `target` | `TARGET` as it was typed. |
+| `stage` | The step that refused: `load` (the import, and the choice of one class), `construct`, or `compose`. |
+| `suite` | The class that was selected, or null when the fault came before one was. |
+| `summary` | The summary line, as printed. |
+| `message` | The same fault as it was raised, with its own line breaks. |
+| `location` | The `file:line` of the `build_suite` to open, when a composition was refused; otherwise null. |
+| `exception` | What the suite's code raised: `type`, `message`, and `traceback` as a list of lines. Null when nothing was raised, as for a file that is not there. |
+
+The log is there to be read by a person. It is not one of the promised records
+(`docs/api-stability.md`): it has no schema and no `format_version`, and a station
+script should branch on the exit status, not on its fields. If the evidence root
+cannot be written, the report is the same and the line that would name the file says
+why it could not be written.
+
+A command line `hilt` cannot parse is different, `--junit` included. It is one
+line, `hilt: error: ...`, and no file is written, whether or not the line names a
+suite. `hilt run suite.py --junit report.xml` is one of these. A fault inside HILT
+itself while composing keeps its traceback, because it is for the maintainers and
+not for the suite's author.
+
+Skipped has its own code so that it reads as neither `0` nor `1`. Nothing passed, so a
+script that ships on `0` does not ship the unit; nothing failed, so a script that
+rejects on `1` does not reject it. A root settles Skipped only when every claim it ran
+returned `SKIPPED("why")`. A whole run that skips is not an expected result, and it is not outlawed either: the code and the reason
+on the verdict line make it obvious to whoever runs the station.
 
 ```sh
 uv run hilt run suites/psu.py --artifact-root "$RUN_DIR"
@@ -43,6 +105,7 @@ case $? in
   0) echo ship ;;
   1) echo reject ;;
   2) echo "aborted; see $RUN_DIR" ;;
+  4) echo "skipped: nothing was claimed; see $RUN_DIR" ;;
   *) echo "suite could not run" >&2 ;;
 esac
 ```
@@ -82,15 +145,12 @@ published as evidence in the same motion (`docs/idioms.md`, TestUtils Injection)
   `HILT_ARTIFACT_ROOT`. Without it, the variable applies, then `./artifacts`.
   The run directory, the per-node timelines, and `result.json` land beneath it as
   `docs/inspector-json.md` describes.
-- **`--json`** prints the `format_version` 1 result record to **stdout** and nothing
+- **`--json`** prints the `format_version` 2 result record to **stdout** and nothing
   else goes there, so `> result.json` captures exactly the record.
-- **`--junit PATH`** also writes the run as JUnit XML through `hilt.junit.JunitXml`
-  (`docs/junit-xml.md`). The runner owns the reporter; a harness that imports the
-  module directly does so off the promised surface. A `PATH` that cannot be written
-  is an error line on stderr; the exit status stays the verdict's, because the run
-  settled and `result.json` under the artifact root is the record.
 - The **verdict line** and the **run log** go to **stderr**:
-  `hilt run: <node>: <state>` with the failure class and message when there is one.
+  `hilt run: <node>: <state>` with the failure class and message when there is one,
+  or the author's reason when the root is Skipped:
+  `hilt run: <node>: Skipped (<reason>)`.
   The log is the scoped logger at `INFO`, the same lines the per-node `timeline.log`
   records, so the person at the station watches the run as it happens. Python
   warnings, including `DeprecationWarning`, are routed through the same log.
