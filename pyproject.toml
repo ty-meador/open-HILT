@@ -1,6 +1,6 @@
 [project]
 name = "open-hilt"
-version = "2.0.0"
+version = "2.0.1"
 description = "Python HIL testing with a pit of success: composable tests, guardrails that make a bad test hard to write, and an engine that won't let an unhandled failure pass silently."
 dynamic = ["readme"]
 license = "Apache-2.0"
@@ -169,6 +169,9 @@ convention = "google"
 # the legacy framework — they are the vocabulary the FT and the artifacts already use.
 # An `Error` suffix would rename a published contract to satisfy a naming convention.
 "src/hilt/errors.py" = ["N818"]
+# The nuc13 example keeps one class per part number in a module named for that class,
+# so a part number is found by its file name.
+"examples/nuc13/**" = ["N999"]
 
 [tool.pyright]
 include = ["src", "tests", "examples", "tools", "bench"]

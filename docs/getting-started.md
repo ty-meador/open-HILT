@@ -96,6 +96,23 @@ TARGET_ADDRESS=pihole.lab TARGET_USER=root uv run hilt run examples/pi_hole_serv
 `::DutDevice`. `GATEWAY_HOST` and `GATEWAY_USER` (both required together) resolve ARP
 through a hop instead of the test host's table.
 
+`examples/nuc13/` is a whole product rather than one file: an Intel NUC13 judged part
+by part over one SSH hop, from the system part number down to each core, memory
+module, and partition. Read it for how a suite of several hundred claims stays
+legible: one class per part number, each part handed its own line of the bill of
+materials, and every `build_suite` saying which claims a part number has. It is a
+package that imports itself as `nuc13`, the way a station would hold it, so it runs
+from the directory that holds the package:
+
+```sh
+cd examples
+PYTHONPATH=. DUT_HOST=nuc.lab DUT_USER=operator uv run hilt run nuc13/Nuc13AnKi50Wc.py
+```
+
+The suite only reads, as an ordinary user, and changes nothing on the unit. It
+carries no credential: the login is the station's SSH agent (`SSH_AUTH_SOCK`).
+`examples/nuc13/Nuc13.py` opens with the layout.
+
 ## Deploying to a station
 
 **Every test host must synchronize its system clock with NTP before HILT runs.** The
