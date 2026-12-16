@@ -22,7 +22,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TypedDict, Unpack
 
-from nuc13.kernel import NOT_READ, PCI_SYSFS, list_dir, read_files, read_link_name
+from nuc13.kernel import (
+    NOT_READ,
+    PCI_SYSFS,
+    list_dir,
+    read_files,
+    read_link_name,
+    read_optional_link_name,
+)
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
@@ -76,7 +83,6 @@ class PciDevice(TestComponent[PciDeviceIdentity]):
         kind still reports what is bound to it.
         """
         return self.sequence(
-            self.name,
             [
                 self.test("present", self._present),
                 self.parallel(
@@ -141,9 +147,16 @@ class PciDevice(TestComponent[PciDeviceIdentity]):
         address = utils.ctx["address"]
         expected = utils.ctx["driver"]
         # No link is the kernel's way of saying nothing is bound, which is what some
-        # functions expect. It can be read as that, and not as a missing function,
-        # only because this claim runs after `present` passed.
-        bound = await read_link_name(utils, f"{PCI_SYSFS}/{address}/driver")
+        # functions expect. The claim takes that answer only from a function it
+        # reached itself: re-run alone, it has no `present` before it to lean on.
+        link = await read_optional_link_name(utils, f"{PCI_SYSFS}/{address}", "driver")
+        if link is None:
+            raise TestFailure(
+                f"driver bound to {address} ({utils.ctx['label']}) could not be read",
+                expected or self._NO_DRIVER,
+                NOT_READ,
+            )
+        bound = link or None
         reading = {"bound_driver": bound}
         if bound == expected:
             return PASS(reading)
@@ -204,7 +217,6 @@ class PciBus(TestComponent[PciBusIdentity]):
     def build_suite(self) -> TestComponent:
         """Independent claims: the population and each function are judged on their own."""
         return self.parallel(
-            self.name,
             [self.test("enumeration", self._enumeration), *self._devices],
         )
 

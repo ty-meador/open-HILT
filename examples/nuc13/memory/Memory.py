@@ -108,7 +108,6 @@ class IdentityEeprom(TestComponent[EepromIdentity]):
         speed.
         """
         return self.sequence(
-            self.name,
             [
                 self.test("technology", self._technology),
                 self.parallel(
@@ -280,9 +279,6 @@ class Sodimm(TestComponent[SodimmIdentity]):
     def __init__(self, *, name: str, **identity: Unpack[SodimmIdentity]) -> None:
         super().__init__(name=name)
         self._identity = identity
-        # The identity EEPROMs the module's claims can read: none or one. The EEPROM
-        # node is enumerated over this, so a module in a slot without one simply has none.
-        self._identity_eeproms = () if identity["eeprom"] is None else (identity["eeprom"],)
 
     @property
     def size_mib(self) -> int:
@@ -304,44 +300,43 @@ class Sodimm(TestComponent[SodimmIdentity]):
         What follows is independent, so a module of the wrong size still has its
         error counts and its EEPROM reported.
         """
-        return self.sequence(
-            self.name,
-            [
-                self.test("position", self._position),
-                self.parallel(
-                    "module",
-                    [
-                        self.test("size", self._size),
-                        self.test("technology", self._technology),
-                        self.test(
-                            "correctable-errors",
-                            self._error_count,
-                            counter="dimm_ce_count",
-                            kind="correctable",
-                        ),
-                        self.test(
-                            "uncorrectable-errors",
-                            self._error_count,
-                            counter="dimm_ue_count",
-                            kind="uncorrectable",
-                        ),
-                        *[
-                            IdentityEeprom(
-                                name="identity-eeprom",
-                                eeprom=eeprom,
-                                technology=self._identity["technology"],
-                                part_number=self._identity["part_number"],
-                                vendor=self._identity["vendor"],
-                                manufacturer_id=self._identity["manufacturer_id"],
-                                speed_mhz=self._identity["speed_mhz"],
-                            )
-                            for eeprom in self._identity_eeproms
-                        ],
-                    ],
-                    discrete_log_file=False,
-                ),
-            ],
-        )
+        position = self.test("position", self._position)
+        claims = [
+            self.test("size", self._size),
+            self.test("technology", self._technology),
+            self.test(
+                "correctable-errors",
+                self._error_count,
+                counter="dimm_ce_count",
+                kind="correctable",
+            ),
+            self.test(
+                "uncorrectable-errors",
+                self._error_count,
+                counter="dimm_ue_count",
+                kind="uncorrectable",
+            ),
+        ]
+        # Whether a slot exposes its module's EEPROM to the run's user is the board's to
+        # say, before any unit is on the bench. A module in a slot without one has no
+        # EEPROM node, instead of claims that could never take their reading.
+        if self._identity["eeprom"] is not None:
+            identity_eeprom = IdentityEeprom(
+                name="identity-eeprom",
+                eeprom=self._identity["eeprom"],
+                technology=self._identity["technology"],
+                part_number=self._identity["part_number"],
+                vendor=self._identity["vendor"],
+                manufacturer_id=self._identity["manufacturer_id"],
+                speed_mhz=self._identity["speed_mhz"],
+            )
+            return self.sequence(
+                [
+                    position,
+                    self.parallel("module", [*claims, identity_eeprom], discrete_log_file=False),
+                ],
+            )
+        return self.sequence([position, self.parallel("module", claims, discrete_log_file=False)])
 
     @evidence("dimm_location")
     async def _position(self, utils: TestUtils[SodimmIdentity]) -> Verdict:
@@ -505,7 +500,6 @@ class Memory(TestComponent[MemoryIdentity]):
     def build_suite(self) -> TestComponent:
         """Independent totals and independent modules: one bad module never hides another."""
         return self.parallel(
-            self.name,
             [
                 self.test("bom-check", self._bom_check),
                 self.test("installed-size", self._installed_size),

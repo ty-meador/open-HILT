@@ -113,6 +113,28 @@ async def read_link_name(utils: TestUtils, path: str) -> str | None:
     return target.rsplit("/", 1)[-1]
 
 
+async def read_optional_link_name(utils: TestUtils, directory: str, link: str) -> str | None:
+    """Read the last component of a link a directory may lack; ``""`` when it lacks it.
+
+    Some answers are an absence: a PCI function nothing is bound to has no ``driver``
+    link, and a wired interface has no ``phy80211``. ``read_link_name`` cannot give
+    that answer, because a link that is not there and a directory that is not there
+    both come back ``None``, and a claim re-run on its own has no earlier claim to
+    tell the two apart. Here the absence is a reading only when the directory itself
+    was reached. ``None`` still means the reading was not taken.
+    """
+    path = shlex.quote(f"{directory}/{link}")
+    # One command, so the directory and the link are judged in the same moment. The
+    # shell reads it left to right: a link prints its target; with no entry of that
+    # name the directory must still be there; anything else fails.
+    result = await utils.exec(
+        f"readlink {path} || test ! -e {path} && test -d {shlex.quote(directory)}"
+    )
+    if result.exit_code != 0:
+        return None
+    return result.stdout.strip().rsplit("/", 1)[-1]
+
+
 async def read_link(utils: TestUtils, path: str) -> str | None:
     """Read a symlink's whole target; ``None`` when there is no link.
 

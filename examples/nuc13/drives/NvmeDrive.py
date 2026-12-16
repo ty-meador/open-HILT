@@ -100,10 +100,9 @@ class Volume(TestComponent[VolumeIdentity]):
     def __init__(self, *, name: str, **identity: Unpack[VolumeIdentity]) -> None:
         super().__init__(name=name)
         self._identity = identity
-        # The places the volume must be mounted: none or one. The mount claims are
-        # enumerated over this, so an unmounted volume simply has none.
-        mountpoint = identity["mountpoint"]
-        self._mountpoints = () if mountpoint is None else (mountpoint,)
+        # Where the volume must be mounted, or None when the layout does not mount it
+        # directly. Named on its own because build_suite declares the mount claims by it.
+        self._mountpoint = identity["mountpoint"]
 
     async def configure(self, utils: TestUtils[VolumeIdentity]) -> VolumeIdentity:
         """Provide the identity the claims judge against."""
@@ -114,33 +113,28 @@ class Volume(TestComponent[VolumeIdentity]):
 
         The details are independent of each other and run in parallel. A mount is a
         sequence because options are only read off a filesystem that is mounted.
+        Whether a volume is mounted is the layout's to say, before any unit is read,
+        so a volume it does not mount declares no mount claims.
         """
+        partition = self.test("partition", self._partition)
+        details = [
+            self.test("size", self._size),
+            self.test("filesystem", self._filesystem),
+        ]
+        if self._mountpoint is not None:
+            mount = self.sequence(
+                "mount",
+                [
+                    self.test("mountpoint", self._mounted, mountpoint=self._mountpoint),
+                    self.test("read-write", self._read_write, mountpoint=self._mountpoint),
+                ],
+                discrete_log_file=False,
+            )
+            return self.sequence(
+                [partition, self.parallel("details", [*details, mount], discrete_log_file=False)],
+            )
         return self.sequence(
-            self.name,
-            [
-                self.test("partition", self._partition),
-                self.parallel(
-                    "details",
-                    [
-                        self.test("size", self._size),
-                        self.test("filesystem", self._filesystem),
-                        *[
-                            self.sequence(
-                                "mount",
-                                [
-                                    self.test("mountpoint", self._mounted, mountpoint=mountpoint),
-                                    self.test(
-                                        "read-write", self._read_write, mountpoint=mountpoint
-                                    ),
-                                ],
-                                discrete_log_file=False,
-                            )
-                            for mountpoint in self._mountpoints
-                        ],
-                    ],
-                    discrete_log_file=False,
-                ),
-            ],
+            [partition, self.parallel("details", details, discrete_log_file=False)],
         )
 
     @evidence("partition_number")
@@ -328,7 +322,6 @@ class PartitionTable(TestComponent[PartitionTableIdentity]):
         after a ``p``, so each volume's device follows from where its layout is listed.
         """
         return self.parallel(
-            self.name,
             [
                 self.test("partition-table", self._partition_table),
                 self.test("partition-count", self._partition_count),

@@ -117,7 +117,6 @@ class Motherboard(TestComponent[BoardIdentity]):
     def build_suite(self) -> TestComponent:
         """All independent: a wrong board revision never hides a missing function."""
         return self.parallel(
-            self.name,
             [
                 self.test("bom-check", self._bom_check),
                 self.test("vendor", self._dmi_field, field="board_vendor"),

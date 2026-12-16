@@ -27,7 +27,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, TypedDict, Unpack
 
-from nuc13.kernel import NET_SYSFS, NOT_READ, read_int, read_link_name, read_text
+from nuc13.kernel import (
+    NET_SYSFS,
+    NOT_READ,
+    read_int,
+    read_link_name,
+    read_optional_link_name,
+    read_text,
+)
 
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
@@ -169,7 +176,7 @@ class NetworkInterface(TestComponent[InterfaceIdentity]):
     ) -> None:
         super().__init__(name=name)
         self._identity = identity
-        self._links = () if link is None else (link,)
+        self._link = link
 
     async def configure(self, utils: TestUtils[InterfaceIdentity]) -> InterfaceIdentity:
         """Provide the identity the claims judge against."""
@@ -178,23 +185,25 @@ class NetworkInterface(TestComponent[InterfaceIdentity]):
     def build_suite(self) -> TestComponent:
         """Presence first: an interface that is not there has nothing behind it to judge.
 
-        Its attributes and its link are then independent, so each is reported.
+        Its attributes and its link are then independent, so each is reported. Whether
+        a link is required is the board's to say, before any unit is read, so an
+        interface that needs none declares no link node.
         """
+        present = self.test("present", self._present)
+        details = [
+            self.test("pci-address", self._pci_address),
+            self.test("driver", self._driver),
+            self.test("kind", self._kind),
+        ]
+        if self._link is not None:
+            return self.sequence(
+                [
+                    present,
+                    self.parallel("details", [*details, self._link], discrete_log_file=False),
+                ],
+            )
         return self.sequence(
-            self.name,
-            [
-                self.test("present", self._present),
-                self.parallel(
-                    "details",
-                    [
-                        self.test("pci-address", self._pci_address),
-                        self.test("driver", self._driver),
-                        self.test("kind", self._kind),
-                        *self._links,
-                    ],
-                    discrete_log_file=False,
-                ),
-            ],
+            [present, self.parallel("details", details, discrete_log_file=False)],
         )
 
     @evidence("enumerated_as")
@@ -246,9 +255,12 @@ class NetworkInterface(TestComponent[InterfaceIdentity]):
         interface = utils.ctx["interface"]
         expected = utils.ctx["kind"]
         # A wireless interface links to its 802.11 radio; a wired one has no such
-        # link. Its absence can be read as "wired" only because this claim runs
-        # after `present` passed.
-        radio = await read_link_name(utils, f"{NET_SYSFS}/{interface}/phy80211")
+        # link. The claim reads that absence as "wired" only on an interface it
+        # reached itself: re-run alone, it has no `present` before it to lean on.
+        link = await read_optional_link_name(utils, f"{NET_SYSFS}/{interface}", "phy80211")
+        if link is None:
+            raise TestFailure(f"kind of {interface} could not be read", expected, NOT_READ)
+        radio = link or None
         observed: LinkKind = "ethernet" if radio is None else "wireless"
         reading = {"wireless_radio": radio, "observed_kind": observed}
         if observed == expected:
@@ -275,4 +287,4 @@ class Network(TestComponent):
 
     def build_suite(self) -> TestComponent:
         """Independent interfaces, so independent verdicts."""
-        return self.parallel(self.name, self._interfaces)
+        return self.parallel(self._interfaces)

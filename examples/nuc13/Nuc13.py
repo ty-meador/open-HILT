@@ -38,7 +38,9 @@ the run's environment, so it is published on the run's record:
 - ``DUT_USER``: login on the unit (required)
 - ``DUT_PORT``: SSH port (default 22)
 
-Authentication is the transport's own: the agent, then the user's default keys.
+The suite carries no credential. Authentication is the station's SSH agent
+(``SSH_AUTH_SOCK``), so the key never appears in the suite or on the run's record.
+With no agent the unit is not reached, and that is a Fail in ``configure``.
 
 The suite only reads: it runs as an ordinary user and changes nothing on the unit.
 """

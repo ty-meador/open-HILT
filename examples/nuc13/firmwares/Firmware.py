@@ -58,7 +58,7 @@ class Firmware(TestComponent[FirmwareIdentity]):
     def __init__(self, *, name: str, uefi: bool, **identity: Unpack[FirmwareIdentity]) -> None:
         super().__init__(name=name)
         self._identity = identity
-        self._boot_path = (self.test("uefi-boot", self._uefi_boot),) if uefi else ()
+        self._uefi = uefi
 
     async def configure(self, utils: TestUtils[FirmwareIdentity]) -> FirmwareIdentity:
         """Provide the identity the firmware's claims judge against."""
@@ -66,16 +66,18 @@ class Firmware(TestComponent[FirmwareIdentity]):
 
     def build_suite(self) -> TestComponent:
         """Independent claims: a stale version and a legacy boot are both reported."""
-        return self.parallel(
-            self.name,
-            [
-                self.test("bom-check", self._bom_check),
-                self.test("vendor", self._dmi_field, field="bios_vendor"),
-                self.test("version", self._dmi_field, field="bios_version"),
-                self.test("release-date", self._dmi_field, field="bios_date"),
-                *self._boot_path,
-            ],
-        )
+        claims = [
+            self.test("bom-check", self._bom_check),
+            self.test("vendor", self._dmi_field, field="bios_vendor"),
+            self.test("version", self._dmi_field, field="bios_version"),
+            self.test("release-date", self._dmi_field, field="bios_date"),
+        ]
+        # How a release must boot the machine is the release's to say, before any unit
+        # is on the bench. One that need not boot through UEFI has no boot-path claim,
+        # instead of one that could not fail.
+        if self._uefi:
+            return self.parallel([*claims, self.test("uefi-boot", self._uefi_boot)])
+        return self.parallel(claims)
 
     async def _bom_check(self, utils: TestUtils[FirmwareIdentity]) -> Verdict:
         expected = [utils.ctx["part_number"]]

@@ -83,7 +83,6 @@ class UsbRootHub(TestComponent[RootHubIdentity]):
         The four attributes are independent readings, so each is reported.
         """
         return self.sequence(
-            self.name,
             [
                 self.test("present", self._present),
                 self.parallel(
@@ -222,7 +221,6 @@ class UsbDevice(TestComponent[UsbDeviceIdentity]):
         Kind and driver are then independent readings, so both are reported.
         """
         return self.sequence(
-            self.name,
             [
                 self.test("present", self._present),
                 self.parallel(
@@ -322,7 +320,6 @@ class Usb(TestComponent[UsbIdentity]):
     def build_suite(self) -> TestComponent:
         """Independent claims: the count, each bus, and each device are judged on their own."""
         return self.parallel(
-            self.name,
             [self.test("bus-count", self._bus_count_matches), *self._hubs, *self._devices],
         )
 
