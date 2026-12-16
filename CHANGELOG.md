@@ -12,6 +12,33 @@ leave a fresh Unreleased section above it. Use the
 
 Nothing yet.
 
+## [2.0.1] - 2026-12-16
+
+One addition for the suite author: an example the size of a product. Nothing a suite
+or a station can observe changes. No public name, contract, record format, exit
+status, or `hilt-check` rule is touched, so there is no upgrade action from 2.0.0.
+
+### Added
+
+- `examples/nuc13/`: a suite for a whole product, an Intel NUC13 judged part by part
+  over one SSH hop. It declares 550 nodes and 357 claims: what the unit says it is,
+  then the board with its PCI functions, USB devices and network interfaces, the
+  firmware, every core with its caches, each memory module, and the drive down to each
+  partition. It is the reference for a suite that has outgrown one file. A system part
+  number is a class that names the part number of every part it is built from; each
+  part number is a class in a module of its own; the shopfloor's bill of materials is
+  read once and each part holds its own line to what it is in a `bom-check` claim; and
+  a child that only some part numbers have is chosen in `build_suite`, with an `if` on
+  what the constructor was given. A claim whose expected answer is an absence (no
+  driver bound, no radio behind a wired interface) takes that answer only from
+  something it reached itself, so it does not pass when re-run alone on a unit that
+  did not answer. The suite only reads, as an ordinary user, and carries no
+  credential: the login is the station's SSH agent. The package imports itself as
+  `nuc13` and runs from the directory that holds it;
+  [Getting started](docs/getting-started.md) has the command. The gate composes the
+  suite and runs its claims against a stand-in for the unit on every run
+  (`tests/test_examples_nuc13.py`).
+
 ## [2.0.0] - 2026-12-14
 
 A Floor Technician can now tell a step the unit did not need from a step the run
