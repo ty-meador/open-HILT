@@ -124,11 +124,12 @@ async def read_optional_link_name(utils: TestUtils, directory: str, link: str) -
     was reached. ``None`` still means the reading was not taken.
     """
     path = shlex.quote(f"{directory}/{link}")
-    # One command, so the directory and the link are judged in the same moment. The
-    # shell reads it left to right: a link prints its target; with no entry of that
-    # name the directory must still be there; anything else fails.
+    # A failed read of an existing link must reach the claim, even for a dangling
+    # link. For an absent entry, looking up "." inside the directory proves the
+    # station user can search it. Testing the directory itself would only stat it.
+    inside = shlex.quote(f"{directory}/.")
     result = await utils.exec(
-        f"readlink {path} || test ! -e {path} && test -d {shlex.quote(directory)}"
+        f"if test -L {path}; then readlink {path}; else test ! -e {path} && test -d {inside}; fi"
     )
     if result.exit_code != 0:
         return None
