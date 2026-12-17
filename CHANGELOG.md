@@ -10,7 +10,11 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- The NUC13 example now reports `(not read)` when the station cannot search a
+  device directory or read its driver or radio link. Previously either claim
+  could report Pass for an unbound PCI function or a wired interface (#198).
 
 ## [2.0.1] - 2026-12-16
 

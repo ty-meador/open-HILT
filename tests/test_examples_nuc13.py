@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 
-from hilt import TestComponent, TestFailure
+from hilt import TestComponent, TestFailure, TestUtils
 from hilt.base import declared_tree
 from hilt.cli import EXIT_FAIL, HiltCommand
 from hilt.executor import ExecResult
@@ -423,6 +424,51 @@ class TestNuc13AnAbsenceIsAReadingOnlyOnWhatWasReached:
         assert settled.evidence is not None
         # The absence is on the record as the reading that was judged.
         assert None in settled.evidence.values()
+
+
+class TestNuc13OptionalLinkReader:
+    """Exercise the station's shell command against the entries the kernel can expose."""
+
+    async def test_only_a_missing_entry_in_a_reached_directory_is_empty(
+        self, tmp_path: Path
+    ) -> None:
+        read = _nuc13("kernel").read_optional_link_name
+        utils = TestUtils()
+        directory = tmp_path / "station's device"
+        assert await read(utils, str(directory), "driver") is None
+        directory.mkdir()
+        assert await read(utils, str(directory), "driver") == ""
+
+        entry = directory / "driver"
+        entry.touch()
+        assert await read(utils, str(directory), "driver") is None
+        entry.unlink()
+        entry.symlink_to("../../drivers/igc")
+        assert await read(utils, str(directory), "driver") == "igc"
+
+    async def test_a_driver_hidden_by_directory_permissions_never_reads_as_absent(
+        self, tmp_path: Path
+    ) -> None:
+        directory = tmp_path / "device"
+        directory.mkdir()
+        (directory / "driver").symlink_to("../../drivers/igc")
+        directory.chmod(0o600)
+        try:
+            # A privileged test runner can still search this directory and read the link.
+            expected = "igc" if os.access(directory, os.X_OK) else None
+            read = _nuc13("kernel").read_optional_link_name
+            assert await read(TestUtils(), str(directory), "driver") == expected
+        finally:
+            directory.chmod(0o700)
+
+    async def test_a_failed_read_of_an_existing_link_never_reads_as_absent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "driver").symlink_to("../../drivers/igc")
+        monkeypatch.setenv("PATH", str(tmp_path))
+
+        read = _nuc13("kernel").read_optional_link_name
+        assert await read(TestUtils(), str(tmp_path), "driver") is None
 
 
 class TestNuc13Package:
