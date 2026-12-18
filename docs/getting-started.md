@@ -52,6 +52,12 @@ in the right shape instead of as a copy of an example ([hilt new](hilt-new.md)).
 `hilt-check` is the optional tier-3 linter over authored suites
 ([hilt-check](hilt-check.md)); [idioms](idioms.md) collects the authoring patterns.
 
+If you write with a coding agent, give it the suite-author skill at
+`skills/open-hilt-suite/` in the repository root: a procedure and a worked example for
+a suite that judges a product part by part from its bill of materials. To install it,
+copy that directory, at the tag of the release you installed, into the skills directory
+of the coding agent you use.
+
 ## Walk the examples
 
 The locally executable examples build from one explicit claim, through composition, to

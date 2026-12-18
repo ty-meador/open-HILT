@@ -3,7 +3,9 @@
 The two must name the same set, every name must resolve to a documented hilt object
 of the kind the table claims, and the examples and documented code blocks must reach
 the surface only through the package root. An MR that changes one without the others
-is refused here, not discovered by a station.
+is refused here, not discovered by a station. The suite-author skill under ``skills/``
+is documented code too: an author writes from it with only the installed package at
+hand, so a private import there becomes one in every suite written from it.
 """
 
 from __future__ import annotations
@@ -23,7 +25,13 @@ import hilt
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "docs" / "api-stability.md"
 EXAMPLES = ROOT / "examples"
-DOCUMENTS = (*sorted((ROOT / "docs").glob("*.md")), ROOT / "README.md", ROOT / "STANDARDS.md")
+SKILLS = tuple(sorted((ROOT / "skills").rglob("*.md")))
+DOCUMENTS = (
+    *sorted((ROOT / "docs").glob("*.md")),
+    ROOT / "README.md",
+    ROOT / "STANDARDS.md",
+    *SKILLS,
+)
 
 _ROW = re.compile(r"^\| `(?P<name>[A-Za-z_][A-Za-z0-9_]*)` \| (?P<kind>[a-z ]+?) \|")
 _FENCE = re.compile(r"^```(?P<lang>[\w-]*)\s*$")
@@ -191,7 +199,8 @@ class TestSurfaceIsReachedThroughThePackageRoot:
         ]
         assert offending == []
 
-    @pytest.mark.parametrize("document", DOCUMENTS, ids=lambda p: p.name)
+    # The path from the root, not the file name: every skill's entry file has the same one.
+    @pytest.mark.parametrize("document", DOCUMENTS, ids=lambda p: p.relative_to(ROOT).as_posix())
     def test_documented_code_imports_only_public_names_from_hilt(self, document: Path) -> None:
         offending = [
             (start, module, name)
@@ -210,3 +219,13 @@ class TestSurfaceIsReachedThroughThePackageRoot:
             for module, name in _import_lines(block)
         ]
         assert ("hilt", "JsonObject") in found
+
+    def test_skill_code_is_scanned(self) -> None:
+        """A skill directory that moved would leave nothing to hold; prove its imports are read."""
+        found = [
+            (module, name)
+            for document in SKILLS
+            for _, block in _python_blocks(document)
+            for module, name in _import_lines(block)
+        ]
+        assert ("hilt", "TestComponent") in found

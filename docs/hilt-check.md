@@ -52,7 +52,9 @@ comment for an async caller outside the suite. A deliberate mistake names its ex
 rule, for example `<!-- hilt-check: expect hilt/no-input-fallback -->`. The gate checks
 that the named rule fires once and reports any other finding. A signature or other
 incomplete fragment can carry `<!-- hilt-check: fragment NAME -->`. The gate lists
-each such name and its page location.
+each such name and its page location. The files of the suite-author skill under
+`skills/` are held the same way: every Python fence in them is linted, and the same
+comments apply.
 
 ## Rules
 

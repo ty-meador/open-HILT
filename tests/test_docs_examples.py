@@ -3,6 +3,10 @@
 An adjacent HTML comment can supply the omitted scope (configure, claim or an async caller),
 name a fragment that cannot stand alone, or name the one rule a counterexample teaches.
 The page owns that decision. The gate prints each exemption with its source location.
+
+The suite-author skill under ``skills/`` is held the same way, with the same comments. A
+suite author copies it out of the tree and writes from it, so a fence the linter would
+refuse there is repeated in suites this gate never sees.
 """
 
 import ast
@@ -18,7 +22,10 @@ from mdit_py_plugins.admon import admon_plugin
 
 from hilt_check import RuleRegistry, SuiteChecker
 
-_DOCS = Path(__file__).resolve().parents[1] / "docs"
+_ROOT = Path(__file__).resolve().parents[1]
+# Every directory whose Markdown teaches suite authoring. Each must reach the linter
+# with at least one fence, so a directory that moved cannot go unread.
+_HELD = (_ROOT / "docs", _ROOT / "skills")
 _MARKER = re.compile(r"<!-- hilt-check: (.+?) -->")
 _CLASS = "class Example(TestComponent):\n"
 _METHOD = {
@@ -52,9 +59,9 @@ def _fence_language(info: str) -> str:
     return next(iter(header.split(maxsplit=1)), "").removeprefix(".").lower()
 
 
-def _examples(docs: Path) -> Iterator[tuple[str, str, str]]:
+def _examples(held: Path) -> Iterator[tuple[str, str, str]]:
     markdown = MarkdownIt().use(admon_plugin)
-    for page in sorted(docs.rglob("*.md")):
+    for page in sorted(held.rglob("*.md")):
         source = page.read_text(encoding="utf-8")
         lines = source.splitlines()
         for token in markdown.parse(source):
@@ -64,7 +71,7 @@ def _examples(docs: Path) -> Iterator[tuple[str, str, str]]:
                 continue
             assert token.map is not None
             start = token.map[0]
-            where = f"{page.relative_to(docs.parent)}:{start + 1}"
+            where = f"{page.relative_to(held.parent)}:{start + 1}"
             previous = lines[start - 1].lstrip(" >\t") if start else ""
             marker = _MARKER.fullmatch(previous.rstrip())
             yield where, marker[1] if marker else "", token.content
@@ -86,10 +93,11 @@ class TestDocsExamples:
     ) -> None:
         checker = SuiteChecker(RuleRegistry.discover())
         source_file = tmp_path / "example.py"
-        checked = 0
+        checked = dict.fromkeys(_HELD, 0)
         fragments: list[str] = []
         problems: list[str] = []
-        for where, directive, source in _examples(_DOCS):
+        examples = [(held, *example) for held in _HELD for example in _examples(held)]
+        for held, where, directive, source in examples:
             if directive.startswith("fragment "):
                 name = directive.removeprefix("fragment ").strip()
                 assert name, f"{where}: name the fragment beside the block"
@@ -115,11 +123,13 @@ class TestDocsExamples:
             if [v.code for v in report.violations] != expected:
                 findings = ", ".join(f"{v.code} {v.message}" for v in report.violations)
                 problems.append(f"{where}: expected {expected}, found {findings}")
-            checked += 1
+            checked[held] += 1
 
-        assert checked, "no documentation examples reached hilt-check"
+        unread = [held.name for held, reached in checked.items() if not reached]
+        assert not unread, f"no example under {unread} reached hilt-check"
         with capsys.disabled():
-            print(f"\nDocs examples checked: {checked}. Named fragments: {len(fragments)}.")
+            counts = ", ".join(f"{held.name} {reached}" for held, reached in checked.items())
+            print(f"\nExamples checked: {counts}. Named fragments: {len(fragments)}.")
             for fragment in fragments:
                 print(f"  {fragment}")
         assert not problems, "\n" + "\n".join(problems)
