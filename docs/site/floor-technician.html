@@ -1,0 +1,1990 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python HIL testing with a pit of success: composable tests, guardrails that make a bad test hard to write, and an engine that won't let an unhandled failure pass silently.">
+      
+      
+      
+        <link rel="canonical" href="https://gitlab.com/Tyler-Meador/HILT/-/tree/main/docs/floor-technician.html">
+      
+      
+        <link rel="prev" href="getting-started.html">
+      
+      
+        <link rel="next" href="overview.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>Floor Technician - HILT</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+        <script src="assets/javascripts/iframe-worker-shim.js"></script>
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="assets/stylesheets/hilt.css">
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#floor-technician-guide-reading-a-result-without-reading-source" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="index.html" title="HILT" class="md-header__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HILT
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Floor Technician
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Following the system setting. Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Following the system setting. Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode. Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode. Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode. Switch to the system setting"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Dark mode. Switch to the system setting" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="index.html" title="HILT" class="md-nav__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    HILT
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="getting-started.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Floor Technician
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="floor-technician.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Floor Technician
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-look" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to look
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sixty-second-recovery-protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sixty-second recovery protocol
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-find-the-node-that-matters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to find the node that matters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-same-records-in-the-inspector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same records in the Inspector
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-field-from-this-side-of-the-bench" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every field, from this side of the bench
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Every field, from this side of the bench">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-root-result-resultjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The root result (result.json)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-summary-tree-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A summary-tree node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-failure-object" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The failure object
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-timeout-object" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The timeout object
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-timeline-timelinejsonl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The timeline (timeline.jsonl)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-interrupt-in-the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator interrupt, in the file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#two-records-two-version-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two records, two version numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-page-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this page is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="overview.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="lifecycle.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="idioms.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Idioms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="utilities.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Utilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="contracts.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="inspector-json.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector JSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="inspector.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector (target specification)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="measurements.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-run.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-new.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-check.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt-check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="api-stability.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API stability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="upgrading-2.0.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 2.0.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HIL interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    HIL interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/gpio.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/pwm.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PWM (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/can.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CAN bus (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/i2c-spi.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C/SPI (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/device-api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device API (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/serial.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial/UART (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-look" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to look
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sixty-second-recovery-protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sixty-second recovery protocol
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-find-the-node-that-matters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to find the node that matters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-same-records-in-the-inspector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The same records in the Inspector
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-field-from-this-side-of-the-bench" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every field, from this side of the bench
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Every field, from this side of the bench">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-root-result-resultjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The root result (result.json)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-summary-tree-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A summary-tree node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-failure-object" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The failure object
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-timeout-object" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The timeout object
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-timeline-timelinejsonl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The timeline (timeline.jsonl)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-interrupt-in-the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator interrupt, in the file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#two-records-two-version-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two records, two version numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-page-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this page is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="floor-technician-guide-reading-a-result-without-reading-source">Floor Technician guide — reading a result without reading source<a class="headerlink" href="#floor-technician-guide-reading-a-result-without-reading-source" title="Permanent link">&para;</a></h1>
+<p>This is the station page. You opened a run because something stopped the line.
+You do not need the suite source, a Slack thread, or a software engineer to
+categorize what happened. You need <code>result.json</code>, the scoped log next to it, and
+the recovery protocol below.</p>
+<p><code>hilt inspect</code> puts both records on one screen; <a href="#the-same-records-in-the-inspector">the section
+below</a> says how that screen is laid out.
+Without it you read the same two records the Inspector does: the structural
+tree in <code>result.json</code>, and the temporal log at each node's <code>log_path</code>. Every
+field below is the field in <code>docs/inspector-json.md</code>, explained from this side
+of the bench.</p>
+<p><strong>Clock rule.</strong> A station whose system clock is not on NTP cannot produce
+trustworthy evidence. Do not execute tests on it. The log is used as chronology
+in customer disputes.</p>
+<h2 id="where-to-look">Where to look<a class="headerlink" href="#where-to-look" title="Permanent link">&para;</a></h2>
+<p>A completed run always writes a timestamped directory under
+<code>HILT_ARTIFACT_ROOT</code> (or <code>./artifacts</code> if that variable was not set). Inside
+that directory:</p>
+<table>
+<thead>
+<tr>
+<th>You want</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The verdict and the tree</td>
+<td><code>result.json</code> at the run-directory root</td>
+</tr>
+<tr>
+<td>What happened, in order, for a node</td>
+<td>that node's <code>timeline.jsonl</code> (the Inspector record) and <code>timeline.log</code> (the same events as readable lines)</td>
+</tr>
+<tr>
+<td>A captured screenshot, dump, or similar</td>
+<td>the path in an artifact-pointer log line</td>
+</tr>
+</tbody>
+</table>
+<p><code>result.json</code> is present for Pass, Fail, Aborted, <strong>and</strong> Skipped. Absence of the file
+means the invocation never reached a run (usage error, exit 3) — there is no
+hardware story to read. The unit was not tested. When the suite itself was at
+fault, the last line on the terminal says so, and the line above it names a
+<code>usage-error-*.json</code> file under the evidence root to hand to the suite's developer
+(<code>docs/hilt-run.md</code>).</p>
+<p>The last entry in the root node's timeline points at <code>result.json</code> with artifact
+name <code>result</code> and type <code>run-result</code>. You do not have to guess the run directory
+name from the clock.</p>
+<h2 id="sixty-second-recovery-protocol">Sixty-second recovery protocol<a class="headerlink" href="#sixty-second-recovery-protocol" title="Permanent link">&para;</a></h2>
+<p>Open <code>result.json</code>. Read <code>state</code> at the root, then <code>failure</code>. That pair is the
+category. Then follow the protocol. A human still makes the final call; the
+framework's job is to make the call obvious.</p>
+<table>
+<thead>
+<tr>
+<th>Root <code>state</code></th>
+<th>What <code>failure</code> looks like</th>
+<th>Category</th>
+<th>What you do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Pass</code></td>
+<td><code>failure</code> is <code>null</code></td>
+<td>The claim held</td>
+<td>Ship. You are done.</td>
+</tr>
+<tr>
+<td><code>Fail</code></td>
+<td><code>name</code> is <code>TestFailure</code> (or a suite-authored subclass), <code>bug</code> absent or <code>false</code></td>
+<td><strong>Hardware.</strong> The unit did not meet a check the suite named.</td>
+<td>Pull the unit. Follow the station protocol for that failure name. The <code>fail_message</code> is written in your language; <code>expected</code> / <code>received</code> are the comparison when there is one.</td>
+</tr>
+<tr>
+<td><code>Fail</code></td>
+<td><code>banner</code> is <code>CONTRACT VIOLATION</code>, or <code>bug</code> is <code>true</code></td>
+<td><strong>Author.</strong> The suite broke its contract. This is not the unit.</td>
+<td>Do not scrap the unit on this evidence. Escalate to the suite author. The message names the node and the fix. Where an exception escaped the suite's code, the lines under the banner in the node's log are its traceback: send them along, they name the file and line.</td>
+</tr>
+<tr>
+<td><code>Fail</code></td>
+<td><code>banner</code> is <code>FRAMEWORK CONTRACT VIOLATION</code></td>
+<td><strong>Framework.</strong> Should be unreachable.</td>
+<td>Escalate to the framework maintainers with the full run directory. Not the unit, not the suite author.</td>
+</tr>
+<tr>
+<td><code>Aborted</code></td>
+<td><code>name</code> is <code>ExternalIntegrationFailure</code></td>
+<td><strong>Integration / harness.</strong> The shop-floor DB, the coordinator, the hook around the suite.</td>
+<td>Fix the harness. Re-run. The unit was not judged.</td>
+</tr>
+<tr>
+<td><code>Aborted</code></td>
+<td><code>name</code> is <code>MissingVerdict</code>, or <code>bug</code> is <code>true</code> with <code>state</code> <code>Aborted</code></td>
+<td><strong>Author.</strong> The test method returned nothing the framework will accept as a verdict.</td>
+<td>Escalate to the suite author. Do not treat this as a hardware Fail.</td>
+</tr>
+<tr>
+<td><code>Aborted</code></td>
+<td><code>name</code> is <code>OperatorInterrupt</code>, <code>operator</code> is <code>true</code></td>
+<td><strong>Operator.</strong> Someone sent SIGINT or SIGTERM.</td>
+<td>The rack was stopped on purpose. Not a Fail, not a harness outage. Re-run when the line is ready. <code>signal</code> names which one.</td>
+</tr>
+<tr>
+<td><code>Aborted</code></td>
+<td><code>timeout.declared</code> is <code>abort_after</code></td>
+<td><strong>Budget.</strong> The node's abort clock fired.</td>
+<td>The framework refused to forge a Fail. Read <code>timeout.clock</code> for which node declared the budget, then decide with the log whether the unit hung or the budget was tight.</td>
+</tr>
+<tr>
+<td><code>Skipped</code></td>
+<td><code>failure</code> is <code>null</code>; <code>skip_reason</code> is the developer's sentence</td>
+<td><strong>Not needed.</strong> The suite said this unit does not need what it checks.</td>
+<td>Read <code>skip_reason</code>. Nothing is wrong with the unit and there is nothing to recover. Nothing was proven either: a Skipped root is not a Pass, and the runner exits <code>4</code>, not <code>0</code>. If the reason does not fit the unit on your bench, take it to the suite author.</td>
+</tr>
+</tbody>
+</table>
+<p>A <code>TestFailure</code> raised from <code>configure()</code> means <strong>the device did not reach a
+testable state</strong>. Hardware vs infrastructure is <strong>not knowable from the file</strong>.
+You decide that, using the message, the survey artifacts, and what you can see
+on the bench.</p>
+<p>Do not collapse Fail and Aborted. A Fail says check the hardware. An Aborted
+says no verdict was produced — check the harness, the author, or the operator,
+not the unit, unless you have other evidence.</p>
+<p>Do not read Skipped as either of them, or as a Pass. A Skipped node ran, and the
+developer answered for it: this unit does not need the step, and <code>skip_reason</code>
+says why. You will mostly meet it on one row inside a run whose root is Pass:
+a bridge firmware image this unit's firmware does not need, for example. That
+row needs nothing from you. The state is only ever written where the developer
+asked for it by name, so it never stands in for a step that broke or a step the
+run did not reach.</p>
+<h2 id="how-to-find-the-node-that-matters">How to find the node that matters<a class="headerlink" href="#how-to-find-the-node-that-matters" title="Permanent link">&para;</a></h2>
+<p>The root object is one node. The tree of everything that ran is
+<code>summary_tree</code>. Walk <code>children</code> in declaration order.</p>
+<p>Use <strong><code>ancestor_names</code></strong> as the node's identity. It is the root-to-this path as
+an array of names. Names may contain <code>/</code>, so the array is the durable form.</p>
+<p>Use <strong><code>bread_crumbs</code></strong> only to display that path. It is exactly
+<code>ancestor_names</code> joined with <code>/</code>. Do not parse it back into names.</p>
+<p>A component is two nodes: itself (<code>type</code> <code>suite</code>) and, as its only child, the
+sequence or parallel it built, which usually carries the same name. So a path often
+reads <code>rack</code>, <code>rack</code>, <code>sata</code>, <code>sata</code>, <code>present</code>. That is the record, not a mistake.
+The component's <code>timeline.jsonl</code> holds its configure and cleanup; its child's holds the
+tests. The Inspector draws such a pair as one row and shows both timelines as one log,
+merged in time order (<code>docs/inspector.md</code>, The fold).</p>
+<p>A node whose <code>summary_tree</code> <code>state</code> is <code>null</code> never ran (a sequence stopped
+before it). That is not a terminal state, and it is not Skipped. It has no log
+and no failure. The declared tree is still complete, so you can see what the
+run did not reach.</p>
+<p>A node whose <code>state</code> is <code>Skipped</code> did run, and its <code>skip_reason</code> is the
+developer's sentence for why this unit did not need it. The Inspector draws the
+row as <code>Skipped: &lt;reason&gt;</code>. The tree is the same on every unit: a unit that
+needs the step shows the row as Pass or Fail, and a unit that does not shows it
+as Skipped, so a row is never missing. A component's row reads Skipped only when
+every check it ran was skipped, and it shows the first check's reason. Each of
+those checks has its own Skipped row with its own reason; none is left pending.</p>
+<h2 id="the-same-records-in-the-inspector">The same records in the Inspector<a class="headerlink" href="#the-same-records-in-the-inspector" title="Permanent link">&para;</a></h2>
+<p><code>hilt inspect</code> opens the latest run with the tree above and the highlighted
+node's log below. Every key is in the
+<a href="inspector.html#key-bindings-quick-reference">Inspector guide</a>. Three things about
+the screen are worth knowing before you need them:</p>
+<ul>
+<li><strong>The log has the bottom quarter of the screen</strong>, and never fewer than six
+  lines. Press <code>l</code> to give it the whole screen, and <code>l</code> again to get the tree
+  back. Your node, your errors-only filter, and your place in the log are where
+  you left them. The arrows still move through the tree while it is hidden; the
+  first line of the log names the node you are on.</li>
+<li><strong>Parents stay in view.</strong> When a deep tree scrolls, the rows above the first
+  one shown stay pinned at the top, above a rule, so you can always see which
+  rack, device, and step the highlighted check belongs to. On a short screen
+  only the nearest parents are pinned; the first line of the log has the full
+  path.</li>
+<li><strong><code>Shift-↑</code> and <code>Shift-↓</code> move between the rows under one parent.</strong> From one
+  device they go to the next device, without stepping through its checks. They
+  stop at the parent's first and last row and never leave it. <code>Alt-↑</code> and <code>Alt-↓</code>
+  do the same, in a terminal that does not keep those keys for itself.</li>
+</ul>
+<h2 id="every-field-from-this-side-of-the-bench">Every field, from this side of the bench<a class="headerlink" href="#every-field-from-this-side-of-the-bench" title="Permanent link">&para;</a></h2>
+<h3 id="the-root-result-resultjson">The root result (<code>result.json</code>)<a class="headerlink" href="#the-root-result-resultjson" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What you do with it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>format_version</code></td>
+<td>Read this first. Version <code>2</code> is this page. A number you do not know is not a result you can guess at — refuse it and get a decoder that names the versions it accepts.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>The root verdict: <code>Pass</code>, <code>Fail</code>, <code>Aborted</code>, or <code>Skipped</code>. This is the first word of the recovery protocol.</td>
+</tr>
+<tr>
+<td><code>skip_reason</code></td>
+<td>Why the root is <code>Skipped</code>, in the developer's words, or <code>null</code> in every other state. It is what to read first on a skip. There is no failure beside it. A skipped check may also carry readings, in its own <code>evidence</code>, when the developer chose to keep what was read.</td>
+</tr>
+<tr>
+<td><code>failure</code></td>
+<td>Why this node is not Pass, or <code>null</code>. Shape below.</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td><code>null</code> unless a time budget determined or contributed to this state. Shape below.</td>
+</tr>
+<tr>
+<td><code>test_case</code></td>
+<td>Stable name of this node. The root's name is usually the suite class name.</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>The node's shape in the suite: <code>suite</code>, <code>test</code>, <code>parallel</code>, or <code>sequence</code>. A <code>test</code> is one claim. A <code>sequence</code> stops at the first failure and goes on past a skipped step. A <code>parallel</code> runs children together and keeps the worst state.</td>
+</tr>
+<tr>
+<td><code>ancestor_names</code></td>
+<td>Identity. Root-to-this, inclusive.</td>
+</tr>
+<tr>
+<td><code>bread_crumbs</code></td>
+<td>Display path only.</td>
+</tr>
+<tr>
+<td><code>summary_tree</code></td>
+<td>The whole declared tree, rooted here. This is the structural view.</td>
+</tr>
+<tr>
+<td><code>physical_location</code></td>
+<td>Station / slot name from <code>PHYSICAL_LOCATION</code>, or <code>unknown</code> if that variable was not in the run environment.</td>
+</tr>
+<tr>
+<td><code>env</code></td>
+<td>The run environment as the run declared it. Secrets in an unfiltered environment are in this object verbatim — that is an operator obligation, not a framework rewrite. With <code>environment=DEBUG</code> the allow/deny list is ignored and a warning is in the log.</td>
+</tr>
+<tr>
+<td><code>run_data</code></td>
+<td>Suite-authored evidence snapshot: what <code>configure()</code> provided, minus anything that is not JSON. It always has a <code>measurements</code> array: the numbers this node recorded with <code>utils.measure</code>, or empty. Other keys are the suite's. The readings a claim took, and the numbers it measured, are on that claim's node in <code>summary_tree</code>, not here.</td>
+</tr>
+<tr>
+<td><code>suite_target</code></td>
+<td>Which suite produced this run, as <code>hilt run</code> was told it: the file or module, <code>::</code>, the class. This is what the Inspector's Re-Run tab executes when you press Enter on a node, so the check you run at the bench is the code that ran in production. <code>null</code> means the run was not started by <code>hilt run</code>; open the Inspector with <code>--suite</code> if you need to re-run from it.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-summary-tree-node">A summary-tree node<a class="headerlink" href="#a-summary-tree-node" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What you do with it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>This node's name. Combine with parent names via <code>ancestor_names</code> on the matching <code>RunResult</code> when you have one; in the tree, the path is the walk from the root.</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>Same discriminator as the root: <code>suite</code>, <code>test</code>, <code>parallel</code>, <code>sequence</code>.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>Terminal state, or <code>null</code> if this step did not run. A parent is <code>Skipped</code> only when every child it ran was skipped; one child that passed makes it <code>Pass</code>, and a Fail or Aborted child still decides it.</td>
+</tr>
+<tr>
+<td><code>skip_reason</code></td>
+<td>On a <code>Skipped</code> node, the developer's sentence for why this unit did not need the step; <code>null</code> otherwise. A <code>Skipped</code> parent repeats the reason of its first skipped child. Nothing is wrong with the unit: read the reason and move on.</td>
+</tr>
+<tr>
+<td><code>failure</code></td>
+<td>Failure for <strong>this</strong> node, or <code>null</code>. A parent can be Fail because a child is; look at the child that actually failed.</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td>Time-budget evidence for <strong>this</strong> node, or <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>log_path</code></td>
+<td>POSIX path of this node's <code>timeline.jsonl</code>, relative to the run directory. <code>null</code> means the records rolled up into an ancestor, or the node never ran. Resolve it against the run directory you opened. The root always has one.</td>
+</tr>
+<tr>
+<td><code>children</code></td>
+<td>Ordered children. Groups keep declaration order after settlement.</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>The readings this claim handed back with its verdict, or <code>null</code>. Read it beside the failure: a Fail with <code>evidence</code> shows you what the unit measured.</td>
+</tr>
+<tr>
+<td><code>evidence_declared</code></td>
+<td>The readings this claim promised to take on a pass, or <code>null</code>. A name listed here that is missing from <code>evidence</code> is a reading that was <strong>not taken</strong>: the claim failed, aborted, was skipped, or never ran before it got there. It is not a reading of zero.</td>
+</tr>
+<tr>
+<td><code>measurements</code></td>
+<td>The numbers this claim recorded, with their windows, or <code>null</code> if it never ran. An entry with <code>in_limits: false</code> is a reading outside its window. An entry with <code>value: null</code> is a reading the claim tried to take and the device did not give; it is <strong>not</strong> a reading of zero. Read <code>state</code> beside either: it is not a Fail unless <code>state</code> says Fail. The cases are in <code>docs/measurements.md</code>, "What the Floor Technician reads".</td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-failure-object">The failure object<a class="headerlink" href="#the-failure-object" title="Permanent link">&para;</a></h3>
+<p>Failures keep their framework name so you can tell the cases apart. Unknown
+fields are additive; read what you know.</p>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>The failure class: <code>TestFailure</code>, a suite subclass (<code>DimmFailure</code>, …), <code>ContractViolation</code>, <code>FrameworkContractViolation</code>, <code>ExternalIntegrationFailure</code>, <code>MissingVerdict</code>, <code>OperatorInterrupt</code>, <code>ArpResolutionFailure</code>.</td>
+</tr>
+<tr>
+<td><code>fail_message</code></td>
+<td>The sentence you read out loud. Hardware copy for a <code>TestFailure</code>; a banner plus a fix for a contract break; "operator interrupted…" for a Ctrl-C.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td><code>Fail</code> or <code>Aborted</code>, matching the taxonomy.</td>
+</tr>
+<tr>
+<td><code>expected</code> / <code>received</code></td>
+<td>Present only when the suite supplied a comparison. Omitted, not nulled, when the failure is self-evident. <code>received</code> is what the suite observed.</td>
+</tr>
+<tr>
+<td><code>banner</code></td>
+<td><code>CONTRACT VIOLATION</code> (author) or <code>FRAMEWORK CONTRACT VIOLATION</code> (maintainers).</td>
+</tr>
+<tr>
+<td><code>bug</code></td>
+<td><code>true</code> means broken software, not broken hardware.</td>
+</tr>
+<tr>
+<td><code>node</code></td>
+<td>Which node broke the contract.</td>
+</tr>
+<tr>
+<td><code>cause</code></td>
+<td>Nested failure or a <code>{name, message}</code> for a plain exception. Follow it; do not stop at the wrapper.</td>
+</tr>
+<tr>
+<td><code>hook</code></td>
+<td><code>before_each</code> or <code>after_each</code> on an <code>ExternalIntegrationFailure</code>. That is the harness hook that threw.</td>
+</tr>
+<tr>
+<td><code>operator</code></td>
+<td><code>true</code> on <code>OperatorInterrupt</code>. The operator stopped the rack.</td>
+</tr>
+<tr>
+<td><code>signal</code></td>
+<td><code>SIGINT</code>, <code>SIGTERM</code>, or <code>signal N</code>.</td>
+</tr>
+<tr>
+<td><code>returned</code></td>
+<td>What a <code>MissingVerdict</code> node actually returned instead of PASS.</td>
+</tr>
+<tr>
+<td><code>key</code> / <code>owner</code></td>
+<td>On a context contract break: the ctx key that was never published, or that a claim tried to write after <code>configure()</code>, and which <code>configure()</code> owns it.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>On an evidence contract break: the reading a <code>PASS</code> did not carry, could not be written as JSON, or that collided with a ctx key. The claim is broken software, not a bad unit.</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>On a <code>TestFailure</code>: the readings the claim took before it failed, when it handed them over.</td>
+</tr>
+<tr>
+<td><code>mac</code> / <code>host</code></td>
+<td>On <code>ArpResolutionFailure</code>: the MAC that was not in the table, and which host was asked.</td>
+</tr>
+</tbody>
+</table>
+<p>Live handles (an open SSH session, a dict with a weird key) degrade to a
+string rather than making the file unreadable. If <code>received</code> looks like
+<code>&lt;SshInterface host=dut-12&gt;</code>, that is the degraded form, not a missing value.</p>
+<h3 id="the-timeout-object">The timeout object<a class="headerlink" href="#the-timeout-object" title="Permanent link">&para;</a></h3>
+<p><code>timeout</code> is <code>null</code> when no deadline contributed. Otherwise:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What you do with it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reason</code></td>
+<td>Always <code>timeout</code>. This object exists because a clock fired.</td>
+</tr>
+<tr>
+<td><code>declared</code></td>
+<td>Which clock won: <code>fail_after</code> or <code>abort_after</code>.</td>
+</tr>
+<tr>
+<td><code>budget_seconds</code></td>
+<td>How long that clock was willing to wait.</td>
+</tr>
+<tr>
+<td><code>elapsed_seconds</code></td>
+<td>How long the node had actually been active when it fired.</td>
+</tr>
+<tr>
+<td><code>clock</code></td>
+<td>Root-to-declaring-node path of the winning clock. The budget may have been declared on a parent.</td>
+</tr>
+</tbody>
+</table>
+<p><code>fail_after</code> also puts a hardware-facing <code>TestFailure</code> in <code>failure</code>.
+<code>abort_after</code> may leave <code>failure</code> null — the timeout record <strong>is</strong> the reason
+the node is Aborted. Do not report those two the same way.</p>
+<h3 id="the-timeline-timelinejsonl">The timeline (<code>timeline.jsonl</code>)<a class="headerlink" href="#the-timeline-timelinejsonl" title="Permanent link">&para;</a></h3>
+<p>One complete JSON object per line. You may read it while a run is still live;
+keep every complete line after an interrupt. <code>timeline.log</code> is the same events
+as escaped human lines.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What you do with it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>format_version</code></td>
+<td>Timeline schema version; currently <code>1</code>. Independent of the result's version.</td>
+</tr>
+<tr>
+<td><code>timestamp</code></td>
+<td>Timezone-aware UTC, ending in <code>Z</code>. This is the chronology.</td>
+</tr>
+<tr>
+<td><code>scope</code></td>
+<td>Root-to-emitting-node path. Same idea as <code>ancestor_names</code>.</td>
+</tr>
+<tr>
+<td><code>level</code></td>
+<td>Logging level (<code>info</code>, <code>warning</code>, <code>error</code>, …).</td>
+</tr>
+<tr>
+<td><code>message</code></td>
+<td>The line. Newlines stay escaped inside the JSON.</td>
+</tr>
+<tr>
+<td><code>artifact_name</code></td>
+<td>Present only on pointer lines. The captured artifact's name, or <code>result</code> for the root result.</td>
+</tr>
+<tr>
+<td><code>artifact_path</code></td>
+<td>Absolute path of that file. Open it.</td>
+</tr>
+<tr>
+<td><code>artifact_type</code></td>
+<td>What kind of capture, or <code>run-result</code> for <code>result.json</code>.</td>
+</tr>
+<tr>
+<td><code>artifact_timestamp</code></td>
+<td>When that evidence was taken, UTC.</td>
+</tr>
+</tbody>
+</table>
+<p>Ordinary log lines omit the four <code>artifact_*</code> fields rather than setting them
+to null. A pointer line has all four.</p>
+<p>Pending nodes create no files. Leaves roll their records into the nearest
+ancestor that owns a log. If a node has a terminal <code>state</code> and <code>log_path</code> is
+null, read the nearest ancestor that has a <code>log_path</code>.</p>
+<h2 id="operator-interrupt-in-the-file">Operator interrupt, in the file<a class="headerlink" href="#operator-interrupt-in-the-file" title="Permanent link">&para;</a></h2>
+<p>A Ctrl-C or a SIGTERM during a live run is <strong>not</strong> a Fail and <strong>not</strong> a harness
+outage.</p>
+<p>In <code>result.json</code>:</p>
+<ul>
+<li>root <code>state</code> is <code>Aborted</code></li>
+<li><code>failure.name</code> is <code>OperatorInterrupt</code></li>
+<li><code>failure.operator</code> is <code>true</code></li>
+<li><code>failure.signal</code> is <code>SIGINT</code> or <code>SIGTERM</code></li>
+<li><code>failure.fail_message</code> contains <code>operator</code></li>
+</ul>
+<p>In the timeline: the same story in order, including any artifacts flushed
+before the signal. The run directory is still the record; <code>result.json</code> is
+still written.</p>
+<p>If <code>operator</code> is missing or false, it was not the operator. Do not guess.</p>
+<h2 id="two-records-two-version-numbers">Two records, two version numbers<a class="headerlink" href="#two-records-two-version-numbers" title="Permanent link">&para;</a></h2>
+<p><code>result.json</code> and <code>timeline.jsonl</code> each carry their own <code>format_version</code>. They
+move independently. The tree points at the log through <code>log_path</code>.</p>
+<p>The result is at version 2 and the timeline is at version 1. Within a version,
+new fields may appear. Ignore fields you do not know; do not fail the read. A
+changed meaning, a renamed field, a new state, or a moved file bumps the
+number, and that bump is a contract change. Result version 2 is such a bump: it
+carries the <code>Skipped</code> state and <code>skip_reason</code>.</p>
+<p>A <code>result.json</code> saved by a 1.x release says <code>format_version</code> 1. <code>hilt inspect</code>
+refuses it instead of guessing at it, and says so:
+<code>result format_version 1; reader accepts integer 2</code>. The run directory is not
+changed by the refusal, and a 1.x Inspector still reads it.</p>
+<p>The published schemas live next to this guide:</p>
+<ul>
+<li><a href="schema/result-v2.schema.json"><code>docs/schema/result-v2.schema.json</code></a></li>
+<li><a href="schema/timeline-v1.schema.json"><code>docs/schema/timeline-v1.schema.json</code></a></li>
+</ul>
+<p>You do not have to validate against them on the station. They exist so a
+decoder can refuse a version it was not written for, loudly.</p>
+<h2 id="what-this-page-is-not">What this page is not<a class="headerlink" href="#what-this-page-is-not" title="Permanent link">&para;</a></h2>
+<p>It is not the authoring guide (<code>docs/idioms.md</code>, <code>docs/contracts.md</code>). It is
+not the runner's exit-code table (<code>docs/hilt-run.md</code>) — though exit <code>0</code>/<code>1</code>/<code>2</code>/<code>4</code>
+match Pass/Fail/Aborted/Skipped, and exit <code>3</code> means there is no <code>result.json</code> because
+no run happened. It is not the Inspector guide (<code>docs/inspector.md</code>); the
+Inspector consumes exactly these files.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="getting-started.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: Getting started">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Getting started
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="overview.html" class="md-footer__link md-footer__link--next" aria-label="Next: Overview">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Overview
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright 2026 Tyler Meador
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.sections", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

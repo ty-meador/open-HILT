@@ -1,0 +1,1756 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python HIL testing with a pit of success: composable tests, guardrails that make a bad test hard to write, and an engine that won't let an unhandled failure pass silently.">
+      
+      
+      
+        <link rel="canonical" href="https://gitlab.com/Tyler-Meador/HILT/-/tree/main/docs/api-stability.html">
+      
+      
+        <link rel="prev" href="hilt-check.html">
+      
+      
+        <link rel="next" href="upgrading-2.0.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>API stability - HILT</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+        <script src="assets/javascripts/iframe-worker-shim.js"></script>
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="assets/stylesheets/hilt.css">
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#api-stability" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="index.html" title="HILT" class="md-header__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HILT
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              API stability
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Following the system setting. Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Following the system setting. Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode. Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode. Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode. Switch to the system setting"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Dark mode. Switch to the system setting" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="index.html" title="HILT" class="md-nav__button md-logo" aria-label="HILT" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    HILT
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitlab.com/Tyler-Meador/HILT" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="m504 204.6-.7-1.8L433.6 21c-1.4-3.6-3.9-6.6-7.2-8.6-2.4-1.6-5.1-2.5-8-2.8s-5.7.1-8.4 1.1-5.1 2.7-7.1 4.8c-1.9 2.1-3.3 4.7-4.1 7.4l-47 144H161.3l-47.1-144c-.8-2.8-2.2-5.3-4.1-7.4-2-2.1-4.4-3.7-7.1-4.8-2.6-1-5.5-1.4-8.4-1.1s-5.6 1.2-8 2.8c-3.2 2-5.8 5.1-7.2 8.6L9.8 202.8l-.8 1.8c-10 26.2-11.3 55-3.5 82 7.7 26.9 24 50.7 46.4 67.6l.3.2.6.4 106 79.5c38.5 29.1 66.7 50.3 84.6 63.9 3.7 1.9 8.3 4.3 13 4.3s9.3-2.4 13-4.3c17.9-13.5 46.1-34.9 84.6-63.9l106.7-79.9.3-.3c22.4-16.9 38.7-40.6 45.6-67.5 8.6-27 7.4-55.8-2.6-82"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitLab
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="getting-started.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="floor-technician.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Floor Technician
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="overview.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="lifecycle.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="idioms.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Idioms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="utilities.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Utilities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="contracts.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="inspector-json.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector JSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="inspector.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inspector (target specification)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="measurements.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-run.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-new.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hilt-check.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    hilt-check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API stability
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="api-stability.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API stability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-public-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The public surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#version-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Version numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deprecation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deprecation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-the-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing the surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="upgrading-2.0.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 2.0.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HIL interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    HIL interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/gpio.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/pwm.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PWM (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/can.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CAN bus (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/i2c-spi.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I2C/SPI (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/device-api.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device API (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hil/serial.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial/UART (design note)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-public-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The public surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#version-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Version numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deprecation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deprecation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-the-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing the surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reference
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="api-stability">API Stability<a class="headerlink" href="#api-stability" title="Permanent link">&para;</a></h1>
+<p>1.0.0 is a promise. This document states what the promise covers, how version numbers
+carry it, how a name leaves the surface, and where every change is announced. The
+developer reads it to know which names are safe to build a station on and how much
+warning a change carries. Suites written for 1.0 keep running on every 1.x, so the
+Floor Technician's stations do not break on an upgrade.</p>
+<p>The self-tests hold the framework to this document (<code>tests/test_public_surface.py</code>):
+the reference table below and <code>hilt.__all__</code> must name the same set, every example
+and every documented code block imports only that set from the package root, and
+<code>hilt.__version__</code> reports the installed distribution.</p>
+<h2 id="the-public-surface">The public surface<a class="headerlink" href="#the-public-surface" title="Permanent link">&para;</a></h2>
+<p><strong><code>hilt.__all__</code> is the public surface. Everything else is private.</strong></p>
+<ul>
+<li>A name is public if and only if it appears in <code>hilt.__all__</code>. Import it from
+  <code>hilt</code>; the module a name is defined in is an implementation detail and may move
+  without notice. <code>from hilt import TestComponent</code> is a promise; <code>from hilt.base
+  import TestComponent</code> is not.</li>
+<li>The documented attributes, methods, parameters, and raised exceptions of a public
+  name are part of the promise. "Documented" means named in this document, in
+  <code>docs/contracts.md</code>, <code>docs/idioms.md</code>, <code>docs/inspector-json.md</code>, or
+  <code>docs/hilt-check.md</code>, or in the name's own docstring.</li>
+<li>A public object has no attribute of a private type. Every value a suite can read
+  from a public object carries a public type, so the reader can follow every name back
+  to its meaning. <code>ScopedLogger</code> is promised as its <code>logging.LoggerAdapter</code> base plus
+  the documented <code>scope</code> and <code>bread_crumbs</code> additions.</li>
+<li><code>hilt.__version__</code> is public: the installed distribution's version string.</li>
+<li>The invariants in <code>docs/contracts.md</code> are promises in their own right. A change that
+  weakens one is a breaking change even when no name moves.</li>
+<li>The records the framework emits (<code>result.json</code>, <code>timeline.jsonl</code>, the point-in-time
+  artifact envelope) are promised through their published JSON Schemas and
+  <code>format_version</code>, under the policy in <code>docs/inspector-json.md</code>.</li>
+<li>Three environment variables are public configuration, and the framework reads no
+  others: <code>HILT_ARTIFACT_ROOT</code>, the artifact root when <code>TestUtils</code> is given none;
+  <code>environment=DEBUG</code>, which publishes every variable despite an <code>env_allow</code> or
+  <code>env_deny</code> list and logs a warning saying so (<code>docs/inspector-json.md</code>); and
+  <code>SSH_AUTH_SOCK</code>, the SSH agent <code>get_shell</code> and <code>use_shell</code> fall back to when no
+  credential is given. The run environment as a whole is published as evidence under
+  <code>env_allow</code> / <code>env_deny</code>, not read as configuration.</li>
+<li>The <code>hilt run</code> command line is public in two respects: its exit status contract
+  (<code>0</code> Pass, <code>1</code> Fail, <code>2</code> Aborted, <code>3</code> usage error, <code>4</code> Skipped) and its <code>--json</code> record, which is
+  the <code>result.json</code> record under the same <code>format_version</code> policy
+  (<code>docs/hilt-run.md</code>). The <code>hilt.cli</code> module behind it is not.</li>
+<li>The <code>hilt new</code> command line is public in two respects: the files it writes (a
+  gated-PASS suite and a matching self-test stub) and its exit status (<code>0</code> wrote the
+  files, <code>3</code> usage error). The <code>hilt.scaffold</code> module behind it is not
+  (<code>docs/hilt-new.md</code>).</li>
+<li>The <code>hilt inspect</code> command line is public in three respects: its selection rule
+  (PATH is a run directory or its <code>result.json</code>; no PATH opens the most recently
+  modified <code>result.json</code> under <code>HILT_ARTIFACT_ROOT</code>, default <code>artifacts/</code>), its
+  exit status (<code>0</code> the Inspector was closed, <code>3</code> nothing to inspect, not a saved
+  run with a version-2 result, or a <code>--suite</code> that cannot be loaded), and the rule that the Re-Run
+  tab executes only the suite the run recorded as <code>suite_target</code> or the one <code>--suite</code>
+  names, never one derived from evidence. The screen behind it,
+  <code>hilt.inspector_app</code>, and the re-run adapter, <code>hilt.inspector_rerun</code>, are not
+  (<code>docs/inspector.md</code>).</li>
+<li>The <code>hilt-check</code> command line is public in two respects: its exit status contract
+  and the rule codes it ships (<code>docs/hilt-check.md</code>). The Python API of the
+  <code>hilt_check</code> package is not.</li>
+</ul>
+<p>Private, with no promise attached:</p>
+<ul>
+<li>Any name beginning with an underscore, at any depth.</li>
+<li>Every submodule path. <code>hilt.lifecycle</code>, <code>hilt.routing</code>, <code>hilt.executor</code>,
+  <code>hilt.timeline</code>, <code>hilt.mock</code>, and the rest are the framework's organs; the
+  self-tests import from them, suites do not.</li>
+<li>Annotation-only aliases that appear in signatures but are not exported
+  (<code>WaitPredicate</code>, <code>HaltReason</code>, <code>ExecFn</code>). They are documented by their expansion.</li>
+<li>Directory and file names beneath the artifact root. <code>TestComponent.log_path</code> and the
+  <code>result</code> pointer in the timeline are the API; the layout that produces them is not.</li>
+<li>The transports, <code>RemoteInterface</code>, <code>SshInterface</code>, and <code>SerialInterface</code>. A suite
+  author never constructs a transport: <code>TestUtils.use_shell</code> and <code>TestUtils.get_shell</code>
+  open an SSH connection and hand back a <code>Shell</code>; <code>TestUtils.use_serial</code> and
+  <code>TestUtils.get_serial</code> do the same for a console by device path, and their
+  documented parameters are the promise the serial transport is reached through.
+  Transport authors and the self-tests import <code>hilt.remote</code>, <code>hilt.ssh</code>, and
+  <code>hilt.serial</code> directly; a transport contract for third parties is a design note
+  of its own (issues #91, #93–#97).</li>
+<li>The Device API backends, <code>DeviceApiInterface</code>, <code>HttpInterface</code>, <code>CoapInterface</code>,
+  and <code>MockDeviceApi</code>. A suite author never constructs one: <code>TestUtils.get_http</code>
+  and <code>TestUtils.get_coap</code> open the session and hand back a <code>DeviceApi</code>. Self-tests
+  import <code>hilt.device_api</code> directly.</li>
+<li>The self-test fixtures, the loopback sshd, and <code>MockTransport</code>. A transport double
+  for suite authors is a feature to be designed, not a side door into the test kit.</li>
+</ul>
+<h2 id="version-numbers">Version numbers<a class="headerlink" href="#version-numbers" title="Permanent link">&para;</a></h2>
+<p>The distribution version follows <a href="https://semver.org">Semantic Versioning 2.0.0</a>:
+<code>MAJOR.MINOR.PATCH</code>.</p>
+<p><strong>Before 1.0.0 (<code>0.y.z</code>)</strong> nothing is promised. A name may be renamed or removed in any
+release, without a deprecation period; the composition vocabulary ruling on issue #110
+(<code>case</code> and <code>group</code> removed outright, a <code>hilt-check</code> rule naming the replacement) is
+the precedent. Every such change still lands in <code>CHANGELOG.md</code> under the release that
+makes it, so the trail exists before the promise does.</p>
+<p><strong>From 1.0.0</strong> a release bumps exactly one component:</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Bumped when</th>
+<th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>MAJOR</strong></td>
+<td>A promise is broken.</td>
+<td>A name leaves <code>__all__</code>; a documented parameter, attribute, or return type changes incompatibly; a contract in <code>docs/contracts.md</code> weakens; a <code>format_version</code> bumps; <code>requires-python</code> rises; a <code>hilt-check</code> rule code is removed or renamed.</td>
+</tr>
+<tr>
+<td><strong>MINOR</strong></td>
+<td>The surface grows or a deprecation is announced.</td>
+<td>A new name in <code>__all__</code>; a new optional keyword parameter; a new call form of an existing method that leaves every existing call valid; a new field on a record within its <code>format_version</code>; a new <code>hilt-check</code> rule; a name marked deprecated.</td>
+</tr>
+<tr>
+<td><strong>PATCH</strong></td>
+<td>Behaviour is corrected without changing the surface.</td>
+<td>A bug fix that brings behaviour in line with a documented contract; a dependency bump that changes nothing a suite can observe; documentation.</td>
+</tr>
+</tbody>
+</table>
+<p>Two consequences the developer can rely on:</p>
+<ul>
+<li><strong>A fix is not a break.</strong> When a documented contract and the code disagree, the
+  document is the promise and the code is the bug. Correcting it is a PATCH even if a
+  suite depended on the wrong behaviour.</li>
+<li><strong>A <code>format_version</code> bump is a MAJOR.</strong> The Inspector and the harness that read a
+  station's records are part of the station. A new record version that an installed
+  consumer refuses is a break, whatever the Python surface did. What a station on
+  1.1.0 changes for the bump to 2 is
+  <a href="upgrading-2.0.html">Upgrading from 1.1.0 to 2.0.0</a>.</li>
+</ul>
+<p>Dependencies are private. <code>asyncssh</code> and anything else the framework imports may change
+major version in a MINOR or PATCH release as long as nothing a suite can observe
+changes; a dependency that becomes observable (a type in a public signature) becomes
+part of the promise at that moment and is documented as such.</p>
+<h2 id="deprecation">Deprecation<a class="headerlink" href="#deprecation" title="Permanent link">&para;</a></h2>
+<p>A public name is never removed in the MAJOR line that introduced it. It is deprecated
+first, and removed no sooner than the next MAJOR release and no sooner than two MINOR
+releases after the deprecation was announced. Both conditions hold at once.</p>
+<p>Announcing a deprecation is one MR that does all of the following:</p>
+<ol>
+<li><strong>The old spelling keeps working</strong>, with the documented behaviour, for the whole
+   deprecation period.</li>
+<li><strong>Calling it emits <code>DeprecationWarning</code></strong> through <code>warnings.warn</code> with
+   <code>stacklevel=2</code>, so the warning points at the suite's line, not the framework's. The
+   message names the replacement and the release that will remove the old spelling.</li>
+<li><strong>The reference table marks it</strong> with <code>Deprecated in x.y, removed in z.0</code> and the
+   replacement, and the section that documents the name says the same.</li>
+<li><strong><code>CHANGELOG.md</code> records it</strong> under <em>Deprecated</em> for the release that announces it,
+   and under <em>Removed</em> for the release that removes it.</li>
+<li><strong><code>hilt-check</code> gains a rule</strong> that flags the deprecated spelling and names the
+   replacement, in the pattern of <code>hilt/retired-names</code>, so the finding reaches the
+   developer's CI before it reaches a station log.</li>
+</ol>
+<p>The developer sees the warning in the self-tests of their own suite (pytest surfaces
+<code>DeprecationWarning</code> by default) and in <code>hilt-check</code> output; <code>hilt run</code> routes
+Python warnings through the run log so the station's console carries the notice as
+well.</p>
+<p>A removal at the next MAJOR deletes the code and the rule, moves the table row to the
+changelog's <em>Removed</em> list, and stops there: a removed name is not reused for something
+else within the following MAJOR line.</p>
+<h2 id="the-changelog">The changelog<a class="headerlink" href="#the-changelog" title="Permanent link">&para;</a></h2>
+<p><code>CHANGELOG.md</code> at the repository root follows
+<a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>: an <em>Unreleased</em> section at
+the top, one section per release below it, entries grouped under <em>Added</em>, <em>Changed</em>,
+<em>Deprecated</em>, <em>Removed</em>, <em>Fixed</em>, and <em>Security</em>.</p>
+<p>Every MR that changes a public name, a documented contract, a record format, or a
+<code>hilt-check</code> rule adds its line to <em>Unreleased</em> in the same MR. A release renames
+<em>Unreleased</em> to the version and date and opens a fresh <em>Unreleased</em> above it. The
+changelog is the announcement; the GitLab issue is the ruling behind it.</p>
+<h2 id="changing-the-surface">Changing the surface<a class="headerlink" href="#changing-the-surface" title="Permanent link">&para;</a></h2>
+<p>A change to the public surface is a change to a promise, and the workflow in
+<code>STANDARDS.md</code> section 7 applies: it is raised as an issue for Ty's sign-off before
+its MR opens, stating how the change helps the developer help the Floor Technician.
+The MR then updates <code>hilt.__all__</code>, the reference table below, the section that
+documents the name, and <code>CHANGELOG.md</code> together. The public-surface self-test refuses
+an MR that updates one without the others.</p>
+<h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h2>
+<p>Every name in <code>hilt.__all__</code>, what it is, and where its contract is written. <em>Kind</em>
+is checked against the object by the self-tests.</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Kind</th>
+<th>What it is</th>
+<th>Described in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PASS</code></td>
+<td>constant</td>
+<td>The verdict. <code>return PASS</code> passes with no evidence; <code>return PASS({...})</code> passes and carries the readings that prove it.</td>
+<td><code>docs/overview.md</code> (Why HILT Rejects "Pass by Default"), <code>docs/idioms.md</code> (Evidence Travels With the Verdict), <code>docs/contracts.md</code> (Terminal State Contract)</td>
+</tr>
+<tr>
+<td><code>SKIPPED</code></td>
+<td>constant</td>
+<td>The skip. <code>return SKIPPED("why")</code> from a test method says the claim does not apply to this unit. Only a test method returns it; from <code>configure()</code> it is a <code>ContractViolation</code> Fail. The reason is required: the bare word is not a <code>Verdict</code>, and returning it, or an empty reason, is a <code>ContractViolation</code> Fail. <code>SKIPPED("why", evidence={...})</code> also carries readings, by keyword.</td>
+<td><code>docs/overview.md</code> (The Four Terminal States), <code>docs/idioms.md</code> (A Step Some Units Need), <code>docs/contracts.md</code> (Terminal State Contract)</td>
+</tr>
+<tr>
+<td><code>AfterEachContext</code></td>
+<td>class</td>
+<td>The narrow integration-hook context after a node settles: <code>BeforeEachContext</code> plus <code>result</code>.</td>
+<td><code>docs/idioms.md</code> (Integration Hooks), <code>docs/contracts.md</code> (Integration Hook Contract)</td>
+</tr>
+<tr>
+<td><code>AfterEachHook</code></td>
+<td>type alias</td>
+<td><code>Callable[[AfterEachContext], Awaitable[None]]</code>; the <code>after_each</code> parameter of <code>TestComponent.run</code>.</td>
+<td><code>docs/idioms.md</code> (Integration Hooks)</td>
+</tr>
+<tr>
+<td><code>ArpResolutionFailure</code></td>
+<td>class</td>
+<td><code>TestFailure</code> raised when the resolver cannot map a MAC address to an IP.</td>
+<td><code>docs/idioms.md</code> (ArpResolver — MAC to IP)</td>
+</tr>
+<tr>
+<td><code>ArpResolver</code></td>
+<td>class</td>
+<td>Resolve a MAC address to an IP through the node's current exec route; <code>mac</code>, <code>resolve</code>, <code>reacquire</code>, <code>ping</code>.</td>
+<td><code>docs/idioms.md</code> (ArpResolver — MAC to IP, ArpResolver with Via-Routing)</td>
+</tr>
+<tr>
+<td><code>Artifact</code></td>
+<td>class</td>
+<td>Immutable point-in-time evidence (<code>name</code>, <code>type</code>, <code>data</code>, <code>timestamp</code>) for <code>TestUtils.capture_artifact</code>.</td>
+<td><code>docs/idioms.md</code> (Point-in-Time Artifacts), <code>docs/inspector-json.md</code></td>
+</tr>
+<tr>
+<td><code>BeforeEachContext</code></td>
+<td>class</td>
+<td>The narrow integration-hook context before a node runs: <code>name</code>, <code>ancestor_names</code>, <code>bread_crumbs</code>, <code>logger</code>, <code>env</code>.</td>
+<td><code>docs/idioms.md</code> (Integration Hooks), <code>docs/contracts.md</code> (Integration Hook Contract)</td>
+</tr>
+<tr>
+<td><code>BeforeEachHook</code></td>
+<td>type alias</td>
+<td><code>Callable[[BeforeEachContext], Awaitable[None]]</code>; the <code>before_each</code> parameter of <code>TestComponent.run</code>.</td>
+<td><code>docs/idioms.md</code> (Integration Hooks)</td>
+</tr>
+<tr>
+<td><code>CoapCode</code></td>
+<td>class</td>
+<td>Named CoAP response codes as dotted strings (<code>CONTENT</code> is <code>2.05</code>, <code>CHANGED</code> is <code>2.04</code>, <code>NOT_FOUND</code> is <code>4.04</code>). A CoAP <code>DeviceResponse.status</code> is one of these strings; <code>from_wire</code> renders a code byte the same way.</td>
+<td><code>docs/idioms.md</code> (Device API — CoAP/HTTP), signed <code>docs/hil/device-api.md</code></td>
+</tr>
+<tr>
+<td><code>ContractViolation</code></td>
+<td>class</td>
+<td>A developer bug: suite code did something the verdict contract forbids. Records as Fail with <code>bug: true</code>.</td>
+<td><code>docs/overview.md</code> (Failure Taxonomy), <code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>DeviceApi</code></td>
+<td>class</td>
+<td>The session handle returned by <code>TestUtils.get_http</code> and <code>TestUtils.get_coap</code>; <code>request</code>, <code>scheme</code>, <code>base_url</code>.</td>
+<td><code>docs/idioms.md</code> (Device API — CoAP/HTTP), signed <code>docs/hil/device-api.md</code></td>
+</tr>
+<tr>
+<td><code>DeviceApiOperationFailure</code></td>
+<td>class</td>
+<td><code>HiltError</code> raised when a device-API transfer does not complete. Not a DUT verdict; HTTP 4xx/5xx is data on <code>DeviceResponse</code>.</td>
+<td><code>docs/idioms.md</code> (Device API — CoAP/HTTP), signed <code>docs/hil/device-api.md</code></td>
+</tr>
+<tr>
+<td><code>DeviceRequest</code></td>
+<td>class</td>
+<td>One resource operation: <code>method</code>, <code>path</code>, <code>payload</code> bytes or keyword-only <code>json=</code>, <code>headers</code>, retry declaration, <code>evidence_headers</code>.</td>
+<td><code>docs/contracts.md</code> (Device API Contract), <code>docs/idioms.md</code> (Device API — CoAP/HTTP), signed <code>docs/hil/device-api.md</code></td>
+</tr>
+<tr>
+<td><code>DeviceResponse</code></td>
+<td>class</td>
+<td>What a transfer returned: <code>status</code>, <code>body</code> bytes, <code>headers</code>; <code>json()</code> and <code>parse(response_type="json" or "yaml")</code> decode explicitly. Status is data: an HTTP integer, or a CoAP dotted code (<code>2.05</code>).</td>
+<td><code>docs/contracts.md</code> (Device API Contract), <code>docs/idioms.md</code> (Device API — CoAP/HTTP), signed <code>docs/hil/device-api.md</code></td>
+</tr>
+<tr>
+<td><code>EvidenceViolation</code></td>
+<td>class</td>
+<td><code>ContractViolation</code> raised by the child boundary when a verdict's evidence is not JSON, shadows a ctx key, or lacks a key <code>@evidence</code> declared; <code>key</code>.</td>
+<td><code>docs/idioms.md</code> (Evidence Travels With the Verdict), <code>docs/contracts.md</code> (Evidence Contract)</td>
+</tr>
+<tr>
+<td><code>ExecResult</code></td>
+<td>class</td>
+<td>What a command produced: <code>stdout</code>, <code>stderr</code>, <code>exit_code</code>, <code>truncated</code>, <code>captured_bytes</code>. <code>exec</code> never throws.</td>
+<td><code>docs/contracts.md</code> (Utils Contract)</td>
+</tr>
+<tr>
+<td><code>ExternalIntegrationFailure</code></td>
+<td>class</td>
+<td>A harness-level halt: an integration hook threw. Aborts the run.</td>
+<td><code>docs/overview.md</code> (Failure Taxonomy), <code>docs/contracts.md</code> (Integration Hook Contract)</td>
+</tr>
+<tr>
+<td><code>Failure</code></td>
+<td>type alias</td>
+<td>The union of <code>TestFailure</code>, <code>ExternalIntegrationFailure</code>, <code>OperatorInterrupt</code>, and <code>MissingVerdict</code>; the type of <code>RunResult.failure</code>.</td>
+<td><code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>FrameworkContractViolation</code></td>
+<td>class</td>
+<td>A framework bug: the second layer of the guard, unreachable by design. Exported so a log line can be followed.</td>
+<td><code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>HiltError</code></td>
+<td>class</td>
+<td>Root of the framework's exception taxonomy.</td>
+<td><code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>JsonObject</code></td>
+<td>type alias</td>
+<td><code>dict[str, JsonValue]</code>; the shape of <code>run_data</code>, of a node's <code>evidence</code>, and of <code>Artifact.data</code>.</td>
+<td><code>docs/idioms.md</code> (run_data — Automatic Structured Evidence)</td>
+</tr>
+<tr>
+<td><code>Measurement</code></td>
+<td>class</td>
+<td>One <code>utils.measure</code> call as recorded: <code>name</code>, <code>value</code>, <code>unit</code>, <code>limits</code>, <code>in_limits</code>, <code>timestamp</code>. Frozen; <code>in_limits</code> is evidence, never a verdict. <code>value</code> is <code>None</code> for a reading not taken, and such a reading is never inside its window.</td>
+<td><code>docs/measurements.md</code> (The call)</td>
+</tr>
+<tr>
+<td><code>MissingVerdict</code></td>
+<td>class</td>
+<td>No verdict was produced: the test method returned something that is not a <code>Verdict</code>.</td>
+<td><code>docs/overview.md</code> (Failure Taxonomy), <code>docs/contracts.md</code> (Terminal State Contract)</td>
+</tr>
+<tr>
+<td><code>NodeType</code></td>
+<td>class</td>
+<td><code>StrEnum</code> discriminator on <code>RunResult.type</code> and <code>SummaryTreeNode.type</code>: <code>SUITE</code>, <code>TEST</code>, <code>PARALLEL</code>, <code>SEQUENCE</code>; the wire values are fixed by the result schema.</td>
+<td><code>docs/inspector-json.md</code> (Version 2 result)</td>
+</tr>
+<tr>
+<td><code>OperatorInterrupt</code></td>
+<td>class</td>
+<td>A harness-level halt: the operator interrupted the run. Aborts the run.</td>
+<td><code>docs/overview.md</code> (Failure Taxonomy), <code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>Phase</code></td>
+<td>class</td>
+<td>Ordered <code>StrEnum</code> of the six survey dispatch points, <code>PRE_CONFIGURE</code> through <code>POST_CLEANUP</code>; the <code>phases=</code> selection of <code>use_survey</code> and the artifact-name prefix.</td>
+<td><code>docs/idioms.md</code> (Constructor-Only Hooks), <code>docs/contracts.md</code> (Evidence Contract)</td>
+</tr>
+<tr>
+<td><code>RunEnv</code></td>
+<td>class</td>
+<td>The run environment on <code>TestUtils.env</code>: a read-only <code>Mapping[str, str]</code> plus <code>text</code>, <code>require</code>, <code>port</code>, <code>int</code>, and <code>float</code>, readers that Fail the run naming the bench variable to set.</td>
+<td><code>docs/idioms.md</code> (TestUtils Injection), <code>docs/hilt-run.md</code> (Selecting the suite)</td>
+</tr>
+<tr>
+<td><code>RunResult</code></td>
+<td>class</td>
+<td>Self-contained evidence for one settled node: <code>state</code>, <code>failure</code>, <code>timeout</code>, <code>ancestor_names</code>, <code>bread_crumbs</code>, <code>summary_tree</code>, <code>env</code>, <code>run_data</code>, <code>skip_reason</code>, <code>to_json</code>.</td>
+<td><code>docs/idioms.md</code> (RunResult Navigation), <code>docs/inspector-json.md</code>, <code>docs/contracts.md</code> (Evidence Contract)</td>
+</tr>
+<tr>
+<td><code>RunSignal</code></td>
+<td>class</td>
+<td>Read-only view of the halt signals affecting a node: <code>fired</code>, <code>reason</code>. <code>TestUtils.signal</code>.</td>
+<td><code>docs/idioms.md</code> (TestUtils Injection)</td>
+</tr>
+<tr>
+<td><code>ScopedLogger</code></td>
+<td>class</td>
+<td>The per-node logger on <code>TestUtils.logger</code> and the hook contexts; a <code>logging.LoggerAdapter</code> with <code>scope</code> and <code>bread_crumbs</code>.</td>
+<td><code>docs/idioms.md</code> (Logging), <code>docs/contracts.md</code> (Evidence Contract)</td>
+</tr>
+<tr>
+<td><code>Shell</code></td>
+<td>class</td>
+<td>The scoped exec handle returned by <code>TestUtils.use_shell</code>, <code>TestUtils.get_shell</code>, <code>TestUtils.use_serial</code>, and <code>TestUtils.get_serial</code>; the <code>via</code> argument to all four.</td>
+<td><code>docs/idioms.md</code> (SSH Device, SSH Tunneling), <code>docs/utilities.md</code> (Serial console), <code>docs/contracts.md</code> (Exec Routing Contract)</td>
+</tr>
+<tr>
+<td><code>Slot</code></td>
+<td>class</td>
+<td><code>StrEnum</code> of the lifecycle positions the framework calls suite code from; <code>RunResult.slot</code>.</td>
+<td><code>docs/inspector-json.md</code> (Version 2 result), <code>docs/contracts.md</code> (Lifecycle Contract)</td>
+</tr>
+<tr>
+<td><code>State</code></td>
+<td>class</td>
+<td><code>StrEnum</code> of the four terminal states, <code>PASS</code>, <code>FAIL</code>, <code>ABORTED</code>, <code>SKIPPED</code>; <code>RunResult.state</code>. There is no fifth. <code>SKIPPED</code> is the one an author asks for by name; the framework never infers it.</td>
+<td><code>docs/overview.md</code> (The Four Terminal States), <code>docs/contracts.md</code> (Terminal State Contract)</td>
+</tr>
+<tr>
+<td><code>SummaryTreeNode</code></td>
+<td>class</td>
+<td>Plain recursive snapshot of the run tree on <code>RunResult.summary_tree</code>; <code>evidence</code>, <code>evidence_declared</code>, <code>skip_reason</code>, <code>to_json</code>.</td>
+<td><code>docs/inspector-json.md</code> (Summary tree)</td>
+</tr>
+<tr>
+<td><code>TestComponent</code></td>
+<td>class</td>
+<td>The atom: a claim about hardware and the procedure that produces its evidence. <code>configure</code>, <code>build_suite</code>, <code>cleanup</code>, <code>run</code>, <code>main</code>, <code>test</code>, <code>sequence</code>, <code>parallel</code>, <code>use_survey</code>, <code>use_audit</code>, <code>name</code>, <code>log_path</code>, <code>run_data</code>, and the <code>redact_ctx</code> class attribute. <code>sequence</code> and <code>parallel</code> each have two call forms: <code>(children)</code> for the root of <code>build_suite()</code>, which takes the component's name, and <code>(name, children)</code>. Optionally parameterized as <code>TestComponent[CtxT]</code> to type the suite's own context; the bare name keeps today's meaning.</td>
+<td><code>docs/overview.md</code> (The Atom), <code>docs/idioms.md</code>, <code>docs/contracts.md</code> (Lifecycle Contract)</td>
+</tr>
+<tr>
+<td><code>TestFailure</code></td>
+<td>class</td>
+<td>A verdict of Fail: the hardware did not meet the spec. The exception a test method raises; <code>evidence=</code> carries the readings taken before it failed.</td>
+<td><code>docs/overview.md</code> (Failure Taxonomy), <code>docs/contracts.md</code> (Failure Taxonomy Contract)</td>
+</tr>
+<tr>
+<td><code>TestUtils</code></td>
+<td>class</td>
+<td>The scoped service object handed to every lifecycle method: <code>logger</code>, <code>ctx</code>, <code>env</code>, <code>signal</code>, <code>artifact_root</code>, <code>exec_route</code>, <code>exec</code>, <code>wait_for</code>, <code>capture_artifact</code>, <code>get_arp_resolver</code>, <code>use_shell</code>, <code>get_shell</code>, <code>use_serial</code>, <code>get_serial</code>, <code>get_http</code>, <code>get_coap</code>, <code>measure</code>. Optionally parameterized as <code>TestUtils[CtxT]</code> so <code>ctx</code> returns the suite's declared shape.</td>
+<td><code>docs/idioms.md</code> (TestUtils Injection), <code>docs/utilities.md</code> (Serial console), <code>docs/contracts.md</code> (Utils Contract)</td>
+</tr>
+<tr>
+<td><code>TimeoutEvidence</code></td>
+<td>class</td>
+<td>Structured evidence when a time budget cut a subtree: <code>reason</code>, <code>declared</code>, <code>budget_seconds</code>, <code>elapsed_seconds</code>, <code>clock</code>; <code>RunResult.timeout</code>.</td>
+<td><code>docs/idioms.md</code> (Time Budgets), <code>docs/contracts.md</code> (Time Budget Contract)</td>
+</tr>
+<tr>
+<td><code>Verdict</code></td>
+<td>class</td>
+<td>The return type of a test method: <code>PASS</code>, <code>PASS(evidence)</code>, <code>SKIPPED(reason)</code>, or <code>SKIPPED(reason, evidence=...)</code>; <code>evidence</code>, <code>skipped</code>, <code>skip_reason</code>. Generic in the evidence shape, so <code>-&gt; Verdict[MyEvidence]</code> lets pyright check the payload; a skip with no evidence satisfies either annotation.</td>
+<td><code>docs/overview.md</code> (Why HILT Rejects "Pass by Default"), <code>docs/idioms.md</code> (Evidence Travels With the Verdict, A Step Some Units Need), <code>docs/hilt-check.md</code> (<code>hilt/unannotated-interface</code>)</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>function</td>
+<td>Decorator naming the keys a test method's <code>PASS</code> must carry: <code>@evidence("k", ...)</code> or <code>@evidence(MyTypedDict)</code>. Static at class definition.</td>
+<td><code>docs/idioms.md</code> (Evidence Travels With the Verdict), <code>docs/hilt-check.md</code> (<code>hilt/evidence-fulfilled</code>, <code>hilt/evidence-shadows-ctx</code>)</td>
+</tr>
+<tr>
+<td><code>measure</code></td>
+<td>function</td>
+<td>Package-root spelling of <code>utils.measure</code>, resolved to the node whose <code>configure()</code> or test method is running and refused outside one. <code>utils.measure</code> is the documented home.</td>
+<td><code>docs/measurements.md</code> (The package-root alias)</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="hilt-check.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: hilt-check">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                hilt-check
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="upgrading-2.0.html" class="md-footer__link md-footer__link--next" aria-label="Next: Upgrading to 2.0.0">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Upgrading to 2.0.0
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright 2026 Tyler Meador
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.sections", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
