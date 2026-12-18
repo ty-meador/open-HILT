@@ -200,6 +200,11 @@ The same record is available as versioned JSON (`--json`, with
   diagrams, with one small component in code
 - [Contracts](docs/contracts.md): what the framework guarantees and what it asks of you
 - [Idioms](docs/idioms.md): authoring patterns
+- Suite-author skill, `skills/open-hilt-suite/` in the source repository (`pip install`
+  does not install it): a procedure and a worked example that teach a coding agent to
+  write a suite for a product from its bill of materials. To install it, copy that
+  directory from a clone, at the tag of the release you installed, into the skills
+  directory of the coding agent you use.
 - [Inspector](docs/inspector.md) and [Floor Technician guide](docs/floor-technician.md):
   the station side
 - [API stability](docs/api-stability.md): the public surface and versioning policy

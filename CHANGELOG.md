@@ -10,6 +10,35 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+Nothing yet.
+
+## [2.0.2] - 2026-12-18
+
+One addition for the suite author who writes with a coding agent, and one correction to
+the NUC13 example. Nothing a suite or a station can observe changes. No public name,
+contract, record format, exit status, or `hilt-check` rule is touched, so there is no
+upgrade action from 2.0.1. If you copied `examples/nuc13/` out of the 2.0.1 source
+distribution, take `examples/nuc13/kernel/__init__.py` again: the correction is there.
+
+### Added
+
+- `skills/open-hilt-suite/`: a skill that teaches a coding agent to write a suite for a
+  product from its bill of materials. It is a procedure (`SKILL.md`) and a whole worked
+  package (`worked-example.md`), in the shapes of `examples/nuc13/`: a system part
+  number is a class that names the part number of each part it is built from; each
+  part number is a class in a module of its own; the bill of materials is read once
+  and each part holds its own line to what it is in a `bom-check` claim; a child that
+  only some part numbers have is chosen in `build_suite`, with an `if` on what the
+  constructor was given; and a claim whose expected answer is an absence takes that
+  answer only from something it reached itself. The worked package is a made-up kiosk
+  given whole on the page, so the skill needs nothing but the installed package. The
+  gate assembles that package from the page, runs it against a stand-in for the unit,
+  and runs the commands of the last step as printed, on every run
+  (`tests/test_skill_open_hilt_suite.py`), so a copy of the skill is as current as the
+  release it came from. To install it, copy the `skills/open-hilt-suite` directory,
+  at the tag of the release you installed, into the skills directory of the coding
+  agent you use. The wheel does not carry it; the source distribution does.
+
 ### Fixed
 
 - The NUC13 example now reports `(not read)` when the station cannot search a
