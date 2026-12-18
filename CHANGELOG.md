@@ -10,6 +10,16 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
+Nothing yet.
+
+## [2.0.2] - 2026-12-18
+
+One addition for the suite author who writes with a coding agent, and one correction to
+the NUC13 example. Nothing a suite or a station can observe changes. No public name,
+contract, record format, exit status, or `hilt-check` rule is touched, so there is no
+upgrade action from 2.0.1. If you copied `examples/nuc13/` out of the 2.0.1 source
+distribution, take `examples/nuc13/kernel/__init__.py` again: the correction is there.
+
 ### Added
 
 - `skills/open-hilt-suite/`: a skill that teaches a coding agent to write a suite for a
