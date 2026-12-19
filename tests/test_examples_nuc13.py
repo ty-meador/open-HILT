@@ -426,6 +426,47 @@ class TestNuc13AnAbsenceIsAReadingOnlyOnWhatWasReached:
         assert None in settled.evidence.values()
 
 
+class TestNuc13TruncatedReadings:
+    """The same bytes can earn a Pass only when the unit's answer is complete."""
+
+    @pytest.mark.parametrize(
+        ("claim", "prefix"),
+        [
+            (("motherboard", "usb", "bus-1", "details", "ports"), "1"),
+            (("drive", "details", "partitions", "partition-table"), "gpt"),
+            (("motherboard", "pci", "isa-bridge", "details", "driver"), "../drivers/"),
+            (("motherboard", "usb", "bus-1", "details", "controller"), "../0000:00:0d.0/usb"),
+            (("motherboard", "usb", "bus-count"), "usb1\nusb2\nusb3\nusb4"),
+            (
+                ("memory", "correctable-errors"),
+                "==> /sys/devices/system/edac/mc/mc0/ce_count <==\n0\n\n"
+                "==> /sys/devices/system/edac/mc/mc1/ce_count <==\n0",
+            ),
+        ],
+    )
+    async def test_a_prefix_that_would_pass_is_reported_as_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claim: tuple[str, ...], prefix: str
+    ) -> None:
+        complete = await _run_alone(tmp_path, monkeypatch, ExecResult(prefix, "", 0), *claim)
+        assert complete.state is State.PASS
+
+        clipped = ExecResult(prefix, "", 0, truncated=True)
+        row = await _run_alone(tmp_path, monkeypatch, clipped, *claim)
+
+        assert row.state is State.FAIL
+        assert isinstance(row.failure, TestFailure)
+        assert row.failure.received == "(not read)"
+        assert row.evidence is None
+
+    async def test_an_unmatched_pattern_preserves_the_files_read_in_full(
+        self, tmp_path: Path
+    ) -> None:
+        present = tmp_path / "ce_count"
+        present.write_text("7\n", encoding="utf-8")
+        files = await _nuc13("kernel").read_files(TestUtils(), str(present), str(tmp_path / "mc*"))
+        assert files == {str(present): "7"}
+
+
 class TestNuc13OptionalLinkReader:
     """Exercise the station's shell command against the entries the kernel can expose."""
 

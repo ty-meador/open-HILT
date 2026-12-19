@@ -32,7 +32,7 @@ _SYSFS_SECTOR_BYTES = 512
 async def read_text(utils: TestUtils, path: str) -> str | None:
     """Read one file on the device, stripped; ``None`` when it cannot be read."""
     result = await utils.exec(f"cat {shlex.quote(path)}")
-    if result.exit_code != 0:
+    if result.truncated or result.exit_code != 0:
         return None
     return result.stdout.strip()
 
@@ -52,6 +52,10 @@ async def read_files(utils: TestUtils, *patterns: str) -> dict[str, str]:
     # the colons in PCI paths. Its exit status is not judged: it is non-zero when
     # any one pattern matched nothing, and the files that did match are still here.
     result = await utils.exec("tail -v -n +1 -- " + " ".join(patterns))
+    # A cut can hide whole files after the current one. Claims sum and count every
+    # match: even a complete zero from one controller cannot clear all controllers.
+    if result.truncated:
+        return {}
     files: dict[str, str] = {}
     path: str | None = None
     for line in result.stdout.splitlines():
@@ -96,7 +100,7 @@ async def read_lsblk_column(utils: TestUtils, device: str, column: str) -> str |
     """
     path = shlex.quote(f"/dev/{device}")
     result = await utils.exec(f"lsblk --nodeps --noheadings --output {column} {path}")
-    if result.exit_code != 0:
+    if result.truncated or result.exit_code != 0:
         return None
     return result.stdout.strip()
 
@@ -131,7 +135,7 @@ async def read_optional_link_name(utils: TestUtils, directory: str, link: str) -
     result = await utils.exec(
         f"if test -L {path}; then readlink {path}; else test ! -e {path} && test -d {inside}; fi"
     )
-    if result.exit_code != 0:
+    if result.truncated or result.exit_code != 0:
         return None
     return result.stdout.strip().rsplit("/", 1)[-1]
 
@@ -143,16 +147,16 @@ async def read_link(utils: TestUtils, path: str) -> str | None:
     runs through the PCI function of the controller that owns it.
     """
     result = await utils.exec(f"readlink {shlex.quote(path)}")
-    target = result.stdout.strip()
-    if result.exit_code != 0 or not target:
+    if result.truncated or result.exit_code != 0:
         return None
-    return target
+    target = result.stdout.strip()
+    return target or None
 
 
 async def list_dir(utils: TestUtils, path: str) -> tuple[str, ...] | None:
     """List a directory's entry names, sorted; ``None`` when it cannot be listed."""
     result = await utils.exec(f"ls -1 {shlex.quote(path)}")
-    if result.exit_code != 0:
+    if result.truncated or result.exit_code != 0:
         return None
     return tuple(sorted(result.stdout.split()))
 
