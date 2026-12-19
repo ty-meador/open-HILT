@@ -627,6 +627,7 @@ class Memory(TestComponent[MemoryIdentity]):
     async def _memory_total_kib(utils: TestUtils) -> int | None:
         """Read ``MemTotal`` from ``/proc/meminfo`` in KiB (the file's ``kB``)."""
         result = await utils.exec("grep -m 1 '^MemTotal:' /proc/meminfo")
-        if result.exit_code != 0:
+        # A cut between digits can leave a plausible size inside the usable window.
+        if result.exit_code != 0 or result.truncated:
             return None
         return parse_int(result.stdout.strip().removeprefix("MemTotal:").removesuffix("kB"))

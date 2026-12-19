@@ -248,6 +248,9 @@ class CpuCore(TestComponent[CoreIdentity]):
         result = await utils.exec(
             f"taskset -c {cpu} sh -c 'head -c {self._WORK_BYTES} /dev/zero | sha256sum'"
         )
+        # The digest token can survive even when the rest of the output was cut.
+        if result.truncated:
+            raise TestFailure(f"cpu{cpu} digest could not be read", self._WORK_SHA256, NOT_READ)
         words = result.stdout.split()
         digest = words[0] if result.exit_code == 0 and words else None
         reading = {"sha256": digest}
