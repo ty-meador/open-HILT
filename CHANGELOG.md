@@ -12,6 +12,10 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- The NUC13 example's shared kernel readers reject truncated command output.
+  A clipped reading could pass a claim, including a zero error total drawn from
+  an incomplete set of memory controllers. Suites that copied the example can
+  take the updated `examples/nuc13/kernel/__init__.py` (#200).
 - The suite-author guide's kiosk example reports `(not read)` when a command's
   output is truncated, even if it exits zero. A partial speed or driver name could
   previously pass a printer claim. Authors who copied the example can take the
