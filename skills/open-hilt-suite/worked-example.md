@@ -89,7 +89,7 @@ USB_SYSFS = "/sys/bus/usb/devices"
 async def read_text(utils: TestUtils, path: str) -> str | None:
     """Read one file on the unit, stripped; ``None`` when it cannot be read."""
     result = await utils.exec(f"cat {shlex.quote(path)}")
-    if result.exit_code != 0:
+    if result.exit_code != 0 or result.truncated:
         return None
     return result.stdout.strip()
 
@@ -117,7 +117,7 @@ async def read_optional_link_name(utils: TestUtils, directory: str, link: str) -
     result = await utils.exec(
         f"if test -L {path}; then readlink {path}; else test ! -e {path} && test -d {inside}; fi"
     )
-    if result.exit_code != 0:
+    if result.exit_code != 0 or result.truncated:
         return None
     return result.stdout.strip().rsplit("/", 1)[-1]
 ```

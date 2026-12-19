@@ -142,6 +142,9 @@ suites/                     the holding directory: run from here, with it on PYT
 Every claim reads the same way: one read-only command through `utils.exec`, parsed to a value or
 `None`. `None` means the reading was not taken. It is never an empty value and never a default.
 
+- Return `None` before parsing if `result.exit_code != 0` or `result.truncated`. A command
+  can exit zero with only a prefix captured. A speed of `120` cut to `12` would pass a 12 Mbit/s
+  check, and a link target cut just after a slash would look like an unbound driver.
 - Quote every path, and build a command only from identity, never from something the unit said:
   the unit's shell expands whatever it is sent.
 - A name the kernel numbers as it boots (`hwmon2`, `i2c-3`, `sda`, `eth0`, the bus number in
