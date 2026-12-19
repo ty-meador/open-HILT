@@ -33,7 +33,7 @@ from tools.attribution_check import (
     offending_lines,
 )
 
-from hilt import TestComponent, TestFailure, TestUtils
+from hilt import ExecResult, TestComponent, TestFailure, TestUtils
 from hilt.base import declared_tree
 from hilt.cli import EXIT_FAIL, EXIT_PASS, EXIT_USAGE, HiltCommand
 from hilt.lifecycle import State
@@ -826,6 +826,25 @@ class TestWorkedExampleOnAUnitOfItsPartNumbers:
         failure = _modelled_failure(speed)
         assert (failure.expected, failure.received) == ("12 Mbit/s", "1.5 Mbit/s")
         assert speed.evidence == {"negotiated_speed_mbps": 1.5}
+
+    @pytest.mark.parametrize(("claim", "prefix"), [("speed", "12"), ("driver", "../drivers/")])
+    async def test_a_truncated_answer_fails_as_unread_even_when_the_command_exited_zero(
+        self, bench: _Bench, claim: str, prefix: str
+    ) -> None:
+        _fit_the_part_numbers(bench.unit)
+        await bench.run()
+        (command,) = [command for command in bench.answers if f"/{claim}" in command]
+        # The prefix of "120" matches the expected speed. A link cut before its basename
+        # looks like an unbound driver. Both would pass if the reader trusted the prefix.
+        bench.transport.script(
+            command, ExecResult(prefix, "", 0, truncated=True, captured_bytes=len(prefix))
+        )
+
+        result = await bench.run()
+
+        row = _find(result.summary_tree, "printer", "usb-device", "details", claim)
+        assert _modelled_failure(row).received == _NOT_READ
+        assert row.evidence is None
 
     @pytest.mark.parametrize("shows", ["nan", "inf", "-inf", "full"])
     async def test_a_speed_attribute_that_holds_no_rate_fails_as_not_read(

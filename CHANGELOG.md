@@ -10,7 +10,12 @@ leave a fresh Unreleased section above it. Use the
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- The suite-author guide's kiosk example reports `(not read)` when a command's
+  output is truncated, even if it exits zero. A partial speed or driver name could
+  previously pass a printer claim. Authors who copied the example can take the
+  updated `kiosk/readers.py` from the worked example (#199).
 
 ## [2.0.2] - 2026-12-18
 
