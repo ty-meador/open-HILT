@@ -434,6 +434,15 @@ class TestNuc13TruncatedReadings:
         [
             (("motherboard", "usb", "bus-1", "details", "ports"), "1"),
             (("drive", "details", "partitions", "partition-table"), "gpt"),
+            (
+                ("drive", "details", "partitions", "partition-count"),
+                "nvme0n1 disk\nnvme0n1p1 part\nnvme0n1p2 part\nnvme0n1p3 part\nnvme0n1p4 part",
+            ),
+            (("memory", "usable-size"), "MemTotal: 8000000"),
+            (
+                ("cpu", "p_cores", "core-0", "checks", "cpu-0-compute"),
+                "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+            ),
             (("motherboard", "pci", "isa-bridge", "details", "driver"), "../drivers/"),
             (("motherboard", "usb", "bus-1", "details", "controller"), "../0000:00:0d.0/usb"),
             (("motherboard", "usb", "bus-count"), "usb1\nusb2\nusb3\nusb4"),

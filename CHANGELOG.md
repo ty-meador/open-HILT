@@ -12,6 +12,9 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- The NUC13 example reports `(not read)` for truncated partition listings,
+  usable-memory totals, and CPU digest output. All three claims could pass on
+  the retained bytes (#201).
 - The NUC13 example's shared kernel readers reject truncated command output.
   A clipped reading could pass a claim, including a zero error total drawn from
   an incomplete set of memory controllers. Suites that copied the example can

@@ -373,7 +373,8 @@ class PartitionTable(TestComponent[PartitionTableIdentity]):
         """List the partitions the kernel found on a disk; ``None`` when lsblk cannot answer."""
         path = shlex.quote(f"/dev/{namespace}")
         result = await utils.exec(f"lsblk --noheadings --raw --output NAME,TYPE {path}")
-        if result.exit_code != 0:
+        # The last visible partition could be followed by another row beyond the cut.
+        if result.exit_code != 0 or result.truncated:
             return None
         rows = [line.split() for line in result.stdout.splitlines()]
         # The listing also holds the disk itself and whatever is stacked on a partition
