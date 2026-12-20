@@ -384,6 +384,26 @@ class TestRemoteDeviceSshExample:
 class TestSshTunnelingExample:
     """`get_shell(..., via=jump)` records the chain and leaves `utils.exec` local."""
 
+    @pytest.mark.parametrize(("exit_code", "truncated"), [(1, False), (0, True)])
+    async def test_kernel_version_requires_a_complete_target_read(
+        self, exit_code: int, truncated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        transport.script("uname -r", ExecResult("6.12", "", exit_code, truncated=truncated))
+        _patch_ssh_connector(monkeypatch, transport)
+        result = await TunneledDevice(
+            name="tunneled device",
+            jump_host="jump",
+            jump_username="ops",
+            target_host="dut",
+            target_username="root",
+        ).run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == "uname -r did not return a reading"
+        assert result.failure.received == f"exit {exit_code}, truncated={truncated}"
+
     async def test_loopback_run_emits_direct_then_tunneled_connect(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -486,6 +506,52 @@ async def _run_pihole(
 
 class TestPiHoleServerExample:
     """Dogfood suite: hop, surveys, versions, and the fail-fast health sequence."""
+
+    @pytest.mark.parametrize(
+        ("command", "stdout", "exit_code", "truncated"),
+        [
+            ("uptime", "up 4 days", 1, False),
+            ("uptime", "up 4 days", 0, True),
+            ("systemctl status pihole-FTL", "Active: active (running)", 1, False),
+            ("systemctl status pihole-FTL", "Active: active (running)", 4, False),
+            ("systemctl status pihole-FTL", "Active: active (running)", 0, True),
+            ("systemctl status pihole-FTL", "Active: inactive (dead)", 3, True),
+            ("pihole status", "  [✓] DNS service is running", 1, False),
+            ("pihole status", "  [✓] DNS service is running", 0, True),
+        ],
+    )
+    async def test_claims_require_complete_readings_before_judging_stdout(
+        self,
+        command: str,
+        stdout: str,
+        exit_code: int,
+        truncated: bool,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        transport.script(command, ExecResult(stdout, "", exit_code, truncated=truncated))
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == f"{command} did not return a reading"
+        assert result.failure.received == f"exit {exit_code}, truncated={truncated}"
+        assert result.failure.evidence is None
+
+    @pytest.mark.parametrize(("exit_code", "truncated"), [(1, False), (0, True)])
+    async def test_incomplete_version_read_omits_provenance_and_health_claims_still_run(
+        self, exit_code: int, truncated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        core = "Core version is v6.0.4 (Latest: v6.0.5)"
+        transport.script("pihole -v", ExecResult(core, "", exit_code, truncated=truncated))
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.PASS
+        assert "versions" not in result.run_data
 
     async def test_healthy_run_emits_versions_tree_and_survey_trail(
         self,
@@ -646,7 +712,7 @@ class TestPiHoleServerExample:
         _script_healthy_pihole(transport)
         transport.script(
             "systemctl status pihole-FTL",
-            _ok("     Active: inactive (dead)"),
+            ExecResult("     Active: inactive (dead)", "", 3),
         )
 
         result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
@@ -654,6 +720,7 @@ class TestPiHoleServerExample:
         assert result.state is State.FAIL
         assert isinstance(result.failure, TestFailure)
         assert result.failure.fail_message == "Pi-Hole FTL service not active"
+        assert result.failure.evidence == {"ftl_state": "Active: inactive (dead)"}
         sequence = result.summary_tree.children[0]
         sanity, ftl, health = sequence.children
         assert sanity.state is State.PASS
@@ -661,6 +728,40 @@ class TestPiHoleServerExample:
         assert health.state is None
         assert "dmesg --level=emerg,alert,crit" not in transport.commands
         assert "pihole status" not in transport.commands
+
+    @pytest.mark.parametrize(
+        ("exit_code", "state"),
+        [(3, "active (running)"), (0, "failed (Result: exit-code)")],
+    )
+    async def test_ftl_pass_requires_exit_zero_and_a_running_state(
+        self, exit_code: int, state: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        stdout = f"     Active: {state}\n    Dec 20 pihole-FTL: last state was active (running)"
+        transport.script("systemctl status pihole-FTL", ExecResult(stdout, "", exit_code))
+
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.evidence == {"ftl_state": f"Active: {state}"}
+
+    async def test_ftl_status_without_an_active_line_has_no_state_evidence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        log_line = "Dec 20 pihole-FTL: previous Active: active (running)"
+        transport.script("systemctl status pihole-FTL", _ok(log_line))
+
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == "systemctl status pihole-FTL did not return a reading"
+        assert result.failure.received == log_line
+        assert result.failure.evidence is None
 
     async def test_critical_dmesg_is_a_hardware_fail(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

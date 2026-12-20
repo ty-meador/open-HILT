@@ -144,6 +144,12 @@ class TunneledDevice(TestComponent):
         # Explicit handle, explicit destination. A reader can tell from this line
         # alone that the command runs on the DUT and that `utils.exec` would not.
         result = await utils.ctx["target"].exec("uname -r")
+        if result.exit_code != 0 or result.truncated:
+            raise TestFailure(
+                "uname -r did not return a reading",
+                "exit 0 with complete output",
+                f"exit {result.exit_code}, truncated={result.truncated}",
+            )
         kernel = result.stdout.strip()
         if kernel:
             utils.logger.info("kernel: %s", kernel)
