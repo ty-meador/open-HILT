@@ -32,6 +32,18 @@ from typing import Any
 from hilt import PASS, TestComponent, TestFailure, TestUtils, Verdict
 
 
+async def _read_output(utils: TestUtils, command: str) -> str:
+    """Only a completed read can tell the technician what the device reported."""
+    result = await utils.exec(command)
+    if result.exit_code != 0 or result.truncated:
+        raise TestFailure(
+            f"{command} did not return a reading",
+            "exit 0 with complete output",
+            f"exit {result.exit_code}, truncated={result.truncated}",
+        )
+    return result.stdout.strip()
+
+
 class SshDevice(TestComponent):
     """Share one SSH hop across this device's claims by declaring it in configure."""
 
@@ -116,16 +128,14 @@ class SshDevice(TestComponent):
     async def _check_uptime(self, utils: TestUtils) -> Verdict:
         # Plain `utils.exec`, no host, no handle: the route declared in configure
         # decides where this runs.
-        result = await utils.exec("uptime -p")
-        uptime = result.stdout.strip()
+        uptime = await _read_output(utils, "uptime -p")
         if uptime:
             utils.logger.info("uptime: %s", uptime)
             return PASS
         raise TestFailure("uptime returned empty", "uptime string", "(empty)")
 
     async def _check_disk_space(self, utils: TestUtils) -> Verdict:
-        result = await utils.exec("df -h /")
-        usage = result.stdout.strip()
+        usage = await _read_output(utils, "df -h /")
         if usage and "100%" not in usage:
             utils.logger.info("disk usage:\n%s", usage)
             return PASS
