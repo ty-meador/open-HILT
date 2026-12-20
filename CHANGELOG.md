@@ -12,6 +12,9 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- The class-owned SSH example rejects failed or truncated `uptime` and `df`
+  readings. A partial disk listing could pass the space check before the row
+  showing a full filesystem arrived (#202).
 - The NUC13 example reports `(not read)` for truncated partition listings,
   usable-memory totals, and CPU digest output. All three claims could pass on
   the retained bytes (#201).

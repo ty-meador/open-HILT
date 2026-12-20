@@ -279,6 +279,55 @@ class TestWaitForPatternsExample:
 class TestRemoteDeviceSshExample:
     """Class-owned `use_shell` routes exec, and the artifact names that hop."""
 
+    @pytest.mark.parametrize(
+        ("command", "reply", "failure"),
+        [
+            ("uptime -p", ExecResult("up 4 days", "", 1), "uptime -p did not return a reading"),
+            (
+                "uptime -p",
+                ExecResult("up 4", "", 0, truncated=True),
+                "uptime -p did not return a reading",
+            ),
+            (
+                "df -h /",
+                ExecResult("Filesystem Size Used", "", 1),
+                "df -h / did not return a reading",
+            ),
+            (
+                "df -h /",
+                ExecResult("Filesystem Size Used", "", 0, truncated=True),
+                "df -h / did not return a reading",
+            ),
+            (
+                "df -h /",
+                ExecResult("/dev/root 8G 8G 0 100% /", "", 0, truncated=True),
+                "df -h / did not return a reading",
+            ),
+            ("df -h /", ExecResult("/dev/root 8G 8G 0 100% /", "", 0), "root filesystem full"),
+        ],
+    )
+    async def test_claims_judge_only_complete_command_results(
+        self,
+        command: str,
+        reply: ExecResult,
+        failure: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        transport = MockTransport()
+        transport.script("uptime -p", _ok("up 4 days"))
+        transport.script("df -h /", _ok("/dev/root 8G 2G 6G 25% /"))
+        transport.script(command, reply)
+        _patch_ssh_connector(monkeypatch, transport)
+
+        result = await SshDevice(name="ssh device", host="dut", username="root").run(
+            env={"HILT_ARTIFACT_ROOT": str(tmp_path)}
+        )
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == failure
+
     async def test_loopback_run_emits_declared_then_inherited_routing(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
