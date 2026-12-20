@@ -274,23 +274,37 @@ class PiHoleServer(TestComponent):
     async def _pihole_is_running(self, utils: TestUtils) -> Verdict:
         """Claim the FTL resolver service is active.
 
-        A successful, complete status read lets the claim judge the service text
-        and carry the `Active:` line as evidence.
+        The current `Active:` line and exit status must agree before the claim passes.
         A Fail here stops the sequence: the two health claims are meaningless against
         a resolver that is not running.
         """
         command = "systemctl status pihole-FTL"
-        stdout = _claim_output(command, await utils.exec(command))
+        result = await utils.exec(command)
+        # systemctl status exits 3 for an inactive unit and still prints the Active: line.
+        if result.exit_code not in (0, 3) or result.truncated:
+            raise TestFailure(
+                f"{command} did not return a reading",
+                "exit 0 or 3 with complete output",
+                f"exit {result.exit_code}, truncated={result.truncated}",
+            )
         state = next(
-            (line.strip() for line in stdout.splitlines() if "Active:" in line),
-            stdout.strip(),
+            (
+                line.strip()
+                for line in result.stdout.splitlines()
+                if line.lstrip().startswith("Active:")
+            ),
+            None,
         )
-        if "active (running)" in stdout:
+        if state is None:
+            raise TestFailure(
+                f"{command} did not return a reading", "an Active: line", result.stdout
+            )
+        if result.exit_code == 0 and re.match(r"Active:\s+active \(running\)(?:\s|$)", state):
             return PASS({"ftl_state": state})
         raise TestFailure(
             "Pi-Hole FTL service not active",
-            "systemctl output containing 'active (running)'",
-            stdout,
+            "exit 0 with Active: active (running)",
+            f"exit {result.exit_code}\n{result.stdout}",
             evidence={"ftl_state": state},
         )
 
