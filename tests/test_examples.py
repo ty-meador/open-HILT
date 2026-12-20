@@ -384,6 +384,26 @@ class TestRemoteDeviceSshExample:
 class TestSshTunnelingExample:
     """`get_shell(..., via=jump)` records the chain and leaves `utils.exec` local."""
 
+    @pytest.mark.parametrize(("exit_code", "truncated"), [(1, False), (0, True)])
+    async def test_kernel_version_requires_a_complete_target_read(
+        self, exit_code: int, truncated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        transport.script("uname -r", ExecResult("6.12", "", exit_code, truncated=truncated))
+        _patch_ssh_connector(monkeypatch, transport)
+        result = await TunneledDevice(
+            name="tunneled device",
+            jump_host="jump",
+            jump_username="ops",
+            target_host="dut",
+            target_username="root",
+        ).run(env={"HILT_ARTIFACT_ROOT": str(tmp_path)})
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == "uname -r did not return a reading"
+        assert result.failure.received == f"exit {exit_code}, truncated={truncated}"
+
     async def test_loopback_run_emits_direct_then_tunneled_connect(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -486,6 +506,48 @@ async def _run_pihole(
 
 class TestPiHoleServerExample:
     """Dogfood suite: hop, surveys, versions, and the fail-fast health sequence."""
+
+    @pytest.mark.parametrize(("exit_code", "truncated"), [(1, False), (0, True)])
+    @pytest.mark.parametrize(
+        ("command", "stdout"),
+        [
+            ("uptime", "up 4 days"),
+            ("systemctl status pihole-FTL", "Active: active (running)"),
+            ("pihole status", "  [✓] DNS service is running"),
+        ],
+    )
+    async def test_claims_require_complete_readings_before_judging_stdout(
+        self,
+        command: str,
+        stdout: str,
+        exit_code: int,
+        truncated: bool,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        transport.script(command, ExecResult(stdout, "", exit_code, truncated=truncated))
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.FAIL
+        assert isinstance(result.failure, TestFailure)
+        assert result.failure.fail_message == f"{command} did not return a reading"
+        assert result.failure.received == f"exit {exit_code}, truncated={truncated}"
+        assert result.failure.evidence is None
+
+    @pytest.mark.parametrize(("exit_code", "truncated"), [(1, False), (0, True)])
+    async def test_incomplete_version_read_omits_provenance_and_health_claims_still_run(
+        self, exit_code: int, truncated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = MockTransport()
+        _script_healthy_pihole(transport)
+        core = "Core version is v6.0.4 (Latest: v6.0.5)"
+        transport.script("pihole -v", ExecResult(core, "", exit_code, truncated=truncated))
+        result = await _run_pihole(transport, monkeypatch, artifact_root=tmp_path)
+
+        assert result.state is State.PASS
+        assert "versions" not in result.run_data
 
     async def test_healthy_run_emits_versions_tree_and_survey_trail(
         self,

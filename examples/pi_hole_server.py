@@ -51,7 +51,7 @@ import re
 import time
 from typing import Any, ClassVar
 
-from hilt import PASS, Phase, TestComponent, TestFailure, TestUtils, Verdict, evidence
+from hilt import PASS, ExecResult, Phase, TestComponent, TestFailure, TestUtils, Verdict, evidence
 
 # --- What the survey reads ---------------------------------------------------------
 #
@@ -65,6 +65,17 @@ _LOG_TAILS: tuple[tuple[str, str], ...] = (
     ("gravity", "/var/log/pihole/pihole_updateGravity.log"),
     ("web-server", "/var/log/pihole/webserver.log"),
 )
+
+
+def _claim_output(command: str, result: ExecResult) -> str:
+    """A plausible line from an incomplete command cannot settle a health claim."""
+    if result.exit_code != 0 or result.truncated:
+        raise TestFailure(
+            f"{command} did not return a reading",
+            "exit 0 with complete output",
+            f"exit {result.exit_code}, truncated={result.truncated}",
+        )
+    return result.stdout
 
 
 class PiHoleServer(TestComponent):
@@ -138,7 +149,8 @@ class PiHoleServer(TestComponent):
         read-only once this returns. The versions go into ctx rather than onto a
         claim because they are provenance, not a pass/fail question: an out-of-date
         pi-hole is still a healthy one, but the FT wants to know which build produced
-        this record. Ctx lands on the suite's `run_data`, so they are on every run.
+        this record. A complete reading goes into `run_data`. If the read fails or
+        is clipped, the health checks can still run without that provenance.
         """
         # `utils.env`, never `os.environ`: the run's own view, injectable by the self-tests and
         # published on the record. `require` Fails naming the variable to set; `port` defaults
@@ -168,6 +180,8 @@ class PiHoleServer(TestComponent):
             # the transport's message where the FT reads failures.
             raise TestFailure(f"SSH connect failed: {error}") from error
         result = await utils.exec("pihole -v")
+        if result.exit_code != 0 or result.truncated:
+            return {}
         return {"versions": self._parse_versions(result.stdout)}
 
     # Build the pi hole server test sequence
@@ -242,7 +256,7 @@ class PiHoleServer(TestComponent):
             unit="ms",
             limits=(None, 2000.0),
         )
-        uptime = result.stdout.strip()
+        uptime = _claim_output("uptime", result).strip()
         utils.logger.info("Uptime: %s", uptime)
         if not uptime:
             raise TestFailure("uptime returned no output!", "uptime output", result.stdout)
@@ -260,22 +274,23 @@ class PiHoleServer(TestComponent):
     async def _pihole_is_running(self, utils: TestUtils) -> Verdict:
         """Claim the FTL resolver service is active.
 
-        `systemctl status` exits non-zero for an inactive unit, but the exit code is
-        not the reading; the `Active:` line is, and it is what the evidence carries.
+        A successful, complete status read lets the claim judge the service text
+        and carry the `Active:` line as evidence.
         A Fail here stops the sequence: the two health claims are meaningless against
         a resolver that is not running.
         """
-        result = await utils.exec("systemctl status pihole-FTL")
+        command = "systemctl status pihole-FTL"
+        stdout = _claim_output(command, await utils.exec(command))
         state = next(
-            (line.strip() for line in result.stdout.splitlines() if "Active:" in line),
-            result.stdout.strip(),
+            (line.strip() for line in stdout.splitlines() if "Active:" in line),
+            stdout.strip(),
         )
-        if "active (running)" in result.stdout:
+        if "active (running)" in stdout:
             return PASS({"ftl_state": state})
         raise TestFailure(
             "Pi-Hole FTL service not active",
             "systemctl output containing 'active (running)'",
-            result.stdout,
+            stdout,
             evidence={"ftl_state": state},
         )
 
@@ -321,8 +336,9 @@ class PiHoleServer(TestComponent):
         The lines travel with the verdict either way; on a Fail, `received` narrows
         to the offending ones so the FT does not have to diff.
         """
-        result = await utils.exec("pihole status")
-        lines = [line for line in result.stdout.split("\n") if line.strip()]
+        command = "pihole status"
+        stdout = _claim_output(command, await utils.exec(command))
+        lines = [line for line in stdout.split("\n") if line.strip()]
         fails = [line for line in lines if "✓" not in line]
         if lines and not fails:
             return PASS({"status_lines": lines})

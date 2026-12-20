@@ -12,6 +12,10 @@ leave a fresh Unreleased section above it. Use the
 
 ### Fixed
 
+- The Pi-hole and SSH-tunneling examples require successful, complete command
+  output before passing the uptime, FTL service, Pi-hole status, and kernel
+  version claims. An unsuccessful or clipped `pihole -v` leaves versions out
+  of the run record while the health checks continue (#203).
 - The class-owned SSH example rejects failed or truncated `uptime` and `df`
   readings. A partial disk listing could pass the space check before the row
   showing a full filesystem arrived (#202).
